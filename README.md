@@ -4,7 +4,7 @@
 [![License: MPL 2.0](https://img.shields.io/badge/License-MPL_2.0-brightgreen.svg)](https://opensource.org/licenses/MPL-2.0)
 ![Java 5](https://img.shields.io/badge/Java-25-blue)
 ![Spring Boot 4](https://img.shields.io/badge/Spring_Boot-3-6DB33F)
-![Fineract 1.16.0-SNAPSHOT](https://img.shields.io/badge/Fineract-1.16.0--SNAPSHOT-orange)
+![Self-service plugin 1.16.0-SNAPSHOT](https://img.shields.io/badge/Self--service_plugin-1.16.0--SNAPSHOT-orange)
 
 A Spring Boot plugin that extends [Apache Fineract](https://fineract.apache.org/) to provide **self-service banking capabilities** to end users. It lets customers register, authenticate, view their accounts, transfer funds, and manage their financial products — all without staff intervention.
 
@@ -95,10 +95,13 @@ Apache Fineract is an open-source core banking platform. Out of the box, its API
 |---|---|
 | Java (JDK) | **25** |
 | Maven | 3.6+ (or use the included `./mvnw` wrapper) |
-| Apache Fineract | **1.16.0-SNAPSHOT** (`develop` branch) |
+| Apache Fineract build used by Maven | `0.0.1748-ae8cc63` (`fineract.version`) |
+| Default Apache Fineract image for integration tests | `apache/fineract:develop` (`fineract.it.image`) |
 | Database | PostgreSQL or MySQL (managed by Fineract) |
 
-> **Note:** You do *not* need to install Fineract from source to use the plugin. You just need a running Fineract instance (JAR or Docker) to deploy the plugin into.
+See `fineract.version` and `fineract.it.image` in [pom.xml](pom.xml) for the current values.
+Maven downloads the Fineract dependencies when you build the plugin. To deploy it, use a
+compatible running Fineract instance (JAR or Docker).
 
 ## Getting Started
 
