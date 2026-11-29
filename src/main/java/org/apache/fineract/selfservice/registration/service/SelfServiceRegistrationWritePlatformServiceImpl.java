@@ -310,45 +310,14 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
   }
 
   /**
-   * Always throws. Loads existing self-service user + onboarding so the client can resume
-   * enrollment when the username is already taken.
+   * Always throws. Returns duplicate username conflict without exposing existing user's ID,
+   * confirmation state, or onboarding details to anonymous callers.
    */
   private SelfServiceEnrollmentConflictException buildDuplicateUsernameConflict(String username) {
-    Long userId = null;
-    Boolean pendingConfirmation = null;
-    OnboardingProgressData onboarding = null;
-
-    try {
-      AppSelfServiceUser existing =
-          this.appSelfServiceUserRepository.findAppSelfServiceUserByName(username);
-      if (existing != null) {
-        userId = existing.getId();
-        pendingConfirmation = !existing.isEnabled();
-        if (onboardingStepService != null) {
-          try {
-            onboarding = onboardingStepService.getOrInitProgress(userId);
-          } catch (Exception e) {
-            log.warn(
-                "Duplicate username: could not load onboarding for userId={} (non-fatal)",
-                userId,
-                e);
-          }
-        }
-      }
-    } catch (Exception e) {
-      log.warn(
-          "Duplicate username: could not resolve existing user for username={} (non-fatal)",
-          username,
-          e);
-    }
-
     return new SelfServiceEnrollmentConflictException(
         "error.msg.user.duplicate.username",
         "Username already exists",
-        SelfServiceApiConstants.usernameParamName,
-        userId,
-        pendingConfirmation,
-        onboarding);
+        SelfServiceApiConstants.usernameParamName);
   }
 
   private void throwExceptionIfValidationError(
@@ -1095,7 +1064,6 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
   private void validateForDuplicateUsernameForEnrollment(String username) {
     boolean isDuplicateUserName = this.appUserReadPlatformService.isUsernameExist(username);
     if (isDuplicateUserName)
-      // Use buildDuplicateUsernameConflict to load userId, pendingConfirmation, and onboarding data
       throw buildDuplicateUsernameConflict(username);
   }
 

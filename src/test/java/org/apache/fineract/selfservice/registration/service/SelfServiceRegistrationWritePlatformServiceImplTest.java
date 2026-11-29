@@ -8,6 +8,7 @@ package org.apache.fineract.selfservice.registration.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
@@ -41,6 +42,7 @@ import org.apache.fineract.selfservice.registration.SelfServiceApiConstants;
 import org.apache.fineract.selfservice.registration.domain.SelfServiceRegistration;
 import org.apache.fineract.selfservice.registration.domain.SelfServiceRegistrationRepository;
 import org.apache.fineract.selfservice.registration.domain.SelfServiceRequestType;
+import org.apache.fineract.selfservice.registration.exception.SelfServiceEnrollmentConflictException;
 import org.apache.fineract.selfservice.registration.exception.SelfServiceRegistrationNotFoundException;
 import org.apache.fineract.selfservice.security.service.SelfServiceDeviceFingerprintService;
 import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUser;
@@ -435,5 +437,22 @@ class SelfServiceRegistrationWritePlatformServiceImplTest {
     assertEquals(1, ex.getErrors().size());
     assertEquals(
         SelfServiceApiConstants.passwordParamName, ex.getErrors().get(0).getParameterName());
+  }
+
+  @Test
+  void validateForDuplicateUsername_throwsConflictWithoutExposingSensitiveData() {
+    when(appUserReadPlatformService.isUsernameExist("existingUser")).thenReturn(true);
+
+    SelfServiceEnrollmentConflictException ex =
+        assertThrows(
+            SelfServiceEnrollmentConflictException.class,
+            () -> service.validateForDuplicateUsername("existingUser"));
+
+    assertEquals("error.msg.user.duplicate.username", ex.getUserMessageGlobalisationCode());
+    assertEquals(SelfServiceApiConstants.usernameParamName, ex.getParameterName());
+    assertNull(ex.getUserId());
+    assertNull(ex.getPendingConfirmation());
+    assertNull(ex.getOnboarding());
+    verify(appSelfServiceUserRepository, never()).findAppSelfServiceUserByName(anyString());
   }
 }
