@@ -17,14 +17,15 @@ import org.apache.fineract.infrastructure.configuration.service.ExternalServiceC
 import org.apache.fineract.infrastructure.core.exception.GeneralPlatformDomainRuleException;
 import org.apache.fineract.infrastructure.core.service.ExternalIdFactory;
 import org.apache.fineract.portfolio.account.PortfolioAccountType;
-import org.apache.fineract.portfolio.client.domain.Client;
 import org.apache.fineract.portfolio.savings.domain.SavingsAccount;
 import org.apache.fineract.portfolio.savings.domain.SavingsAccountRepositoryWrapper;
+import org.apache.fineract.portfolio.savings.exception.SavingsAccountNotFoundException;
 import org.apache.fineract.selfservice.account.data.ExternalPaymentLinkRequest;
 import org.apache.fineract.selfservice.account.data.PaymentLinkRequest;
 import org.apache.fineract.selfservice.account.data.PaymentLinkResponse;
 import org.apache.fineract.selfservice.account.domain.SelfServicePaymentLink;
 import org.apache.fineract.selfservice.account.domain.SelfServicePaymentLinkRepository;
+import org.apache.fineract.selfservice.security.guard.SelfServiceOwnershipGuard;
 import org.apache.fineract.selfservice.security.service.PlatformSelfServiceSecurityContext;
 import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUser;
 import org.springframework.http.HttpEntity;
@@ -50,6 +51,7 @@ public class PaymentLinkExternalService {
   private final ExternalServiceConfigurationService externalServiceConfigurationService;
   private final SavingsAccountRepositoryWrapper savingsAccountRepositoryWrapper;
   private final ExternalIdFactory externalIdFactory;
+  private final SelfServiceOwnershipGuard ownershipGuard;
   private final ObjectMapper objectMapper = new ObjectMapper();
   private final RestTemplate restTemplate = new RestTemplate();
 
@@ -65,10 +67,6 @@ public class PaymentLinkExternalService {
           "Authenticated self-service user has no linked client");
     }
 
-    Client client = selfUser.getAppUserClientMappings().iterator().next().getClient();
-    Long clientId = client.getId();
-    SavingsAccount savingsAccount;
-
     if (request.getClientAccount() == null
         || request.getAmount() == null
         || request.getAmount().signum() <= 0) {
@@ -77,12 +75,15 @@ public class PaymentLinkExternalService {
           "Client Account and a positive amount are required");
     }
 
-    savingsAccount = resolveSavingsAccount(request.getClientAccount());
+    SavingsAccount savingsAccount = resolveSavingsAccount(request.getClientAccount());
     if (savingsAccount == null) {
       throw new GeneralPlatformDomainRuleException(
           "error.msg.payment.link.invalid.account", "Client Account not found and it is required");
     }
-    if (!Objects.equals(savingsAccount.getClient().getId(), clientId)) {
+    Long savingsAccountId = savingsAccount.getId();
+    try {
+      ownershipGuard.validateSavingsOwnership(savingsAccountId);
+    } catch (SavingsAccountNotFoundException e) {
       throw new GeneralPlatformDomainRuleException(
           "error.msg.payment.client.notlinked.to.account",
           "Client is not linked to that savings account");
@@ -93,6 +94,7 @@ public class PaymentLinkExternalService {
           "Savings account currency doesn't match");
     }
 
+    Long clientId = savingsAccount.getClient().getId();
     ExternalPaymentLinkRequest externalPaymentLinkRequest = new ExternalPaymentLinkRequest();
     externalPaymentLinkRequest.setCustomerName(request.getPayerName());
     externalPaymentLinkRequest.setCustomerEmail(request.getPayerEmail());
@@ -100,7 +102,7 @@ public class PaymentLinkExternalService {
     externalPaymentLinkRequest.setAmount(request.getAmount());
     externalPaymentLinkRequest.setDescription(request.getDescription());
     externalPaymentLinkRequest.setCurrency(savingsAccount.getCurrency().getCode());
-    externalPaymentLinkRequest.setCustomerAccount(savingsAccount.getId());
+    externalPaymentLinkRequest.setCustomerAccount(savingsAccountId);
     externalPaymentLinkRequest.setCurrencyFee(request.getCurrencyFee());
     externalPaymentLinkRequest.setFeeAmount(request.getFeeAmount());
     externalPaymentLinkRequest.setCustomerId(clientId.toString());
