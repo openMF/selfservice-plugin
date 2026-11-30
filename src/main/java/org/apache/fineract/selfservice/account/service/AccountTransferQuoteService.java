@@ -13,12 +13,12 @@ import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
-import org.apache.fineract.exchangerate.domain.BccrExchangeRate;
 import org.apache.fineract.exchangerate.service.BccrExchangeRateService;
 import org.apache.fineract.infrastructure.core.service.DateUtils;
 import org.apache.fineract.portfolio.client.domain.Client;
 import org.apache.fineract.selfservice.account.data.AccountTransferPrepareRequest;
 import org.apache.fineract.selfservice.account.data.AccountTransferQuoteResponse;
+import org.apache.fineract.selfservice.account.domain.SelfServiceAccountForFeesRepository;
 import org.apache.fineract.selfservice.account.domain.SelfServiceTransferAuditRepository;
 import org.apache.fineract.selfservice.account.domain.SelfServiceTransferFee;
 import org.apache.fineract.selfservice.account.domain.SelfServiceTransferFeeRepository;
@@ -41,6 +41,7 @@ public class AccountTransferQuoteService {
   private final SelfServiceTransferFeeRepository feeRepository;
   private final BccrExchangeRateService exchangeRateService;
   private final SelfServiceTransferAuditRepository transferAuditRepository;
+  private final SelfServiceAccountForFeesRepository feeProperties;
 
   /**
    * Calculates the transfer fee for the given request and validated transfer source client.
@@ -52,34 +53,48 @@ public class AccountTransferQuoteService {
   @Transactional(readOnly = true)
   public AccountTransferQuoteResponse calculateFee(
       AccountTransferPrepareRequest request, Client sourceClient) {
-    String currency =
-        StringUtils.isNotBlank(request.getCurrencyCode()) ? request.getCurrencyCode() : "CRC";
-    String transferMode =
-        StringUtils.isNotBlank(request.getTransferMode()) ? request.getTransferMode() : "INSTANT";
+    String currency = currencyFor(request);
+    return findFee(request, currency)
+        .map(config -> calculateFee(request, sourceClient, currency, config))
+        .orElseGet(
+            () ->
+                new AccountTransferQuoteResponse(
+                    BigDecimal.ZERO, request.getTransferAmount(), currency, "Sin comisión"));
+  }
 
-    log.info(
-        "Calculating fee for transfer: type={}, currency={}, mode={}, amount={}",
+  /** Reprices fees that depend on a BCCR rate before a transfer can move funds. */
+  @Transactional(readOnly = true)
+  public Optional<AccountTransferQuoteResponse> calculateConvertedFeeForConfirmation(
+      AccountTransferPrepareRequest request, Client sourceClient) {
+    String currency = currencyFor(request);
+    return findFee(request, currency)
+        .filter(config -> TransferFeeConversion.isRequired(config, currency))
+        .filter(
+            config ->
+                Boolean.parseBoolean(
+                    feeProperties
+                        .getProperties("SELF_SERVICE_FEE_CONFIG")
+                        .get("transfer_fee_enabled")))
+        .map(config -> calculateFee(request, sourceClient, currency, config));
+  }
+
+  private static String currencyFor(AccountTransferPrepareRequest request) {
+    return StringUtils.defaultIfBlank(request.getCurrencyCode(), "CRC");
+  }
+
+  private Optional<SelfServiceTransferFee> findFee(
+      AccountTransferPrepareRequest request, String currency) {
+    return feeRepository.findByTransferTypeAndCurrencyCodeAndTransferModeAndIsActiveTrue(
         request.getTransferType(),
         currency,
-        transferMode,
-        request.getTransferAmount());
+        StringUtils.defaultIfBlank(request.getTransferMode(), "INSTANT"));
+  }
 
-    // 1. Resolve fee configuration (same rules used by executeFeeTransaction)
-    Optional<SelfServiceTransferFee> configOpt =
-        feeRepository.findByTransferTypeAndCurrencyCodeAndTransferModeAndIsActiveTrue(
-            request.getTransferType(), currency, transferMode);
-
-    if (configOpt.isEmpty()) {
-      log.info(
-          "No fee configuration found for type={}, currency={}, mode={}. Returning zero fee.",
-          request.getTransferType(),
-          currency,
-          transferMode);
-      return new AccountTransferQuoteResponse(
-          BigDecimal.ZERO, request.getTransferAmount(), currency, "Sin comisión");
-    }
-
-    SelfServiceTransferFee config = configOpt.get();
+  private AccountTransferQuoteResponse calculateFee(
+      AccountTransferPrepareRequest request,
+      Client sourceClient,
+      String currency,
+      SelfServiceTransferFee config) {
     BigDecimal fee = BigDecimal.ZERO;
     String feeDescription =
         StringUtils.defaultIfBlank(config.getDescription(), "Comisión de transferencia");
@@ -97,31 +112,15 @@ public class AccountTransferQuoteService {
           request.getTransferAmount(),
           fee);
     } else { // FIXED
-      fee = config.getFeeValue();
-
-      // Currency conversion when the fee is stored in a different currency
-      // (classic case: fee expressed in CRC → convert to USD for a USD transfer)
-      if (config.getFeeCurrency() != null
-          && !config.getFeeCurrency().equalsIgnoreCase(currency)
-          && "CRC".equalsIgnoreCase(config.getFeeCurrency())
-          && "USD".equalsIgnoreCase(currency)) {
-
-        Optional<BccrExchangeRate> bccrRate = exchangeRateService.getLatestRate();
-        BigDecimal rate =
-            bccrRate
-                .map(BccrExchangeRate::getSellRate)
-                .orElseThrow(() -> new IllegalArgumentException("Exchange Rate not found"));
-
-        // fee is in CRC → convert to USD (divide by BCCR sell rate)
-        fee = fee.divide(rate, 2, RoundingMode.HALF_UP);
-        feeDescription =
-            String.format("%s (Tasa BCCR venta: %s CRC/USD)", feeDescription, rate.toPlainString());
-        log.info(
-            "Converted CRC fee {} → {} USD using BCCR sell rate {}",
-            config.getFeeValue(),
-            fee,
-            rate);
-      }
+      TransferFeeConversion convertedFee =
+          TransferFeeConversion.convert(
+              config.getFeeValue(),
+              config.getFeeCurrency(),
+              currency,
+              feeDescription,
+              exchangeRateService);
+      fee = convertedFee.amount();
+      feeDescription = convertedFee.description();
     }
 
     if (TransferFeeThreshold.isConfigured(config)) {

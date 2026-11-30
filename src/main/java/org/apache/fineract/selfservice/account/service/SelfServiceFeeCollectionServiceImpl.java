@@ -19,8 +19,6 @@ import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
-import org.apache.fineract.exchangerate.domain.BccrExchangeRate;
-import org.apache.fineract.exchangerate.service.BccrExchangeRateService;
 import org.apache.fineract.infrastructure.core.api.JsonCommand;
 import org.apache.fineract.infrastructure.core.data.CommandProcessingResult;
 import org.apache.fineract.infrastructure.core.serialization.FromJsonHelper;
@@ -82,7 +80,6 @@ public class SelfServiceFeeCollectionServiceImpl implements SelfServiceFeeCollec
 
   private final SelfServiceAccountForFeesRepository externalServicePropertiesRepository;
   private final SelfServiceTransferFeeRepository feeRepository;
-  private final BccrExchangeRateService bccrExchangeRateService;
   private final SelfServiceTransferAuditRepository transferAuditRepository;
   private final AccountTransfersWritePlatformService accountTransfersWritePlatformService;
   private final SavingsAccountRepositoryWrapper savingsAccountRepositoryWrapper;
@@ -135,88 +132,72 @@ public class SelfServiceFeeCollectionServiceImpl implements SelfServiceFeeCollec
       String transferMode =
           StringUtils.isNotBlank(req.getTransferMode()) ? req.getTransferMode() : "INSTANT";
 
-      Optional<SelfServiceTransferFee> feeOpt =
-          feeRepository.findByTransferTypeAndCurrencyCodeAndTransferModeAndIsActiveTrue(
-              req.getTransferType(), currency, transferMode);
+      BigDecimal feeAmount = req.getConfirmedConvertedFee();
+      String feeDescription = req.getConfirmedConvertedFeeDescription();
+      if (feeAmount == null) {
+        Optional<SelfServiceTransferFee> feeOpt =
+            feeRepository.findByTransferTypeAndCurrencyCodeAndTransferModeAndIsActiveTrue(
+                req.getTransferType(), currency, transferMode);
 
-      if (feeOpt.isEmpty()) {
-        log.info(
-            "FEE_COLLECT: No active fee for type={}, currency={}, mode={}. Skipping.",
-            req.getTransferType(),
-            currency,
-            transferMode);
-        return skipped("No active fee configuration.");
-      }
-
-      SelfServiceTransferFee feeConfig = feeOpt.get();
-      log.info(
-          "FEE_COLLECT [DEBUG]: feeConfig id={}, type={}, feeType={}, feeValue={}, feeCurrency={}",
-          feeConfig.getId(),
-          feeConfig.getTransferType(),
-          feeConfig.getFeeType(),
-          feeConfig.getFeeValue(),
-          feeConfig.getFeeCurrency());
-
-      // ---------------------------------------------------------------
-      // 4. Calculate concrete fee amount
-      // ---------------------------------------------------------------
-      BigDecimal feeAmount = BigDecimal.ZERO;
-      String feeDescription =
-          StringUtils.defaultIfBlank(feeConfig.getDescription(), "Comisión de transferencia");
-
-      if ("PERCENTAGE".equalsIgnoreCase(feeConfig.getFeeType())) {
-        feeAmount =
-            req.getTransferAmount()
-                .multiply(feeConfig.getFeeValue())
-                .setScale(2, RoundingMode.HALF_UP);
-      } else {
-        // FIXED
-        feeAmount = feeConfig.getFeeValue();
-
-        // CRC → USD conversion via BCCR sell rate
-        if (feeConfig.getFeeCurrency() != null
-            && !feeConfig.getFeeCurrency().equalsIgnoreCase(currency)
-            && "CRC".equalsIgnoreCase(feeConfig.getFeeCurrency())
-            && "USD".equalsIgnoreCase(currency)) {
-
-          Optional<BccrExchangeRate> bccrRate = bccrExchangeRateService.getLatestRate();
-          BigDecimal rate =
-              bccrRate
-                  .map(BccrExchangeRate::getSellRate)
-                  .orElseThrow(() -> new IllegalStateException("BCCR exchange rate not available"));
-
-          feeAmount = feeAmount.divide(rate, 2, RoundingMode.HALF_UP);
-          feeDescription =
-              String.format(
-                  "%s (Tasa BCCR venta: %s CRC/USD)", feeDescription, rate.toPlainString());
+        if (feeOpt.isEmpty()) {
           log.info(
-              "FEE_COLLECT: Converted CRC fee {} → {} USD using BCCR sell rate {}",
-              feeConfig.getFeeValue(),
-              feeAmount,
-              rate);
+              "FEE_COLLECT: No active fee for type={}, currency={}, mode={}. Skipping.",
+              req.getTransferType(),
+              currency,
+              transferMode);
+          return skipped("No active fee configuration.");
         }
-      }
 
-      // ---------------------------------------------------------------
-      // 5. Apply the configured per-transfer or daily threshold
-      // ---------------------------------------------------------------
-      if (TransferFeeThreshold.isConfigured(feeConfig)) {
-        BigDecimal thresholdBasis = req.getTransferAmount();
-        boolean daily = TransferFeeThreshold.isDaily(feeConfig);
-        if (daily) {
-          LocalDate today = DateUtils.getLocalDateOfTenant();
-          BigDecimal alreadyToday =
-              transferAuditRepository.getDailySinpeMovilTotal(req.getClientId(), today);
-          if (alreadyToday != null) {
-            thresholdBasis = thresholdBasis.add(alreadyToday);
+        SelfServiceTransferFee feeConfig = feeOpt.get();
+        log.info(
+            "FEE_COLLECT [DEBUG]: feeConfig id={}, type={}, feeType={}, feeValue={},"
+                + " feeCurrency={}",
+            feeConfig.getId(),
+            feeConfig.getTransferType(),
+            feeConfig.getFeeType(),
+            feeConfig.getFeeValue(),
+            feeConfig.getFeeCurrency());
+
+        // ---------------------------------------------------------------
+        // 4. Calculate concrete fee amount
+        // ---------------------------------------------------------------
+
+        feeDescription =
+            StringUtils.defaultIfBlank(feeConfig.getDescription(), "Comisión de transferencia");
+
+        if ("PERCENTAGE".equalsIgnoreCase(feeConfig.getFeeType())) {
+          feeAmount =
+              req.getTransferAmount()
+                  .multiply(feeConfig.getFeeValue())
+                  .setScale(2, RoundingMode.HALF_UP);
+        } else {
+          if (TransferFeeConversion.isRequired(feeConfig, currency)) {
+            throw new IllegalStateException("A converted fee must be validated before collection");
           }
+          feeAmount = feeConfig.getFeeValue();
         }
 
-        TransferFeeThreshold threshold =
-            TransferFeeThreshold.apply(feeConfig, thresholdBasis, feeAmount);
-        feeAmount = threshold.feeAmount();
-        if (daily && threshold.waived()) {
-          feeDescription = TransferFeeThreshold.DAILY_WAIVER_DESCRIPTION;
+        // ---------------------------------------------------------------
+        // 5. Apply the configured per-transfer or daily threshold
+        // ---------------------------------------------------------------
+        if (TransferFeeThreshold.isConfigured(feeConfig)) {
+          BigDecimal thresholdBasis = req.getTransferAmount();
+          boolean daily = TransferFeeThreshold.isDaily(feeConfig);
+          if (daily) {
+            LocalDate today = DateUtils.getLocalDateOfTenant();
+            BigDecimal alreadyToday =
+                transferAuditRepository.getDailySinpeMovilTotal(req.getClientId(), today);
+            if (alreadyToday != null) {
+              thresholdBasis = thresholdBasis.add(alreadyToday);
+            }
+          }
+
+          TransferFeeThreshold threshold =
+              TransferFeeThreshold.apply(feeConfig, thresholdBasis, feeAmount);
+          feeAmount = threshold.feeAmount();
+          if (daily && threshold.waived()) {
+            feeDescription = TransferFeeThreshold.DAILY_WAIVER_DESCRIPTION;
+          }
         }
       }
 

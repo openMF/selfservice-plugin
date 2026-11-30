@@ -7,12 +7,15 @@
 package org.apache.fineract.selfservice.account.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.google.gson.JsonParser;
@@ -23,6 +26,8 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.Map;
 import java.util.Optional;
+import org.apache.fineract.exchangerate.domain.BccrExchangeRate;
+import org.apache.fineract.exchangerate.service.BccrExchangeRateService;
 import org.apache.fineract.infrastructure.core.api.JsonCommand;
 import org.apache.fineract.infrastructure.core.data.CommandProcessingResultBuilder;
 import org.apache.fineract.infrastructure.core.domain.FineractPlatformTenant;
@@ -33,6 +38,7 @@ import org.apache.fineract.portfolio.client.domain.Client;
 import org.apache.fineract.portfolio.savings.domain.SavingsAccount;
 import org.apache.fineract.portfolio.savings.domain.SavingsAccountAssembler;
 import org.apache.fineract.selfservice.account.data.AccountTransferPrepareRequest;
+import org.apache.fineract.selfservice.account.data.AccountTransferQuoteResponse;
 import org.apache.fineract.selfservice.account.data.FeeCollectionRequest;
 import org.apache.fineract.selfservice.account.data.FeeCollectionResult;
 import org.apache.fineract.selfservice.account.domain.SelfServiceAccountForFeesRepository;
@@ -59,6 +65,8 @@ class SelfServiceFeeCollectionServiceImplTest {
   private static final String TENANT_TIMEZONE = "Pacific/Kiritimati";
   private static final Long CLIENT_ID = 5L;
 
+  @Mock private BccrExchangeRateService exchangeRateService;
+  @Mock private BccrExchangeRate exchangeRate;
   @Mock private SelfServiceAccountForFeesRepository externalServicePropertiesRepository;
   @Mock private SelfServiceTransferFeeRepository feeRepository;
   @Mock private SelfServiceTransferAuditRepository transferAuditRepository;
@@ -77,7 +85,6 @@ class SelfServiceFeeCollectionServiceImplTest {
         new SelfServiceFeeCollectionServiceImpl(
             externalServicePropertiesRepository,
             feeRepository,
-            null, // bccrExchangeRateService
             transferAuditRepository,
             accountTransfersWritePlatformService,
             null, // savingsAccountRepositoryWrapper
@@ -169,6 +176,115 @@ class SelfServiceFeeCollectionServiceImplTest {
           .thenReturn(new BigDecimal("80"));
     }
 
+    assertQuoteAndDebit(transferType, currency, mode, amount, expectedFee, false);
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "USD, CRC, 3, 520, 1560",
+    "USD, CRC, 3, 520.125, 1560.38",
+    "CRC, USD, 1560, 520, 3",
+    "CRC, CRC, 3, , 3",
+    "USD, USD, 3, , 3"
+  })
+  void collectFee_matchesQuoteForFixedFeeConversion(
+      String feeCurrency,
+      String transferCurrency,
+      BigDecimal feeAmount,
+      BigDecimal sellRate,
+      BigDecimal expectedFee) {
+    configureFixedPinFee(feeCurrency, transferCurrency, feeAmount, sellRate != null);
+    if (sellRate != null) {
+      when(exchangeRateService.getLatestRate()).thenReturn(Optional.of(exchangeRate));
+      when(exchangeRate.getSellRate()).thenReturn(sellRate);
+    }
+
+    assertQuoteAndDebit(
+        "PIN",
+        transferCurrency,
+        "INMEDIATA",
+        new BigDecimal("10000"),
+        expectedFee,
+        sellRate != null);
+    if (sellRate == null) {
+      verifyNoInteractions(exchangeRateService);
+    } else {
+      verify(exchangeRateService, times(2)).getLatestRate();
+    }
+  }
+
+  @ParameterizedTest
+  @CsvSource({", Exchange Rate not found", "0, BCCR sell rate must be positive"})
+  void invalidRatePreventsAQuoteAndCollectionRequiresAValidatedFee(
+      BigDecimal sellRate, String message) {
+    configureFixedPinFee("USD", "CRC", new BigDecimal("3"), true);
+    if (sellRate == null) {
+      when(exchangeRateService.getLatestRate()).thenReturn(Optional.empty());
+    } else {
+      when(exchangeRateService.getLatestRate()).thenReturn(Optional.of(exchangeRate));
+      when(exchangeRate.getSellRate()).thenReturn(sellRate);
+    }
+
+    BigDecimal amount = new BigDecimal("10000");
+    var quoteRequest = new AccountTransferPrepareRequest();
+    quoteRequest.setTransferType("PIN");
+    quoteRequest.setCurrencyCode("CRC");
+    quoteRequest.setTransferMode("INMEDIATA");
+    quoteRequest.setTransferAmount(amount);
+    var quoteService =
+        new AccountTransferQuoteService(
+            feeRepository,
+            exchangeRateService,
+            transferAuditRepository,
+            externalServicePropertiesRepository);
+    assertEquals(
+        message,
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> quoteService.calculateFee(quoteRequest, client))
+            .getMessage());
+
+    var collectionRequest =
+        FeeCollectionRequest.builder()
+            .transferType("PIN")
+            .currencyCode("CRC")
+            .transferMode("INMEDIATA")
+            .transferAmount(amount)
+            .clientId(CLIENT_ID)
+            .clientFeeAmount(new BigDecimal("3"))
+            .build();
+    RuntimeException error =
+        assertThrows(RuntimeException.class, () -> service.collectFee(collectionRequest));
+    assertEquals(
+        "A converted fee must be validated before collection", error.getCause().getMessage());
+    verify(exchangeRateService).getLatestRate();
+    verifyNoInteractions(accountTransfersWritePlatformService);
+  }
+
+  private void configureFixedPinFee(
+      String feeCurrency,
+      String transferCurrency,
+      BigDecimal feeAmount,
+      boolean exchangeRateRequired) {
+    when(externalServicePropertiesRepository.getProperties("SELF_SERVICE_FEE_CONFIG"))
+        .thenReturn(Map.of("transfer_fee_enabled", "true"));
+    SelfServiceTransferFee fee = new SelfServiceTransferFee();
+    fee.setFeeType("FIXED");
+    fee.setFeeCurrency(feeCurrency);
+    fee.setFeeValue(feeAmount);
+    fee.setExchangeRateRequired(exchangeRateRequired);
+    when(feeRepository.findByTransferTypeAndCurrencyCodeAndTransferModeAndIsActiveTrue(
+            "PIN", transferCurrency, "INMEDIATA"))
+        .thenReturn(Optional.of(fee));
+  }
+
+  private void assertQuoteAndDebit(
+      String transferType,
+      String currency,
+      String mode,
+      BigDecimal amount,
+      BigDecimal expectedFee,
+      boolean confirmConvertedFee) {
     // These stubs are used only if the collector attempts a debit.
     lenient()
         .when(externalServicePropertiesRepository.getProperties("INSTITUTION_ACCOUNT_FOR_FEES"))
@@ -177,7 +293,8 @@ class SelfServiceFeeCollectionServiceImplTest {
                 "to_office_id", "1",
                 "to_client_id", "2",
                 "to_account_type", "2",
-                "to_account_id_crc", "3"));
+                "to_account_id_crc", "3",
+                "to_account_id_usd", "4"));
     lenient().when(savingsAccountAssembler.assembleFrom(10L, false)).thenReturn(savingsAccount);
     lenient().when(savingsAccount.getId()).thenReturn(10L);
     lenient()
@@ -189,9 +306,19 @@ class SelfServiceFeeCollectionServiceImplTest {
     quoteRequest.setTransferType(transferType);
     quoteRequest.setCurrencyCode(currency);
     quoteRequest.setTransferMode(mode);
-    var quote =
-        new AccountTransferQuoteService(feeRepository, null, transferAuditRepository)
-            .calculateFee(quoteRequest, client);
+    var quoteService =
+        new AccountTransferQuoteService(
+            feeRepository,
+            exchangeRateService,
+            transferAuditRepository,
+            externalServicePropertiesRepository);
+    var quote = quoteService.calculateFee(quoteRequest, client);
+    AccountTransferQuoteResponse confirmedFee = null;
+    if (confirmConvertedFee) {
+      confirmedFee =
+          quoteService.calculateConvertedFeeForConfirmation(quoteRequest, client).orElseThrow();
+      lenient().when(exchangeRate.getSellRate()).thenReturn(new BigDecimal("999"));
+    }
     assertEquals(
         expectedFee.stripTrailingZeros(), quote.getFeeAmount().stripTrailingZeros(), "Quoted fee");
 
@@ -209,6 +336,9 @@ class SelfServiceFeeCollectionServiceImplTest {
                 .transferDateForFineract("2026-11-30")
                 .dateFormat("yyyy-MM-dd")
                 .locale("en")
+                .confirmedConvertedFee(confirmedFee == null ? null : confirmedFee.getFeeAmount())
+                .confirmedConvertedFeeDescription(
+                    confirmedFee == null ? null : confirmedFee.getFeeDescription())
                 .build());
     assertEquals(
         expectedFee.stripTrailingZeros(),
