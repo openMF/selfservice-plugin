@@ -10,9 +10,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.google.gson.JsonParser;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.LocalDate;
@@ -20,9 +23,18 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.Map;
 import java.util.Optional;
+import org.apache.fineract.infrastructure.core.api.JsonCommand;
+import org.apache.fineract.infrastructure.core.data.CommandProcessingResultBuilder;
 import org.apache.fineract.infrastructure.core.domain.FineractPlatformTenant;
+import org.apache.fineract.infrastructure.core.serialization.FromJsonHelper;
 import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
+import org.apache.fineract.portfolio.account.service.AccountTransfersWritePlatformService;
+import org.apache.fineract.portfolio.client.domain.Client;
+import org.apache.fineract.portfolio.savings.domain.SavingsAccount;
+import org.apache.fineract.portfolio.savings.domain.SavingsAccountAssembler;
+import org.apache.fineract.selfservice.account.data.AccountTransferPrepareRequest;
 import org.apache.fineract.selfservice.account.data.FeeCollectionRequest;
+import org.apache.fineract.selfservice.account.data.FeeCollectionResult;
 import org.apache.fineract.selfservice.account.domain.SelfServiceAccountForFeesRepository;
 import org.apache.fineract.selfservice.account.domain.SelfServiceTransferAudit;
 import org.apache.fineract.selfservice.account.domain.SelfServiceTransferAuditRepository;
@@ -32,9 +44,12 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 @ExtendWith(MockitoExtension.class)
 class SelfServiceFeeCollectionServiceImplTest {
@@ -48,6 +63,12 @@ class SelfServiceFeeCollectionServiceImplTest {
   @Mock private SelfServiceTransferFeeRepository feeRepository;
   @Mock private SelfServiceTransferAuditRepository transferAuditRepository;
 
+  @Mock private AccountTransfersWritePlatformService accountTransfersWritePlatformService;
+  @Mock private SavingsAccountAssembler savingsAccountAssembler;
+  @Mock private SavingsAccount savingsAccount;
+  @Mock private Client client;
+  @Mock private JdbcTemplate jdbcTemplate;
+
   private SelfServiceFeeCollectionServiceImpl service;
 
   @BeforeEach
@@ -58,13 +79,13 @@ class SelfServiceFeeCollectionServiceImplTest {
             feeRepository,
             null, // bccrExchangeRateService
             transferAuditRepository,
-            null, // accountTransfersWritePlatformService
+            accountTransfersWritePlatformService,
             null, // savingsAccountRepositoryWrapper
             null, // externalIdFactory
-            null, // savingsAccountAssembler
+            savingsAccountAssembler,
             null, // loanAssembler
-            null, // fromApiJsonHelper
-            null); // jdbcTemplate
+            new FromJsonHelper(),
+            jdbcTemplate);
     ThreadLocalContextUtil.setTenant(
         new FineractPlatformTenant(1L, "default", "Default", TENANT_TIMEZONE, null));
   }
@@ -113,5 +134,111 @@ class SelfServiceFeeCollectionServiceImplTest {
         "processingDate " + stored + " should be the tenant's wall clock, about " + tenantNow);
     // The day the row lands on is the day the daily total query counts.
     assertEquals(queriedDay.getValue(), stored.toLocalDate());
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "PER_TRANSFER, 99.99, 7, 0",
+    "PER_TRANSFER, 100.00, 7, 0",
+    "PER_TRANSFER, 100.01, 7, 7",
+    "PER_TRANSFER, 100.01, , 3",
+    "DAILY, 19.99, 7, 0",
+    "DAILY, 20.00, 7, 0",
+    "DAILY, 20.01, 7, 7",
+    "DAILY, 20.01, , 3"
+  })
+  void collectFee_matchesQuoteAtThresholdBoundaries(
+      String period, BigDecimal amount, BigDecimal thresholdFee, BigDecimal expectedFee) {
+    String transferType = "SINPE_MOVIL";
+    String currency = "CRC";
+    String mode = "INSTANT";
+    when(externalServicePropertiesRepository.getProperties("SELF_SERVICE_FEE_CONFIG"))
+        .thenReturn(Map.of("transfer_fee_enabled", "true"));
+    SelfServiceTransferFee fee = new SelfServiceTransferFee();
+    fee.setFeeType("FIXED");
+    fee.setFeeValue(new BigDecimal("3"));
+    fee.setThresholdPeriod(period);
+    fee.setThresholdAmount(new BigDecimal("100"));
+    fee.setThresholdFeeValue(thresholdFee);
+    when(feeRepository.findByTransferTypeAndCurrencyCodeAndTransferModeAndIsActiveTrue(
+            transferType, currency, mode))
+        .thenReturn(Optional.of(fee));
+    if ("DAILY".equals(period)) {
+      when(client.getId()).thenReturn(CLIENT_ID);
+      when(transferAuditRepository.getDailySinpeMovilTotal(eq(CLIENT_ID), any()))
+          .thenReturn(new BigDecimal("80"));
+    }
+
+    // These stubs are used only if the collector attempts a debit.
+    lenient()
+        .when(externalServicePropertiesRepository.getProperties("INSTITUTION_ACCOUNT_FOR_FEES"))
+        .thenReturn(
+            Map.of(
+                "to_office_id", "1",
+                "to_client_id", "2",
+                "to_account_type", "2",
+                "to_account_id_crc", "3"));
+    lenient().when(savingsAccountAssembler.assembleFrom(10L, false)).thenReturn(savingsAccount);
+    lenient().when(savingsAccount.getId()).thenReturn(10L);
+    lenient()
+        .when(accountTransfersWritePlatformService.create(any(JsonCommand.class)))
+        .thenReturn(new CommandProcessingResultBuilder().withEntityId(11L).build());
+
+    AccountTransferPrepareRequest quoteRequest = new AccountTransferPrepareRequest();
+    quoteRequest.setTransferAmount(amount);
+    quoteRequest.setTransferType(transferType);
+    quoteRequest.setCurrencyCode(currency);
+    quoteRequest.setTransferMode(mode);
+    var quote =
+        new AccountTransferQuoteService(feeRepository, null, transferAuditRepository)
+            .calculateFee(quoteRequest, client);
+    assertEquals(
+        expectedFee.stripTrailingZeros(), quote.getFeeAmount().stripTrailingZeros(), "Quoted fee");
+
+    FeeCollectionResult result =
+        service.collectFee(
+            FeeCollectionRequest.builder()
+                .transferAmount(amount)
+                .transferType(transferType)
+                .currencyCode(currency)
+                .transferMode(mode)
+                .clientId(CLIENT_ID)
+                .fromOfficeId(1L)
+                .fromAccount("10")
+                .fromAccountType(2)
+                .transferDateForFineract("2026-11-30")
+                .dateFormat("yyyy-MM-dd")
+                .locale("en")
+                .build());
+    assertEquals(
+        expectedFee.stripTrailingZeros(),
+        result.getFeeAmount().stripTrailingZeros(),
+        "Collector fee");
+
+    if (expectedFee.signum() == 0) {
+      assertEquals(FeeCollectionResult.Status.SKIPPED, result.getStatus());
+      verify(accountTransfersWritePlatformService, never()).create(any(JsonCommand.class));
+    } else {
+      assertEquals(FeeCollectionResult.Status.COMPLETED, result.getStatus());
+      ArgumentCaptor<JsonCommand> debit = ArgumentCaptor.forClass(JsonCommand.class);
+      verify(accountTransfersWritePlatformService).create(debit.capture());
+      BigDecimal debitAmount =
+          JsonParser.parseString(debit.getValue().json())
+              .getAsJsonObject()
+              .get("transferAmount")
+              .getAsBigDecimal();
+      assertEquals(
+          expectedFee.stripTrailingZeros(),
+          debitAmount.stripTrailingZeros(),
+          "Amount sent to Fineract");
+    }
+
+    ArgumentCaptor<SelfServiceTransferAudit> audit =
+        ArgumentCaptor.forClass(SelfServiceTransferAudit.class);
+    verify(transferAuditRepository).saveAndFlush(audit.capture());
+    assertEquals(
+        expectedFee.stripTrailingZeros(),
+        audit.getValue().getFeeAmount().stripTrailingZeros(),
+        "Audited fee");
   }
 }

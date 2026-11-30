@@ -124,53 +124,26 @@ public class AccountTransferQuoteService {
       }
     }
 
-    // 3. Apply daily threshold (SINPE_MOVIL) — same projected-total logic as confirm
-    if ("DAILY".equalsIgnoreCase(config.getThresholdPeriod())
-        && config.getThresholdAmount() != null
-        && config.getThresholdAmount().compareTo(BigDecimal.ZERO) > 0) {
-
-      if (sourceClient == null) {
-        throw new IllegalArgumentException("Source client is required for daily fee calculation.");
-      }
-      LocalDate today = DateUtils.getLocalDateOfTenant();
-
-      BigDecimal alreadyTransferredToday =
-          transferAuditRepository.getDailySinpeMovilTotal(sourceClient.getId(), today);
-      if (alreadyTransferredToday == null) {
-        alreadyTransferredToday = BigDecimal.ZERO;
-      }
-
-      BigDecimal projected = alreadyTransferredToday.add(request.getTransferAmount());
-
-      if (projected.compareTo(config.getThresholdAmount()) <= 0) {
-        fee = BigDecimal.ZERO;
-        feeDescription = "Exento: Dentro del umbral diario SINPE Móvil";
-        log.info(
-            "SINPE_MOVIL threshold: projected {} ≤ {}. Fee waived.",
-            projected,
-            config.getThresholdAmount());
-      } else {
-        if (config.getThresholdFeeValue() != null) {
-          fee = config.getThresholdFeeValue();
+    if (TransferFeeThreshold.isConfigured(config)) {
+      BigDecimal thresholdBasis = request.getTransferAmount();
+      boolean daily = TransferFeeThreshold.isDaily(config);
+      if (daily) {
+        if (sourceClient == null) {
+          throw new IllegalArgumentException(
+              "Source client is required for daily fee calculation.");
         }
-        log.info("SINPE_MOVIL threshold exceeded (projected {}). Applying fee {}.", projected, fee);
+        LocalDate today = DateUtils.getLocalDateOfTenant();
+        BigDecimal alreadyTransferredToday =
+            transferAuditRepository.getDailySinpeMovilTotal(sourceClient.getId(), today);
+        if (alreadyTransferredToday != null) {
+          thresholdBasis = thresholdBasis.add(alreadyTransferredToday);
+        }
       }
-    } else if (config.getThresholdAmount() != null
-        && config.getThresholdAmount().compareTo(BigDecimal.ZERO) > 0) {
-      // Non-daily threshold: compare current amount only
-      if (request.getTransferAmount().compareTo(config.getThresholdAmount()) <= 0) {
-        fee = BigDecimal.ZERO;
-        log.debug(
-            "Transfer amount {} is at or below threshold {}. Fee exempted.",
-            request.getTransferAmount(),
-            config.getThresholdAmount());
-      } else if (config.getThresholdFeeValue() != null) {
-        fee = config.getThresholdFeeValue();
-        log.debug(
-            "Transfer amount {} exceeds threshold {}. Applied threshold fee: {}",
-            request.getTransferAmount(),
-            config.getThresholdAmount(),
-            fee);
+
+      TransferFeeThreshold threshold = TransferFeeThreshold.apply(config, thresholdBasis, fee);
+      fee = threshold.feeAmount();
+      if (daily && threshold.waived()) {
+        feeDescription = TransferFeeThreshold.DAILY_WAIVER_DESCRIPTION;
       }
     }
 
