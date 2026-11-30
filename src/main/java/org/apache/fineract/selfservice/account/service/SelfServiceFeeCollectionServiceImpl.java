@@ -198,33 +198,25 @@ public class SelfServiceFeeCollectionServiceImpl implements SelfServiceFeeCollec
       }
 
       // ---------------------------------------------------------------
-      // 5. Daily threshold (SINPE_MOVIL)
+      // 5. Apply the configured per-transfer or daily threshold
       // ---------------------------------------------------------------
-      if ("DAILY".equalsIgnoreCase(feeConfig.getThresholdPeriod())
-          && feeConfig.getThresholdAmount() != null
-          && feeConfig.getThresholdAmount().compareTo(BigDecimal.ZERO) > 0) {
-
-        LocalDate today = DateUtils.getLocalDateOfTenant();
-        BigDecimal alreadyToday =
-            transferAuditRepository.getDailySinpeMovilTotal(req.getClientId(), today);
-        if (alreadyToday == null) {
-          alreadyToday = BigDecimal.ZERO;
+      if (TransferFeeThreshold.isConfigured(feeConfig)) {
+        BigDecimal thresholdBasis = req.getTransferAmount();
+        boolean daily = TransferFeeThreshold.isDaily(feeConfig);
+        if (daily) {
+          LocalDate today = DateUtils.getLocalDateOfTenant();
+          BigDecimal alreadyToday =
+              transferAuditRepository.getDailySinpeMovilTotal(req.getClientId(), today);
+          if (alreadyToday != null) {
+            thresholdBasis = thresholdBasis.add(alreadyToday);
+          }
         }
 
-        BigDecimal projected = alreadyToday.add(req.getTransferAmount());
-        if (projected.compareTo(feeConfig.getThresholdAmount()) <= 0) {
-          feeAmount = BigDecimal.ZERO;
-          feeDescription = "Exento: Dentro del umbral diario SINPE Móvil";
-          log.info(
-              "FEE_COLLECT: SINPE threshold OK (projected {} ≤ {}). Fee waived.",
-              projected,
-              feeConfig.getThresholdAmount());
-        } else if (feeConfig.getThresholdFeeValue() != null) {
-          feeAmount = feeConfig.getThresholdFeeValue();
-          log.info(
-              "FEE_COLLECT: SINPE threshold exceeded (projected {}). Applying threshold fee {}.",
-              projected,
-              feeAmount);
+        TransferFeeThreshold threshold =
+            TransferFeeThreshold.apply(feeConfig, thresholdBasis, feeAmount);
+        feeAmount = threshold.feeAmount();
+        if (daily && threshold.waived()) {
+          feeDescription = TransferFeeThreshold.DAILY_WAIVER_DESCRIPTION;
         }
       }
 
