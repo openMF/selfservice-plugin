@@ -151,7 +151,10 @@ public class SelfAccountTransferApiResource {
   @Produces({MediaType.APPLICATION_JSON})
   @Operation(
       summary = "Confirm Transfer",
-      description = "Sends OTP or executes the transfer if OTP is valid.")
+      description =
+          "Confirms the transfer with a valid OTP or step-up token. For a fee that requires"
+              + " currency conversion, send the feeAmount from the quote. If the current fee"
+              + " differs, get a new quote and confirm its amount.")
   @ApiResponses({
     @ApiResponse(
         responseCode = "200",
