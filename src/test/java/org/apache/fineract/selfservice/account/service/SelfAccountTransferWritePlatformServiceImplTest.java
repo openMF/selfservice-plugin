@@ -548,6 +548,77 @@ class SelfAccountTransferWritePlatformServiceImplTest {
     verify(applicationEventPublisher).publishEvent(any());
   }
 
+  @Test
+  void confirmTransfer_requiresAFreshQuoteBeforeAnyDebitWhenTheConvertedFeeChanges() {
+    numericSourceAccount(SAVINGS_ID, savingsAccount(SAVINGS_ID, ownClient, new BigDecimal("3000")));
+    AccountTransferConfirmRequest request = confirmRequest("PIN");
+    request.setFeeAmount(new BigDecimal("1560"));
+    when(quoteService.calculateConvertedFeeForConfirmation(request, ownClient))
+        .thenReturn(
+            Optional.of(
+                new AccountTransferQuoteResponse(
+                    new BigDecimal("1590"), new BigDecimal("1600"), "CRC", "converted fee")));
+
+    var error =
+        assertThrows(
+            PlatformApiDataValidationException.class,
+            () -> service.confirmTransfer(request, httpRequest));
+
+    assertEquals("feeAmount", error.getErrors().getFirst().getParameterName());
+    assertEquals(
+        "validation.msg.accounttransfer.feeAmount.fee.reconfirmation.required",
+        error.getErrors().getFirst().getUserMessageGlobalisationCode());
+    verifyNoInteractions(
+        stepUpGuard,
+        registrationRepository,
+        pinExternalTransferService,
+        accountTransfersWritePlatformService,
+        feeCollectionService);
+  }
+
+  @Test
+  void confirmTransfer_passesTheServerValidatedConvertedFeeToCollection() throws Exception {
+    numericSourceAccount(SAVINGS_ID, savingsAccount(SAVINGS_ID, ownClient, new BigDecimal("3000")));
+    SelfServiceRegistration registration = validOtpRegistration();
+    when(registrationRepository.findUserOtps(
+            OWN_CLIENT_ID, "selfuser", SelfServiceRequestType.ACCOUNT_TRANSFER, OTP))
+        .thenReturn(List.of(registration));
+    AccountTransferConfirmRequest request = confirmRequest("PIN");
+    request.setFeeAmount(new BigDecimal("1590.0"));
+    BigDecimal convertedFee = new BigDecimal("1590.00");
+    when(quoteService.calculateConvertedFeeForConfirmation(request, ownClient))
+        .thenReturn(
+            Optional.of(
+                new AccountTransferQuoteResponse(
+                    convertedFee, new BigDecimal("1600"), "CRC", "converted fee")));
+    when(pinExternalTransferService.getAccountInfo("DEST-IBAN"))
+        .thenReturn(
+            """
+            {"holder":"Receiver","holderId":"1","holderIdType":1,"currencyCode":"CRC"}
+            """);
+    when(pinExternalTransferService.executePinTransfer(any()))
+        .thenReturn(
+            """
+            {"operationId":"op-1","amount":10,"currency":"CRC","stateCode":32}
+            """);
+    when(feeCollectionService.collectFee(any()))
+        .thenReturn(
+            FeeCollectionResult.builder()
+                .successful(true)
+                .status(FeeCollectionResult.Status.COMPLETED)
+                .feeAmount(convertedFee)
+                .currency("CRC")
+                .build());
+
+    service.confirmTransfer(request, httpRequest);
+
+    ArgumentCaptor<FeeCollectionRequest> debit =
+        ArgumentCaptor.forClass(FeeCollectionRequest.class);
+    verify(feeCollectionService).collectFee(debit.capture());
+    assertEquals(convertedFee, debit.getValue().getConfirmedConvertedFee());
+    assertEquals("converted fee", debit.getValue().getConfirmedConvertedFeeDescription());
+  }
+
   /**
    * MX-503: once the gateway accepted the transfer, an answer that is not JSON must not fail the
    * confirm, or the rollback would free the consumed OTP for a second send.
@@ -1593,7 +1664,13 @@ class SelfAccountTransferWritePlatformServiceImplTest {
 
   private SelfServiceTransferApproval approval(
       Long requestedBy, SelfServiceTransferApproval.Status status) {
-    AccountTransferConfirmRequest request = confirmRequest("PIN");
+    return approval(requestedBy, status, confirmRequest("PIN"));
+  }
+
+  private SelfServiceTransferApproval approval(
+      Long requestedBy,
+      SelfServiceTransferApproval.Status status,
+      AccountTransferConfirmRequest request) {
     request.setOtp(null);
     return SelfServiceTransferApproval.builder()
         .id(APPROVAL_ID)
@@ -1802,6 +1879,31 @@ class SelfAccountTransferWritePlatformServiceImplTest {
     verifyNoInteractions(pinExternalTransferService);
     verify(stepUpGuard, never()).requireIfProtected(any(), any(), any());
     verify(transferApprovalRepository, never()).decide(any(), any(), any(), any(), any());
+  }
+
+  @Test
+  void approveTransfer_leavesTheApprovalPendingIfTheConvertedFeeChanged() {
+    approverOtpProtected(true);
+    AccountTransferConfirmRequest request = confirmRequest("PIN");
+    request.setFeeAmount(new BigDecimal("1560"));
+    approvalExists(approval(INITIATOR_ID, SelfServiceTransferApproval.Status.PENDING, request));
+    callerIsActiveSignatory(true);
+    initiatorCanStillTransfer();
+    when(quoteService.calculateConvertedFeeForConfirmation(any(), eq(ownClient)))
+        .thenReturn(
+            Optional.of(
+                new AccountTransferQuoteResponse(
+                    new BigDecimal("1590"), new BigDecimal("1600"), "CRC", "converted fee")));
+
+    var error =
+        assertThrows(
+            PlatformApiDataValidationException.class,
+            () -> service.approveTransfer(APPROVAL_ID, httpRequest));
+
+    assertTrue(errorCodes(error).contains("fee.reconfirmation.required"));
+    verify(stepUpGuard, never()).requireIfProtected(any(), any(), any());
+    verify(transferApprovalRepository, never()).decide(any(), any(), any(), any(), any());
+    verifyNoInteractions(pinExternalTransferService, feeCollectionService);
   }
 
   @Test
