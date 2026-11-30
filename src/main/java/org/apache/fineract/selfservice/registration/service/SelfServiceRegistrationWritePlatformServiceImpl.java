@@ -1063,8 +1063,7 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
 
   private void validateForDuplicateUsernameForEnrollment(String username) {
     boolean isDuplicateUserName = this.appUserReadPlatformService.isUsernameExist(username);
-    if (isDuplicateUserName)
-      throw buildDuplicateUsernameConflict(username);
+    if (isDuplicateUserName) throw buildDuplicateUsernameConflict(username);
   }
 
   private SelfServiceEnrollmentConflictException enrollmentConflict(

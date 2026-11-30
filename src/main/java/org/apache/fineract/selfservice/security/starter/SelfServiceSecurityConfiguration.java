@@ -275,8 +275,10 @@ public class SelfServiceSecurityConfiguration {
     authProvider.setPasswordEncoder(selfServicePasswordEncoder());
     authProvider.setPreAuthenticationChecks(
         new org.apache.fineract.selfservice.security.service.SelfServiceUserDetailsChecker(
-            platformUserDetailsChecker));
-    authProvider.setPostAuthenticationChecks(platformUserDetailsChecker);
+            platformUserDetailsChecker, false));
+    authProvider.setPostAuthenticationChecks(
+        new org.apache.fineract.selfservice.security.service.SelfServiceUserDetailsChecker(
+            platformUserDetailsChecker, true));
     return authProvider;
   }
 

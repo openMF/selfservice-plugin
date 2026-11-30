@@ -9,15 +9,22 @@ package org.apache.fineract.selfservice.security;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import org.apache.fineract.infrastructure.security.service.TenantAwareJpaPlatformUserDetailsService;
+import org.apache.fineract.selfservice.security.exception.SelfServiceDisabledException;
 import org.apache.fineract.selfservice.security.service.SelfServiceAuthenticationTokenService;
 import org.apache.fineract.selfservice.security.service.TenantAwareJpaPlatformSelfServiceUserDetailsService;
+import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUser;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.ApplicationContext;
+import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.test.context.ContextConfiguration;
@@ -39,6 +46,9 @@ class SelfServiceSecurityWiringTest {
 
   @Qualifier("selfServiceAuthenticationProvider") @Autowired
   private DaoAuthenticationProvider selfServiceProvider;
+
+  @Autowired
+  private TenantAwareJpaPlatformSelfServiceUserDetailsService selfServiceUserDetailsService;
 
   @Test
   void selfServiceAuthProvider_usesSelfServiceUserDetailsService() {
@@ -93,5 +103,43 @@ class SelfServiceSecurityWiringTest {
         "@Qualifier annotation missing on constructor parameter. Check lombok.config has:"
             + " lombok.copyableAnnotations +="
             + " org.springframework.beans.factory.annotation.Qualifier");
+  }
+
+  @Test
+  void
+      selfServiceAuthProvider_disabledAccount_withIncorrectPassword_throwsBadCredentialsException() {
+    AppSelfServiceUser disabledUser = mock(AppSelfServiceUser.class);
+    when(disabledUser.getUsername()).thenReturn("disabledUser");
+    when(disabledUser.getPassword()).thenReturn("{noop}correctPass");
+    when(disabledUser.isEnabled()).thenReturn(false);
+    when(disabledUser.isAccountNonLocked()).thenReturn(true);
+    when(disabledUser.isAccountNonExpired()).thenReturn(true);
+    when(disabledUser.isCredentialsNonExpired()).thenReturn(true);
+    when(selfServiceUserDetailsService.loadUserByUsername("disabledUser")).thenReturn(disabledUser);
+
+    assertThrows(
+        BadCredentialsException.class,
+        () ->
+            selfServiceProvider.authenticate(
+                new UsernamePasswordAuthenticationToken("disabledUser", "wrongPass")));
+  }
+
+  @Test
+  void
+      selfServiceAuthProvider_disabledAccount_withCorrectPassword_throwsSelfServiceDisabledException() {
+    AppSelfServiceUser disabledUser = mock(AppSelfServiceUser.class);
+    when(disabledUser.getUsername()).thenReturn("disabledUser");
+    when(disabledUser.getPassword()).thenReturn("{noop}correctPass");
+    when(disabledUser.isEnabled()).thenReturn(false);
+    when(disabledUser.isAccountNonLocked()).thenReturn(true);
+    when(disabledUser.isAccountNonExpired()).thenReturn(true);
+    when(disabledUser.isCredentialsNonExpired()).thenReturn(true);
+    when(selfServiceUserDetailsService.loadUserByUsername("disabledUser")).thenReturn(disabledUser);
+
+    assertThrows(
+        SelfServiceDisabledException.class,
+        () ->
+            selfServiceProvider.authenticate(
+                new UsernamePasswordAuthenticationToken("disabledUser", "correctPass")));
   }
 }
