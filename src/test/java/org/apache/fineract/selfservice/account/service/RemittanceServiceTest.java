@@ -7,6 +7,7 @@
 package org.apache.fineract.selfservice.account.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -20,9 +21,14 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withServerError;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -44,23 +50,36 @@ import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceU
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.test.web.client.MockRestServiceServer;
+import org.springframework.web.client.HttpServerErrorException;
+import org.springframework.web.client.RestTemplate;
 
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
 class RemittanceServiceTest {
 
   private static final Long OWN_CLIENT_ID = 7L;
+  private static final String GATEWAY_HOST = "https://remittance.example.test";
+  private static final String CONFIRM_PAYOUT_URL =
+      GATEWAY_HOST + "/default/RIA/transactions/PIN1/payout-confirmation/" + OWN_CLIENT_ID;
 
   @Mock private RemittanceExternalService externalService;
   @Mock private SelfServiceRemittanceRepository remittanceRepository;
   @Mock private PlatformSelfServiceSecurityContext context;
   @Mock private SelfServiceOwnershipGuard ownershipGuard;
+  @Mock private JdbcTemplate jdbcTemplate;
 
   @InjectMocks private RemittanceService remittanceService;
 
@@ -109,6 +128,96 @@ class RemittanceServiceTest {
     assertEquals("PAID", response.getStatus());
     verify(externalService).confirmPayout(eq("RIA"), eq("PIN1"), eq("7"), any());
     verifyNoInteractions(ownershipGuard);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"assign", "confirm", "unassign", "reject"})
+  void payoutOperations_rejectDisabledGatewayBeforeHttpOrAudit(String operation) {
+    RemittanceExternalService adapter = gatewayAdapter(false);
+    MockRestServiceServer gateway = mockGateway(adapter);
+    RemittanceService service = newService(adapter);
+    RemittancePayoutRequest request = new RemittancePayoutRequest();
+
+    GeneralPlatformDomainRuleException error =
+        assertThrows(
+            GeneralPlatformDomainRuleException.class,
+            () -> {
+              switch (operation) {
+                case "assign" -> service.assignPayout("RIA", "PIN1", request);
+                case "confirm" -> service.confirmPayout("RIA", "PIN1", request);
+                case "unassign" -> service.unassignPayout("RIA", "PIN1", request);
+                case "reject" -> service.rejectPayout("RIA", "PIN1", request);
+                default -> throw new IllegalArgumentException(operation);
+              }
+            });
+
+    assertEquals("error.msg.remittance.service.disabled", error.getGlobalisationMessageCode());
+    gateway.verify();
+    verifyNoInteractions(remittanceRepository);
+  }
+
+  @Test
+  void confirmPayout_updatesAuditWhenEnabledGatewaySucceeds() {
+    RemittanceExternalService adapter = gatewayAdapter(true);
+    MockRestServiceServer gateway = mockGateway(adapter);
+    RemittanceService service = newService(adapter);
+    String providerResponse = "{\"status\":\"PAID\"}";
+    gateway
+        .expect(requestTo(CONFIRM_PAYOUT_URL))
+        .andExpect(method(HttpMethod.POST))
+        .andRespond(withSuccess(providerResponse, MediaType.APPLICATION_JSON));
+
+    SelfServiceRemittance row = new SelfServiceRemittance();
+    row.setStatus("READY_FOR_PAYOUT");
+    when(remittanceRepository.findByPinAndVendor("PIN1", "RIA")).thenReturn(Optional.of(row));
+
+    RemittanceResponse response =
+        service.confirmPayout("RIA", "PIN1", new RemittancePayoutRequest());
+
+    assertEquals("PAID", response.getStatus());
+    assertEquals("PAID", row.getStatus());
+    assertEquals(providerResponse, row.getExternalResponse());
+    verify(remittanceRepository).save(row);
+    gateway.verify();
+  }
+
+  @Test
+  void confirmPayout_skipsAuditWhenEnabledGatewayFails() {
+    RemittanceExternalService adapter = gatewayAdapter(true);
+    MockRestServiceServer gateway = mockGateway(adapter);
+    RemittanceService service = newService(adapter);
+    gateway
+        .expect(requestTo(CONFIRM_PAYOUT_URL))
+        .andExpect(method(HttpMethod.POST))
+        .andRespond(withServerError());
+
+    RuntimeException error =
+        assertThrows(
+            RuntimeException.class,
+            () -> service.confirmPayout("RIA", "PIN1", new RemittancePayoutRequest()));
+
+    assertInstanceOf(HttpServerErrorException.class, error.getCause());
+    gateway.verify();
+    verifyNoInteractions(remittanceRepository);
+  }
+
+  private RemittanceExternalService gatewayAdapter(boolean enabled) {
+    when(jdbcTemplate.queryForList(anyString(), eq("RemittanceService")))
+        .thenReturn(
+            List.of(
+                Map.of("name", "isEnabled", "value", Boolean.toString(enabled)),
+                Map.of("name", "host", "value", GATEWAY_HOST)));
+    return new RemittanceExternalService(jdbcTemplate);
+  }
+
+  private static MockRestServiceServer mockGateway(RemittanceExternalService adapter) {
+    return MockRestServiceServer.bindTo(
+            (RestTemplate) ReflectionTestUtils.getField(adapter, "restTemplate"))
+        .build();
+  }
+
+  private RemittanceService newService(RemittanceExternalService gateway) {
+    return new RemittanceService(gateway, remittanceRepository, context, ownershipGuard);
   }
 
   @Test
