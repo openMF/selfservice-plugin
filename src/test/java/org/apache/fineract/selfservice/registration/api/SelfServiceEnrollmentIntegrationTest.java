@@ -8,9 +8,7 @@ package org.apache.fineract.selfservice.registration.api;
 
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.equalTo;
-import static org.hamcrest.Matchers.greaterThan;
-import static org.hamcrest.Matchers.greaterThanOrEqualTo;
-import static org.hamcrest.Matchers.notNullValue;
+import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -357,7 +355,7 @@ public class SelfServiceEnrollmentIntegrationTest extends SelfServiceIntegration
         """
             .formatted(username, password, id2, id2);
 
-    // Step 3 & 4: Assert 409 Conflict and verify onboarding fields in response
+    // Step 3 & 4: Assert 409 Conflict and verify sensitive fields are NOT exposed
     given(SelfServiceTestUtils.requestSpec(getFineractPort()))
         .body(duplicatePayload)
         .when()
@@ -365,14 +363,9 @@ public class SelfServiceEnrollmentIntegrationTest extends SelfServiceIntegration
         .then()
         .statusCode(409)
         .body("userMessageGlobalisationCode", equalTo("error.msg.user.duplicate.username"))
-        .body("userId", notNullValue())
-        .body("pendingConfirmation", equalTo(true))
-        .body("onboarding", notNullValue())
-        .body("onboarding.onboardingComplete", equalTo(false))
-        .body("onboarding.totalSteps", greaterThan(0))
-        .body("onboarding.completedSteps", greaterThanOrEqualTo(0))
-        .body("onboarding.currentStep", notNullValue())
-        .body("onboarding.steps", notNullValue());
+        .body("userId", nullValue())
+        .body("pendingConfirmation", nullValue())
+        .body("onboarding", nullValue());
   }
 
   /** Verifies that a second enrollment attempt with the same mobile number returns a conflict. */
