@@ -62,4 +62,9 @@ public class FeeCollectionRequest implements Serializable {
 
   /** Fee amount the client quoted (informational, may be null / 0) */
   private BigDecimal clientFeeAmount;
+
+  /** Server-calculated fee accepted during confirmation, including currency conversion. */
+  private BigDecimal confirmedConvertedFee;
+
+  private String confirmedConvertedFeeDescription;
 }

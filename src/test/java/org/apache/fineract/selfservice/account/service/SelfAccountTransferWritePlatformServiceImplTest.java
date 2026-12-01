@@ -73,6 +73,8 @@ import org.apache.fineract.selfservice.account.domain.SelfServiceSameBankTransfe
 import org.apache.fineract.selfservice.account.domain.SelfServiceTransferApproval;
 import org.apache.fineract.selfservice.account.domain.SelfServiceTransferApprovalRepository;
 import org.apache.fineract.selfservice.account.domain.SelfServiceTransferAuditRepository;
+import org.apache.fineract.selfservice.account.exception.BeneficiaryTransferLimitExceededException;
+import org.apache.fineract.selfservice.account.exception.DailyTPTTransactionAmountLimitExceededException;
 import org.apache.fineract.selfservice.notification.NotificationCooldownCache;
 import org.apache.fineract.selfservice.notification.SelfServiceNotificationEvent;
 import org.apache.fineract.selfservice.notification.util.NotificationDeliveryModeUtil;
@@ -544,6 +546,77 @@ class SelfAccountTransferWritePlatformServiceImplTest {
     verify(pinExternalTransferService).executePinTransfer(any());
     verify(feeCollectionService).collectFee(any());
     verify(applicationEventPublisher).publishEvent(any());
+  }
+
+  @Test
+  void confirmTransfer_requiresAFreshQuoteBeforeAnyDebitWhenTheConvertedFeeChanges() {
+    numericSourceAccount(SAVINGS_ID, savingsAccount(SAVINGS_ID, ownClient, new BigDecimal("3000")));
+    AccountTransferConfirmRequest request = confirmRequest("PIN");
+    request.setFeeAmount(new BigDecimal("1560"));
+    when(quoteService.calculateConvertedFeeForConfirmation(request, ownClient))
+        .thenReturn(
+            Optional.of(
+                new AccountTransferQuoteResponse(
+                    new BigDecimal("1590"), new BigDecimal("1600"), "CRC", "converted fee")));
+
+    var error =
+        assertThrows(
+            PlatformApiDataValidationException.class,
+            () -> service.confirmTransfer(request, httpRequest));
+
+    assertEquals("feeAmount", error.getErrors().getFirst().getParameterName());
+    assertEquals(
+        "validation.msg.accounttransfer.feeAmount.fee.reconfirmation.required",
+        error.getErrors().getFirst().getUserMessageGlobalisationCode());
+    verifyNoInteractions(
+        stepUpGuard,
+        registrationRepository,
+        pinExternalTransferService,
+        accountTransfersWritePlatformService,
+        feeCollectionService);
+  }
+
+  @Test
+  void confirmTransfer_passesTheServerValidatedConvertedFeeToCollection() throws Exception {
+    numericSourceAccount(SAVINGS_ID, savingsAccount(SAVINGS_ID, ownClient, new BigDecimal("3000")));
+    SelfServiceRegistration registration = validOtpRegistration();
+    when(registrationRepository.findUserOtps(
+            OWN_CLIENT_ID, "selfuser", SelfServiceRequestType.ACCOUNT_TRANSFER, OTP))
+        .thenReturn(List.of(registration));
+    AccountTransferConfirmRequest request = confirmRequest("PIN");
+    request.setFeeAmount(new BigDecimal("1590.0"));
+    BigDecimal convertedFee = new BigDecimal("1590.00");
+    when(quoteService.calculateConvertedFeeForConfirmation(request, ownClient))
+        .thenReturn(
+            Optional.of(
+                new AccountTransferQuoteResponse(
+                    convertedFee, new BigDecimal("1600"), "CRC", "converted fee")));
+    when(pinExternalTransferService.getAccountInfo("DEST-IBAN"))
+        .thenReturn(
+            """
+            {"holder":"Receiver","holderId":"1","holderIdType":1,"currencyCode":"CRC"}
+            """);
+    when(pinExternalTransferService.executePinTransfer(any()))
+        .thenReturn(
+            """
+            {"operationId":"op-1","amount":10,"currency":"CRC","stateCode":32}
+            """);
+    when(feeCollectionService.collectFee(any()))
+        .thenReturn(
+            FeeCollectionResult.builder()
+                .successful(true)
+                .status(FeeCollectionResult.Status.COMPLETED)
+                .feeAmount(convertedFee)
+                .currency("CRC")
+                .build());
+
+    service.confirmTransfer(request, httpRequest);
+
+    ArgumentCaptor<FeeCollectionRequest> debit =
+        ArgumentCaptor.forClass(FeeCollectionRequest.class);
+    verify(feeCollectionService).collectFee(debit.capture());
+    assertEquals(convertedFee, debit.getValue().getConfirmedConvertedFee());
+    assertEquals("converted fee", debit.getValue().getConfirmedConvertedFeeDescription());
   }
 
   /**
@@ -1591,7 +1664,13 @@ class SelfAccountTransferWritePlatformServiceImplTest {
 
   private SelfServiceTransferApproval approval(
       Long requestedBy, SelfServiceTransferApproval.Status status) {
-    AccountTransferConfirmRequest request = confirmRequest("PIN");
+    return approval(requestedBy, status, confirmRequest("PIN"));
+  }
+
+  private SelfServiceTransferApproval approval(
+      Long requestedBy,
+      SelfServiceTransferApproval.Status status,
+      AccountTransferConfirmRequest request) {
     request.setOtp(null);
     return SelfServiceTransferApproval.builder()
         .id(APPROVAL_ID)
@@ -1803,6 +1882,31 @@ class SelfAccountTransferWritePlatformServiceImplTest {
   }
 
   @Test
+  void approveTransfer_leavesTheApprovalPendingIfTheConvertedFeeChanged() {
+    approverOtpProtected(true);
+    AccountTransferConfirmRequest request = confirmRequest("PIN");
+    request.setFeeAmount(new BigDecimal("1560"));
+    approvalExists(approval(INITIATOR_ID, SelfServiceTransferApproval.Status.PENDING, request));
+    callerIsActiveSignatory(true);
+    initiatorCanStillTransfer();
+    when(quoteService.calculateConvertedFeeForConfirmation(any(), eq(ownClient)))
+        .thenReturn(
+            Optional.of(
+                new AccountTransferQuoteResponse(
+                    new BigDecimal("1590"), new BigDecimal("1600"), "CRC", "converted fee")));
+
+    var error =
+        assertThrows(
+            PlatformApiDataValidationException.class,
+            () -> service.approveTransfer(APPROVAL_ID, httpRequest));
+
+    assertTrue(errorCodes(error).contains("fee.reconfirmation.required"));
+    verify(stepUpGuard, never()).requireIfProtected(any(), any(), any());
+    verify(transferApprovalRepository, never()).decide(any(), any(), any(), any(), any());
+    verifyNoInteractions(pinExternalTransferService, feeCollectionService);
+  }
+
+  @Test
   void approveTransfer_whenFundsDroppedSinceConfirm_isRefusedBeforeTheApprovalOrOtpIsUsed() {
     approverOtpProtected(true);
     approvalExists(pendingApproval(INITIATOR_ID));
@@ -1931,6 +2035,135 @@ class SelfAccountTransferWritePlatformServiceImplTest {
   void retrievePendingApprovals_forANonSignatory_isEmpty() {
     assertEquals("[]", service.retrievePendingApprovals());
     verifyNoInteractions(transferApprovalRepository);
+  }
+
+  // --- Transfer limits on the confirmed and approved paths ---
+
+  private static final Long DESTINATION_ID = 88L;
+
+  /** A SAME_BANK transfer of 10 from the user's savings to account 88 of the given client. */
+  private AccountTransferConfirmRequest sameBankTransferTo(Client destinationOwner) {
+    SavingsAccount ownSavings = savingsAccount(SAVINGS_ID, ownClient, new BigDecimal("100.00"));
+    numericSourceAccount(SAVINGS_ID, ownSavings);
+    numericSourceAccount(
+        DESTINATION_ID, savingsAccount(DESTINATION_ID, destinationOwner, BigDecimal.ZERO));
+    AccountTransferConfirmRequest request = confirmRequest("SAME_BANK");
+    request.setToAccount(String.valueOf(DESTINATION_ID));
+    return request;
+  }
+
+  private void beneficiaryLimit(Long limit) {
+    when(tptBeneficiaryReadPlatformService.getTransferLimit(USER_ID, DESTINATION_ID, 2))
+        .thenReturn(limit);
+  }
+
+  private void dailyTptLimit(long limit, String transferredToday) {
+    when(configurationDomainService.isDailyTPTLimitEnabled()).thenReturn(true);
+    when(configurationDomainService.getDailyTPTLimit()).thenReturn(limit);
+    when(accountTransfersReadPlatformService.getTotalTransactionAmount(
+            SAVINGS_ID, 2, TEST_NOW.toLocalDate()))
+        .thenReturn(new BigDecimal(transferredToday));
+  }
+
+  @Test
+  void confirmTransfer_overTheBeneficiaryLimit_isRefusedBeforeTheOtpIsUsed() {
+    stepUpProtectsConfirmation(false);
+    AccountTransferConfirmRequest request = sameBankTransferTo(foreignClient);
+    beneficiaryLimit(5L);
+
+    assertThrows(
+        BeneficiaryTransferLimitExceededException.class,
+        () -> service.confirmTransfer(request, httpRequest));
+
+    verifyNoInteractions(registrationRepository, accountTransfersWritePlatformService);
+  }
+
+  @Test
+  void confirmTransfer_overTheDailyTptLimit_isRefusedBeforeTheOtpIsUsed() {
+    stepUpProtectsConfirmation(false);
+    AccountTransferConfirmRequest request = sameBankTransferTo(foreignClient);
+    beneficiaryLimit(null);
+    dailyTptLimit(100L, "95");
+
+    assertThrows(
+        DailyTPTTransactionAmountLimitExceededException.class,
+        () -> service.confirmTransfer(request, httpRequest));
+
+    verifyNoInteractions(registrationRepository, accountTransfersWritePlatformService);
+  }
+
+  @Test
+  void confirmTransfer_withinTheLimits_goesOnToTheOtp() {
+    stepUpProtectsConfirmation(false);
+    AccountTransferConfirmRequest request = sameBankTransferTo(foreignClient);
+    beneficiaryLimit(10L);
+    dailyTptLimit(100L, "90");
+
+    // No OTP was issued, so the confirmation stops there
+    assertThrows(
+        PlatformApiDataValidationException.class,
+        () -> service.confirmTransfer(request, httpRequest));
+
+    verify(registrationRepository)
+        .findUserOtps(OWN_CLIENT_ID, "selfuser", SelfServiceRequestType.ACCOUNT_TRANSFER, OTP);
+  }
+
+  @Test
+  void confirmTransfer_toTheUsersOwnAccount_hasNoThirdPartyLimits() {
+    stepUpProtectsConfirmation(false);
+    AccountTransferConfirmRequest request = sameBankTransferTo(ownClient);
+
+    assertThrows(
+        PlatformApiDataValidationException.class,
+        () -> service.confirmTransfer(request, httpRequest));
+
+    verify(registrationRepository)
+        .findUserOtps(OWN_CLIENT_ID, "selfuser", SelfServiceRequestType.ACCOUNT_TRANSFER, OTP);
+    verifyNoInteractions(tptBeneficiaryReadPlatformService, accountTransfersReadPlatformService);
+  }
+
+  @Test
+  void confirmTransfer_pinChannel_keepsItsOwnRules() {
+    stepUpProtectsConfirmation(false);
+    SavingsAccount ownSavings = savingsAccount(SAVINGS_ID, ownClient, new BigDecimal("100.00"));
+    numericSourceAccount(SAVINGS_ID, ownSavings);
+
+    assertThrows(
+        PlatformApiDataValidationException.class,
+        () -> service.confirmTransfer(confirmRequest("PIN"), httpRequest));
+
+    verifyNoInteractions(tptBeneficiaryReadPlatformService, accountTransfersReadPlatformService);
+  }
+
+  @Test
+  void approveTransfer_overTheBeneficiaryLimit_isRefusedBeforeTheApprovalOrOtpIsUsed() {
+    approverOtpProtected(true);
+    callerIsActiveSignatory(true);
+    decisionWins(true);
+    initiator(true);
+    AccountTransferConfirmRequest held = sameBankTransferTo(foreignClient);
+    held.setOtp(null);
+    approvalExists(
+        SelfServiceTransferApproval.builder()
+            .id(APPROVAL_ID)
+            .clientId(OWN_CLIENT_ID)
+            .requestedBy(INITIATOR_ID)
+            .status(SelfServiceTransferApproval.Status.PENDING)
+            .transferAmount(BigDecimal.TEN)
+            .currencyCode("CRC")
+            .requestJson(new com.google.gson.Gson().toJson(held))
+            .createdAt(TEST_NOW)
+            .build());
+    when(tptBeneficiaryReadPlatformService.getTransferLimit(INITIATOR_ID, DESTINATION_ID, 2))
+        .thenReturn(5L);
+
+    assertThrows(
+        BeneficiaryTransferLimitExceededException.class,
+        () -> service.approveTransfer(APPROVAL_ID, httpRequest));
+
+    verify(stepUpGuard, never()).requireIfProtected(any(), any(), any());
+    verify(transferApprovalRepository, never()).decide(any(), any(), any(), any(), any());
+    verifyNoInteractions(accountTransfersWritePlatformService);
   }
 
   private static String errorCodes(PlatformApiDataValidationException ex) {

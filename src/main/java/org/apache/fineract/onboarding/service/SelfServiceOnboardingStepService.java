@@ -13,6 +13,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
@@ -128,7 +129,7 @@ public class SelfServiceOnboardingStepService {
     }
     initializeSteps(appUserId);
     SelfServiceOnboardingStepDef target =
-        stepDefRepository.findByStepCode(upToStepCode.trim().toUpperCase()).orElse(null);
+        stepDefRepository.findByStepCode(upToStepCode.trim().toUpperCase(Locale.ROOT)).orElse(null);
     if (target == null) {
       log.warn("completeStepsUpTo: unknown stepCode={}", upToStepCode);
       return;
@@ -156,7 +157,7 @@ public class SelfServiceOnboardingStepService {
     }
     initializeSteps(appUserId);
 
-    String code = request.getStepCode().trim().toUpperCase();
+    String code = request.getStepCode().trim().toUpperCase(Locale.ROOT);
     SelfServiceOnboardingStepDef def =
         stepDefRepository
             .findByStepCodeAndActiveTrue(code)
@@ -167,7 +168,8 @@ public class SelfServiceOnboardingStepService {
     try {
       newStatus =
           OnboardingStepStatus.valueOf(
-              StringUtils.defaultIfBlank(request.getStatus(), "COMPLETED").toUpperCase());
+              StringUtils.defaultIfBlank(request.getStatus(), "COMPLETED")
+                  .toUpperCase(Locale.ROOT));
     } catch (Exception e) {
       throw validationError("status", "Invalid status: " + request.getStatus());
     }

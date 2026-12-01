@@ -327,7 +327,11 @@ public class SelfAccountTransferWritePlatformServiceImpl
         validateSourceAccountOwnership(
             user, request.getFromAccount(), request.getFromAccountType());
 
+    // Checked before the OTP, so a transfer over a limit doesn't use it up
+    checkLimitsOfConfirmedTransfer(request, user, sourceSavingsAccount);
+
     Client sourceClient = sourceSavingsAccount.getClient();
+    AccountTransferQuoteResponse confirmedFee = confirmConvertedFee(request, sourceClient);
     // MX-488: with step-up enabled for CONFIRM_TRANSFER the in-line OTP is replaced by a
     // single-use step-up token bound to this exact transfer; otherwise the legacy OTP applies.
     if (stepUpGuard.isProtected(StepUpAction.CONFIRM_TRANSFER)) {
@@ -337,9 +341,9 @@ public class SelfAccountTransferWritePlatformServiceImpl
     }
 
     if (requiresDualApproval(sourceSavingsAccount, request.getTransferAmount())) {
-      return holdForApproval(request, user, sourceSavingsAccount);
+      return holdForApproval(request, user, sourceSavingsAccount, confirmedFee);
     }
-    return executeConfirmedTransfer(request, user, sourceSavingsAccount, httpRequest);
+    return executeConfirmedTransfer(request, user, sourceSavingsAccount, httpRequest, confirmedFee);
   }
 
   /**
@@ -350,11 +354,12 @@ public class SelfAccountTransferWritePlatformServiceImpl
       AccountTransferConfirmRequest request,
       AppSelfServiceUser user,
       SavingsAccount sourceSavingsAccount,
-      HttpServletRequest httpRequest) {
+      HttpServletRequest httpRequest,
+      AccountTransferQuoteResponse confirmedFee) {
     validateSufficientFunds(
         sourceSavingsAccount,
         request.getTransferAmount(),
-        feeForBalanceCheck(request, sourceSavingsAccount.getClient()));
+        feeForBalanceCheck(request, sourceSavingsAccount.getClient(), confirmedFee));
 
     log.info(
         "CONFIRM: Starting two-step processing for channel: {} | Fee: {}",
@@ -366,22 +371,51 @@ public class SelfAccountTransferWritePlatformServiceImpl
 
     if ("PIN".equalsIgnoreCase(request.getTransferType())) {
       log.info("CONFIRM -> PIN account detected. Executing PIN transfer.");
-      return executePinTransfer(request, user, sourceSavingsAccount, httpRequest);
+      return executePinTransfer(request, user, sourceSavingsAccount, httpRequest, confirmedFee);
     } else if ("SINPE_MOVIL".equalsIgnoreCase(request.getTransferType())) {
       log.info("CONFIRM -> SINPE_MOVIL account detected. Executing SINPE_MOVIL transfer.");
-      return executeSinpeTransfer(request, user, sourceSavingsAccount, httpRequest);
+      return executeSinpeTransfer(request, user, sourceSavingsAccount, httpRequest, confirmedFee);
     } else if (isSameBankIbanAccount(cleanDestination)
         || "SAME_BANK".equalsIgnoreCase(request.getTransferType())) {
       log.info("CONFIRM -> Internal account detected. Executing local transfer.");
-      return executeInternalTransfer(request, user, sourceSavingsAccount, httpRequest);
+      return executeInternalTransfer(
+          request, user, sourceSavingsAccount, httpRequest, confirmedFee);
     } else {
       log.info("CONFIRM -> Fallback to internal transfer.");
-      return executeInternalTransfer(request, user, sourceSavingsAccount, httpRequest);
+      return executeInternalTransfer(
+          request, user, sourceSavingsAccount, httpRequest, confirmedFee);
     }
   }
 
+  private AccountTransferQuoteResponse confirmConvertedFee(
+      AccountTransferConfirmRequest request, Client sourceClient) {
+    AccountTransferQuoteResponse quote =
+        quoteService.calculateConvertedFeeForConfirmation(request, sourceClient).orElse(null);
+    if (quote != null
+        && (request.getFeeAmount() == null
+            || request.getFeeAmount().compareTo(quote.getFeeAmount()) != 0)) {
+      final List<ApiParameterError> errors = new ArrayList<>();
+      new DataValidatorBuilder(errors)
+          .resource("accounttransfer")
+          .parameter("feeAmount")
+          .value(request.getFeeAmount())
+          .failWithCode(
+              "fee.reconfirmation.required",
+              "The transfer fee must be confirmed at the current rate. Request a new quote and"
+                  + " confirm the quoted fee.");
+      throw new PlatformApiDataValidationException(errors);
+    }
+    return quote;
+  }
+
   /** The client's fee, or a recalculated quote when the client sent none. */
-  private BigDecimal feeForBalanceCheck(AccountTransferConfirmRequest request, Client client) {
+  private BigDecimal feeForBalanceCheck(
+      AccountTransferConfirmRequest request,
+      Client client,
+      AccountTransferQuoteResponse confirmedFee) {
+    if (confirmedFee != null) {
+      return confirmedFee.getFeeAmount();
+    }
     BigDecimal feeAmountFromClient =
         request.getFeeAmount() != null ? request.getFeeAmount() : BigDecimal.ZERO;
     if (feeAmountFromClient.compareTo(BigDecimal.ZERO) > 0) {
@@ -472,13 +506,14 @@ public class SelfAccountTransferWritePlatformServiceImpl
   private Object holdForApproval(
       AccountTransferConfirmRequest request,
       AppSelfServiceUser initiator,
-      SavingsAccount sourceSavingsAccount) {
+      SavingsAccount sourceSavingsAccount,
+      AccountTransferQuoteResponse confirmedFee) {
     requireApproverOtpAvailable();
     requireAnotherActiveSignatory(sourceSavingsAccount.getClient().getId(), initiator.getId());
     validateSufficientFunds(
         sourceSavingsAccount,
         request.getTransferAmount(),
-        feeForBalanceCheck(request, sourceSavingsAccount.getClient()));
+        feeForBalanceCheck(request, sourceSavingsAccount.getClient(), confirmedFee));
 
     request.setOtp(null);
     SelfServiceTransferApproval approval =
@@ -534,8 +569,9 @@ public class SelfAccountTransferWritePlatformServiceImpl
     AppSelfServiceUser approver = context.authenticatedSelfServiceUser();
     approver.validateHasCreatePermission("ACCOUNTTRANSFER");
 
-    Long claimedId =
+    ClaimedApproval claimed =
         newTransaction().execute(status -> claimApproval(approvalId, approver, httpRequest));
+    Long claimedId = claimed.id();
 
     try {
       return newTransaction()
@@ -548,7 +584,11 @@ public class SelfAccountTransferWritePlatformServiceImpl
                     approver.getId(),
                     transfer.initiator().getId());
                 return executeConfirmedTransfer(
-                    transfer.request(), transfer.initiator(), transfer.source(), httpRequest);
+                    transfer.request(),
+                    transfer.initiator(),
+                    transfer.source(),
+                    httpRequest,
+                    claimed.confirmedFee());
               });
     } catch (RuntimeException e) {
       log.error(
@@ -572,15 +612,18 @@ public class SelfAccountTransferWritePlatformServiceImpl
    * Checks everything that can be rejected up front (so a predictable refusal never burns the
    * approval or the OTP), consumes the step-up grant and moves PENDING to APPROVED.
    */
-  private Long claimApproval(
+  private ClaimedApproval claimApproval(
       Long approvalId, AppSelfServiceUser approver, HttpServletRequest httpRequest) {
     SelfServiceTransferApproval approval = requireDecidableBy(approvalId, approver);
     requireApproverOtpAvailable();
     ApprovedTransfer transfer = resolveApprovedTransfer(approval.getId());
+    AccountTransferQuoteResponse confirmedFee =
+        confirmConvertedFee(transfer.request(), transfer.source().getClient());
     validateSufficientFunds(
         transfer.source(),
         transfer.request().getTransferAmount(),
-        feeForBalanceCheck(transfer.request(), transfer.source().getClient()));
+        feeForBalanceCheck(transfer.request(), transfer.source().getClient(), confirmedFee));
+    checkLimitsOfConfirmedTransfer(transfer.request(), transfer.initiator(), transfer.source());
     stepUpGuard.requireIfProtected(
         StepUpAction.APPROVE_SECOND_SIGNATURE,
         httpRequest,
@@ -589,8 +632,10 @@ public class SelfAccountTransferWritePlatformServiceImpl
                 StepUpAction.APPROVE_SECOND_SIGNATURE,
                 Map.of("approvalId", String.valueOf(approval.getId()))));
     decide(approval, SelfServiceTransferApproval.Status.APPROVED, approver);
-    return approval.getId();
+    return new ClaimedApproval(approval.getId(), confirmedFee);
   }
+
+  private record ClaimedApproval(Long id, AccountTransferQuoteResponse confirmedFee) {}
 
   /** The held request, replayed as its initiator from the initiator's source account. */
   private record ApprovedTransfer(
@@ -890,7 +935,8 @@ public class SelfAccountTransferWritePlatformServiceImpl
       AccountTransferConfirmRequest request,
       AppSelfServiceUser user,
       SavingsAccount sourceSavingsAccount,
-      HttpServletRequest httpRequest) {
+      HttpServletRequest httpRequest,
+      AccountTransferQuoteResponse confirmedFee) {
 
     Client client = sourceSavingsAccount.getClient();
     Long fromClientId = client.getId();
@@ -1086,7 +1132,7 @@ public class SelfAccountTransferWritePlatformServiceImpl
         registrationDate,
         processingDate);
 
-    executeFeeTransaction(request, sourceSavingsAccount);
+    executeFeeTransaction(request, sourceSavingsAccount, confirmedFee);
 
     log.info("Homologating SAME_BANK response structure");
     Map<String, Object> rawInternalMap = gson.fromJson(gson.toJson(responseData), Map.class);
@@ -1410,7 +1456,8 @@ public class SelfAccountTransferWritePlatformServiceImpl
       AccountTransferConfirmRequest request,
       AppSelfServiceUser user,
       SavingsAccount sourceSavingsAccount,
-      HttpServletRequest httpRequest) {
+      HttpServletRequest httpRequest,
+      AccountTransferQuoteResponse confirmedFee) {
     log.info(
         "CONFIRM PIN: Starting PIN flow with strict destination and origin metadata validation.");
 
@@ -1534,7 +1581,7 @@ public class SelfAccountTransferWritePlatformServiceImpl
 
       log.info("CONFIRM PIN: Successfully processed and debited by the external service.");
 
-      executeFeeTransaction(request, sourceSavingsAccount);
+      executeFeeTransaction(request, sourceSavingsAccount, confirmedFee);
 
       Map<String, Object> externalData = readAcceptedGatewayResponse("PIN", pinServiceResponse);
 
@@ -1565,7 +1612,8 @@ public class SelfAccountTransferWritePlatformServiceImpl
       AccountTransferConfirmRequest request,
       AppSelfServiceUser user,
       SavingsAccount sourceSavingsAccount,
-      HttpServletRequest httpRequest) {
+      HttpServletRequest httpRequest,
+      AccountTransferQuoteResponse confirmedFee) {
     Client client = sourceSavingsAccount.getClient();
 
     SinpeTransferRequest sinpeRequest =
@@ -1602,7 +1650,7 @@ public class SelfAccountTransferWritePlatformServiceImpl
 
     log.info("CONFIRM SINPE_MOVIL: Successfully processed by the external service.");
 
-    executeFeeTransaction(request, sourceSavingsAccount);
+    executeFeeTransaction(request, sourceSavingsAccount, confirmedFee);
 
     Map<String, Object> externalData =
         readAcceptedGatewayResponse("SINPE_MOVIL", sinpeServiceResponse);
@@ -2268,10 +2316,64 @@ public class SelfAccountTransferWritePlatformServiceImpl
     LocalDate transactionDate = (LocalDate) params.get("transactionDate");
     BigDecimal transactionAmount = (BigDecimal) params.get("transactionAmount");
 
-    AppSelfServiceUser user = context.authenticatedSelfServiceUser();
+    enforceTptLimits(
+        context.authenticatedSelfServiceUser(),
+        fromAccount.getAccountId(),
+        fromAccount.getAccountType(),
+        toAccount.getAccountId(),
+        toAccount.getAccountType(),
+        transactionDate,
+        transactionAmount);
+  }
+
+  /**
+   * A confirmed SAME_BANK transfer to another client's account has the limits of a legacy tpt
+   * transfer. A transfer between the user's own accounts has none, and PIN and SINPE Movil have
+   * their own channel rules.
+   */
+  private void checkLimitsOfConfirmedTransfer(
+      AccountTransferConfirmRequest request, AppSelfServiceUser user, SavingsAccount source) {
+    if ("PIN".equalsIgnoreCase(request.getTransferType())
+        || "SINPE_MOVIL".equalsIgnoreCase(request.getTransferType())) {
+      return;
+    }
+    // Resolved as executeInternalTransfer resolves it, which always credits a savings account
+    Long toAccountId = resolveAccountId(request.getToAccount(), request.getToAccountType());
+    SavingsAccount destination =
+        savingsAccountRepositoryWrapper.findOneWithNotFoundDetection(toAccountId);
+    if (isOwnClient(user, destination.getClient())) {
+      return;
+    }
+    enforceTptLimits(
+        user,
+        source.getId(),
+        PortfolioAccountType.SAVINGS.getValue(),
+        toAccountId,
+        PortfolioAccountType.SAVINGS.getValue(),
+        transactionDateUtil.getCurrentTenantLocalDateTime().toLocalDate(),
+        request.getTransferAmount());
+  }
+
+  private boolean isOwnClient(AppSelfServiceUser user, Client client) {
+    return client != null
+        && user.getAppUserClientMappings() != null
+        && user.getAppUserClientMappings().stream()
+            .map(AppSelfServiceUserClientMapping::getClient)
+            .anyMatch(own -> own != null && Objects.equals(own.getId(), client.getId()));
+  }
+
+  /** The beneficiary's transfer limit and the tenant's daily third-party transfer limit. */
+  private void enforceTptLimits(
+      AppSelfServiceUser user,
+      Long fromAccountId,
+      Integer fromAccountType,
+      Long toAccountId,
+      Integer toAccountType,
+      LocalDate transactionDate,
+      BigDecimal transactionAmount) {
     Long transferLimit =
         tptBeneficiaryReadPlatformService.getTransferLimit(
-            user.getId(), toAccount.getAccountId(), toAccount.getAccountType());
+            user.getId(), toAccountId, toAccountType);
     if (transferLimit != null
         && transferLimit > 0
         && transactionAmount.compareTo(new BigDecimal(transferLimit)) > 0) {
@@ -2284,13 +2386,12 @@ public class SelfAccountTransferWritePlatformServiceImpl
         BigDecimal dailyTPTLimitBD = new BigDecimal(dailyTPTLimit);
         BigDecimal totTransactionAmount =
             accountTransfersReadPlatformService.getTotalTransactionAmount(
-                fromAccount.getAccountId(), fromAccount.getAccountType(), transactionDate);
+                fromAccountId, fromAccountType, transactionDate);
         BigDecimal totalSoFar =
             totTransactionAmount == null ? BigDecimal.ZERO : totTransactionAmount;
         if (dailyTPTLimitBD.compareTo(totalSoFar) <= 0
             || dailyTPTLimitBD.compareTo(totalSoFar.add(transactionAmount)) < 0) {
-          throw new DailyTPTTransactionAmountLimitExceededException(
-              fromAccount.getAccountId(), fromAccount.getAccountType());
+          throw new DailyTPTTransactionAmountLimitExceededException(fromAccountId, fromAccountType);
         }
       }
     }
@@ -2496,7 +2597,9 @@ public class SelfAccountTransferWritePlatformServiceImpl
   }
 
   private void executeFeeTransaction(
-      AccountTransferConfirmRequest request, SavingsAccount sourceSavingsAccount) {
+      AccountTransferConfirmRequest request,
+      SavingsAccount sourceSavingsAccount,
+      AccountTransferQuoteResponse confirmedFee) {
     log.info(
         "ACCOUNTING CONFIRM: Delegating fee collection for type={}, currency={}, amount={}",
         request.getTransferType(),
@@ -2521,6 +2624,9 @@ public class SelfAccountTransferWritePlatformServiceImpl
               .dateFormat(FINERACT_TRANSFER_DATE_FORMAT)
               .locale(FINERACT_TRANSFER_LOCALE)
               .clientFeeAmount(request.getFeeAmount())
+              .confirmedConvertedFee(confirmedFee == null ? null : confirmedFee.getFeeAmount())
+              .confirmedConvertedFeeDescription(
+                  confirmedFee == null ? null : confirmedFee.getFeeDescription())
               .build();
 
       FeeCollectionResult result = feeCollectionService.collectFee(feeReq);
