@@ -15,6 +15,7 @@ import static org.mockito.Mockito.when;
 
 import org.apache.fineract.infrastructure.security.service.TenantAwareJpaPlatformUserDetailsService;
 import org.apache.fineract.selfservice.security.exception.SelfServiceDisabledException;
+import org.apache.fineract.selfservice.security.exception.SelfServiceLockedException;
 import org.apache.fineract.selfservice.security.service.SelfServiceAuthenticationTokenService;
 import org.apache.fineract.selfservice.security.service.TenantAwareJpaPlatformSelfServiceUserDetailsService;
 import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUser;
@@ -23,6 +24,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.ApplicationContext;
+import org.springframework.security.authentication.AccountExpiredException;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
@@ -108,14 +110,7 @@ class SelfServiceSecurityWiringTest {
   @Test
   void
       selfServiceAuthProvider_disabledAccount_withIncorrectPassword_throwsBadCredentialsException() {
-    AppSelfServiceUser disabledUser = mock(AppSelfServiceUser.class);
-    when(disabledUser.getUsername()).thenReturn("disabledUser");
-    when(disabledUser.getPassword()).thenReturn("{noop}correctPass");
-    when(disabledUser.isEnabled()).thenReturn(false);
-    when(disabledUser.isAccountNonLocked()).thenReturn(true);
-    when(disabledUser.isAccountNonExpired()).thenReturn(true);
-    when(disabledUser.isCredentialsNonExpired()).thenReturn(true);
-    when(selfServiceUserDetailsService.loadUserByUsername("disabledUser")).thenReturn(disabledUser);
+    stubUser("disabledUser", false, true, true);
 
     assertThrows(
         BadCredentialsException.class,
@@ -127,19 +122,70 @@ class SelfServiceSecurityWiringTest {
   @Test
   void
       selfServiceAuthProvider_disabledAccount_withCorrectPassword_throwsSelfServiceDisabledException() {
-    AppSelfServiceUser disabledUser = mock(AppSelfServiceUser.class);
-    when(disabledUser.getUsername()).thenReturn("disabledUser");
-    when(disabledUser.getPassword()).thenReturn("{noop}correctPass");
-    when(disabledUser.isEnabled()).thenReturn(false);
-    when(disabledUser.isAccountNonLocked()).thenReturn(true);
-    when(disabledUser.isAccountNonExpired()).thenReturn(true);
-    when(disabledUser.isCredentialsNonExpired()).thenReturn(true);
-    when(selfServiceUserDetailsService.loadUserByUsername("disabledUser")).thenReturn(disabledUser);
+    stubUser("disabledUser", false, true, true);
 
     assertThrows(
         SelfServiceDisabledException.class,
         () ->
             selfServiceProvider.authenticate(
                 new UsernamePasswordAuthenticationToken("disabledUser", "correctPass")));
+  }
+
+  @Test
+  void selfServiceAuthProvider_lockedAccount_withIncorrectPassword_throwsBadCredentialsException() {
+    stubUser("lockedUser", true, false, true);
+
+    assertThrows(
+        BadCredentialsException.class,
+        () ->
+            selfServiceProvider.authenticate(
+                new UsernamePasswordAuthenticationToken("lockedUser", "wrongPass")));
+  }
+
+  @Test
+  void
+      selfServiceAuthProvider_lockedAccount_withCorrectPassword_throwsSelfServiceLockedException() {
+    stubUser("lockedUser", true, false, true);
+
+    assertThrows(
+        SelfServiceLockedException.class,
+        () ->
+            selfServiceProvider.authenticate(
+                new UsernamePasswordAuthenticationToken("lockedUser", "correctPass")));
+  }
+
+  @Test
+  void
+      selfServiceAuthProvider_expiredAccount_withIncorrectPassword_throwsBadCredentialsException() {
+    stubUser("expiredUser", true, true, false);
+
+    assertThrows(
+        BadCredentialsException.class,
+        () ->
+            selfServiceProvider.authenticate(
+                new UsernamePasswordAuthenticationToken("expiredUser", "wrongPass")));
+  }
+
+  @Test
+  void selfServiceAuthProvider_expiredAccount_withCorrectPassword_throwsAccountExpiredException() {
+    stubUser("expiredUser", true, true, false);
+
+    assertThrows(
+        AccountExpiredException.class,
+        () ->
+            selfServiceProvider.authenticate(
+                new UsernamePasswordAuthenticationToken("expiredUser", "correctPass")));
+  }
+
+  private void stubUser(
+      String username, boolean enabled, boolean accountNonLocked, boolean accountNonExpired) {
+    AppSelfServiceUser user = mock(AppSelfServiceUser.class);
+    when(user.getUsername()).thenReturn(username);
+    when(user.getPassword()).thenReturn("{noop}correctPass");
+    when(user.isEnabled()).thenReturn(enabled);
+    when(user.isAccountNonLocked()).thenReturn(accountNonLocked);
+    when(user.isAccountNonExpired()).thenReturn(accountNonExpired);
+    when(user.isCredentialsNonExpired()).thenReturn(true);
+    when(selfServiceUserDetailsService.loadUserByUsername(username)).thenReturn(user);
   }
 }

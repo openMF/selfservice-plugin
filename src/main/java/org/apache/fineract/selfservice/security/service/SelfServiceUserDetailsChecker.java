@@ -26,14 +26,21 @@ import org.springframework.security.core.userdetails.UserDetailsChecker;
 public class SelfServiceUserDetailsChecker implements UserDetailsChecker {
   private final UserDetailsChecker delegate;
   private final boolean checkDisabled;
+  private final boolean checkAccountStatus;
 
   public SelfServiceUserDetailsChecker(UserDetailsChecker delegate) {
-    this(delegate, false);
+    this(delegate, false, false);
   }
 
   public SelfServiceUserDetailsChecker(UserDetailsChecker delegate, boolean checkDisabled) {
+    this(delegate, checkDisabled, checkDisabled);
+  }
+
+  public SelfServiceUserDetailsChecker(
+      UserDetailsChecker delegate, boolean checkDisabled, boolean checkAccountStatus) {
     this.delegate = delegate;
     this.checkDisabled = checkDisabled;
+    this.checkAccountStatus = checkAccountStatus;
   }
 
   @Override
@@ -42,29 +49,37 @@ public class SelfServiceUserDetailsChecker implements UserDetailsChecker {
       try {
         delegate.check(user);
       } catch (LockedException ex) {
-        if (user instanceof AppSelfServiceUser) {
-          throw new SelfServiceLockedException(ex.getMessage(), (AppSelfServiceUser) user);
+        if (checkAccountStatus) {
+          if (user instanceof AppSelfServiceUser) {
+            throw new SelfServiceLockedException(ex.getMessage(), (AppSelfServiceUser) user);
+          }
+          throw ex;
         }
-        throw ex;
+      } catch (AccountExpiredException ex) {
+        if (checkAccountStatus) {
+          throw ex;
+        }
       } catch (DisabledException ex) {
-        if (checkDisabled && user instanceof AppSelfServiceUser) {
-          throw new SelfServiceDisabledException(ex.getMessage(), (AppSelfServiceUser) user);
-        }
         if (checkDisabled) {
+          if (user instanceof AppSelfServiceUser) {
+            throw new SelfServiceDisabledException(ex.getMessage(), (AppSelfServiceUser) user);
+          }
           throw ex;
         }
       }
     }
 
-    if (!user.isAccountNonLocked()) {
-      if (user instanceof AppSelfServiceUser) {
-        throw new SelfServiceLockedException("User account is locked", (AppSelfServiceUser) user);
+    if (checkAccountStatus) {
+      if (!user.isAccountNonLocked()) {
+        if (user instanceof AppSelfServiceUser) {
+          throw new SelfServiceLockedException("User account is locked", (AppSelfServiceUser) user);
+        }
+        throw new LockedException("User account is locked");
       }
-      throw new LockedException("User account is locked");
-    }
 
-    if (!user.isAccountNonExpired()) {
-      throw new AccountExpiredException("User account has expired");
+      if (!user.isAccountNonExpired()) {
+        throw new AccountExpiredException("User account has expired");
+      }
     }
 
     if (checkDisabled && !user.isEnabled()) {
