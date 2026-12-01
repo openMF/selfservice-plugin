@@ -39,7 +39,9 @@ class StepUpSettingsTest {
             StepUpAction.MANAGE_AUTHENTICATOR),
         s.protectedActions());
     assertEquals(EnumSet.allOf(StepUpChannel.class), s.channels());
-    assertFalse(s.invalidateSessionsOnPasswordChange());
+    assertTrue(
+        s.invalidateSessionsOnPasswordChange(),
+        "a password change must revoke sessions even when step-up is unconfigured");
   }
 
   // ---- authenticator app (TOTP) ---------------------------------------------------------------
@@ -275,7 +277,10 @@ class StepUpSettingsTest {
   }
 
   @Test
-  void sessionInvalidationOnPasswordChange_defaultsToEnabledFlagButCanBeOverridden() {
+  void sessionInvalidationOnPasswordChange_defaultsToOn_andCanBeOverridden() {
+    assertTrue(
+        StepUpSettings.fromProperties(Map.of()).invalidateSessionsOnPasswordChange(),
+        "an unconfigured tenant must still revoke tokens after a password change");
     assertTrue(
         StepUpSettings.fromProperties(Map.of("enabled", "true"))
             .invalidateSessionsOnPasswordChange());

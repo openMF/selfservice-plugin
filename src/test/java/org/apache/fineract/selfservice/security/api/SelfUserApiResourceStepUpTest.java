@@ -9,6 +9,7 @@ package org.apache.fineract.selfservice.security.api;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doThrow;
@@ -26,7 +27,6 @@ import org.apache.fineract.selfservice.activity.domain.ActivityOutcome;
 import org.apache.fineract.selfservice.activity.domain.ActivityType;
 import org.apache.fineract.selfservice.activity.service.ActivityLogService;
 import org.apache.fineract.selfservice.security.service.PlatformSelfServiceSecurityContext;
-import org.apache.fineract.selfservice.security.service.SelfServiceAuthenticationTokenService;
 import org.apache.fineract.selfservice.security.service.SelfUserPasswordChangeService;
 import org.apache.fineract.selfservice.stepup.domain.StepUpAction;
 import org.apache.fineract.selfservice.stepup.exception.StepUpException;
@@ -57,7 +57,6 @@ class SelfUserApiResourceStepUpTest {
   @Mock private PlatformSelfServiceSecurityContext context;
   @Mock private StepUpGuard stepUpGuard;
   @Mock private StepUpSettingsProvider settingsProvider;
-  @Mock private SelfServiceAuthenticationTokenService tokenService;
   @Mock private ActivityLogService activityLogService;
   @Mock private HttpServletRequest request;
   @Mock private AppSelfServiceUser user;
@@ -68,16 +67,12 @@ class SelfUserApiResourceStepUpTest {
   void setUp() {
     resource =
         new SelfUserApiResource(
-            context,
-            passwordChangeService,
-            stepUpGuard,
-            settingsProvider,
-            tokenService,
-            activityLogService);
+            context, passwordChangeService, stepUpGuard, settingsProvider, activityLogService);
     when(context.authenticatedSelfServiceUser()).thenReturn(user);
     when(user.getId()).thenReturn(7L);
-    when(passwordChangeService.changePassword(user, BODY)).thenReturn("{\"resourceId\":7}");
-    when(settingsProvider.current())
+    when(passwordChangeService.changePassword(eq(user), eq(BODY), anyBoolean()))
+        .thenReturn("{\"resourceId\":7}");
+    when(settingsProvider.currentStrict())
         .thenReturn(StepUpSettings.fromProperties(Map.of("enabled", "true")));
   }
 
@@ -91,7 +86,7 @@ class SelfUserApiResourceStepUpTest {
     order
         .verify(stepUpGuard)
         .requireIfProtected(eq(StepUpAction.CHANGE_PASSWORD), eq(request), any());
-    order.verify(passwordChangeService).changePassword(user, BODY);
+    order.verify(passwordChangeService).changePassword(user, BODY, true);
   }
 
   @Test
@@ -116,47 +111,47 @@ class SelfUserApiResourceStepUpTest {
         assertThrows(StepUpException.class, () -> resource.update(BODY, request));
 
     assertEquals("error.msg.selfservice.stepup.required", ex.getErrorCode());
-    verify(passwordChangeService, never()).changePassword(any(), any());
-    verifyNoInteractions(tokenService);
+    verify(passwordChangeService, never()).changePassword(any(), any(), anyBoolean());
   }
 
   @Test
   void aSuccessfulChange_revokesEverySessionOfTheUser_soTheyMustLogInAgain() {
     resource.update(BODY, request);
 
-    verify(tokenService).invalidateAllForUser(7L);
+    // The revocation is handed to the password change so it runs in the same transaction as the
+    // new hash, instead of a second transaction that a refresh could race against.
+    verify(passwordChangeService).changePassword(user, BODY, true);
   }
 
   @Test
   void ifTheUpdateFails_sessionsAreKept() {
-    when(passwordChangeService.changePassword(user, BODY))
+    when(passwordChangeService.changePassword(user, BODY, true))
         .thenThrow(new IllegalStateException("boom"));
 
     assertThrows(IllegalStateException.class, () -> resource.update(BODY, request));
 
-    verify(tokenService, never()).invalidateAllForUser(any());
+    verifyNoInteractions(activityLogService);
   }
 
   @Test
-  void whenStepUpIsOffAndNothingIsConfigured_behaviourIsExactlyAsBefore() {
-    when(settingsProvider.current()).thenReturn(StepUpSettings.defaults());
+  void whenStepUpIsOffAndNothingIsConfigured_sessionsAreStillRevoked() {
+    when(settingsProvider.currentStrict()).thenReturn(StepUpSettings.defaults());
 
     resource.update(BODY, request);
 
-    verify(passwordChangeService).changePassword(user, BODY);
-    verify(tokenService, never()).invalidateAllForUser(any());
+    verify(passwordChangeService).changePassword(user, BODY, true);
   }
 
   @Test
   void sessionInvalidation_canBeSwitchedOffExplicitly() {
-    when(settingsProvider.current())
+    when(settingsProvider.currentStrict())
         .thenReturn(
             StepUpSettings.fromProperties(
                 Map.of("enabled", "true", "invalidateSessionsOnPasswordChange", "false")));
 
     resource.update(BODY, request);
 
-    verify(tokenService, never()).invalidateAllForUser(any());
+    verify(passwordChangeService).changePassword(user, BODY, false);
   }
 
   @Test
@@ -166,8 +161,8 @@ class SelfUserApiResourceStepUpTest {
     assertThrows(
         InvalidJsonException.class, () -> resource.update("{\"password\":\"a\"}", request));
 
-    verifyNoInteractions(stepUpGuard, tokenService);
-    verify(passwordChangeService, never()).changePassword(any(), any());
+    verifyNoInteractions(stepUpGuard);
+    verify(passwordChangeService, never()).changePassword(any(), any(), anyBoolean());
   }
 
   @Test

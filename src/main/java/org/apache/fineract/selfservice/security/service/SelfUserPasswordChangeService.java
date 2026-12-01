@@ -56,26 +56,56 @@ public class SelfUserPasswordChangeService {
   private final PlatformPasswordEncoder platformPasswordEncoder;
   private final PasswordValidationPolicyRepository passwordValidationPolicyRepository;
   private final SelfServiceForgotPasswordDataValidator passwordPolicyValidator;
+  private final SelfServiceAuthenticationTokenService authenticationTokenService;
+
+  /**
+   * Changes the password and revokes every session in one transaction.
+   *
+   * <p>This is the secure default for callers that do not need to honour the tenant's
+   * invalidate-sessions setting. The HTTP endpoint uses {@link #changePassword(AppSelfServiceUser,
+   * String, boolean)} so it can pass that setting explicitly.
+   */
+  @Transactional
+  public String changePassword(final AppSelfServiceUser authenticatedUser, final String json) {
+    return changePassword(authenticatedUser, json, true);
+  }
 
   /**
    * Validates the request and changes the password of {@code authenticatedUser}.
    *
+   * @param invalidateSessions when {@code true}, every access and refresh token of the user is
+   *     revoked in the same transaction as the password update
    * @return the response body: {@code {"officeId", "resourceId", "changes": {"password": true}}}
    *     (the password and its hash are never returned)
    */
   @Transactional
-  public String changePassword(final AppSelfServiceUser authenticatedUser, final String json) {
+  public String changePassword(
+      final AppSelfServiceUser authenticatedUser,
+      final String json,
+      final boolean invalidateSessions) {
     final String password = validateRequest(json);
 
-    // The authenticated user may be detached: always change the persisted row.
+    // The authenticated user may be detached: always change the persisted row. Take the same
+    // pessimistic user lock as login/refresh/revocation before mutating the password. This both
+    // serializes concurrent changes and makes a login that already verified the old password see
+    // the new hash and refuse to issue tokens afterwards.
     final AppSelfServiceUser user =
-        appSelfServiceUserRepository.findById(authenticatedUser.getId()).orElseThrow();
+        appSelfServiceUserRepository.findByIdForUpdate(authenticatedUser.getId()).orElseThrow();
 
     user.updatePassword(password);
     final String encodedPassword = platformPasswordEncoder.encode(user);
     user.updatePassword(encodedPassword);
     user.updatePasswordResetRequired(false);
     appSelfServiceUserRepository.saveAndFlush(user);
+
+    if (invalidateSessions) {
+      // Join the password update's transaction and re-use the user lock taken above. The new hash
+      // and the token deletion therefore commit atomically. A refresh waiting for the lock either
+      // runs before this change (and its fresh tokens are deleted here) or after it (and its
+      // refresh token is already gone, so deleteValidToken finds nothing). There is no committed
+      // password change while an old refresh token can still mint a working session.
+      authenticationTokenService.invalidateAllForUser(user.getId());
+    }
 
     final Map<String, Object> response = new LinkedHashMap<>();
     response.put("officeId", user.getOffice().getId());

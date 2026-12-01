@@ -30,7 +30,7 @@
           challengeRateLimit            1..50  challenges per user per window  (5)
           challengeRateWindowSeconds    60..86400                              (900)
           retentionDays                 1..365 days challenges are kept         (30)
-          invalidateSessionsOnPasswordChange  true|false (defaults to 'enabled')
+          invalidateSessionsOnPasswordChange  true|false (defaults to 'true')
 
           hmacSecret                    key used to hash this tenant's OTPs, at least 32 characters.
                                         Seeded with a placeholder that is too short to be used, so

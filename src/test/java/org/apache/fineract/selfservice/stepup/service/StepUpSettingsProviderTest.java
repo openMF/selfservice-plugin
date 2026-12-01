@@ -52,7 +52,7 @@ class StepUpSettingsProviderTest {
   void currentStrict_missingConfigurationGivesDefaults() {
     configure(Map.of());
 
-    assertFalse(provider.currentStrict().invalidateSessionsOnPasswordChange());
+    assertTrue(provider.currentStrict().invalidateSessionsOnPasswordChange());
   }
 
   @Test

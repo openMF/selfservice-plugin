@@ -20,6 +20,10 @@ import org.apache.fineract.selfservice.stepup.domain.StepUpChannel;
  * <p>Parsing is lenient but safe: a missing, malformed or out-of-range value falls back to the
  * default, so a typo can never silently weaken a limit below the allowed bounds. {@code enabled}
  * defaults to {@code false}, which keeps existing deployments behaving exactly as before.
+ *
+ * <p>{@code invalidateSessionsOnPasswordChange} defaults to {@code true}: a password change or
+ * reset must revoke the tokens issued with the old password even when step-up is not configured. A
+ * tenant can still opt out explicitly with {@code false}.
  */
 public record StepUpSettings(
     boolean enabled,
@@ -64,7 +68,10 @@ public record StepUpSettings(
           StepUpAction.CHANGE_PASSWORD,
           StepUpAction.MANAGE_AUTHENTICATOR);
 
-  /** Defaults used when nothing is configured: step-up is OFF. */
+  /**
+   * Defaults used when nothing is configured: step-up is OFF, but a password change still revokes
+   * the user's sessions.
+   */
   public static StepUpSettings defaults() {
     return fromProperties(Map.of());
   }
@@ -119,7 +126,7 @@ public record StepUpSettings(
         parseInt(properties.get("challengeRateLimit"), 5, 1, 50),
         parseInt(properties.get("challengeRateWindowSeconds"), 900, 60, 86_400),
         parseInt(properties.get("retentionDays"), 30, 1, 365),
-        parseBoolean(properties.get("invalidateSessionsOnPasswordChange"), enabled),
+        parseBoolean(properties.get("invalidateSessionsOnPasswordChange"), true),
         blankToNull(properties.get(HMAC_SECRET_PROPERTY)),
         parseBoolean(properties.get("totpEnabled"), false),
         blankToNull(properties.get(TOTP_KEY_PROPERTY)),

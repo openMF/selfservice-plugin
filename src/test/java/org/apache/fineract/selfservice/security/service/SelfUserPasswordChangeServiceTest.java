@@ -54,6 +54,7 @@ class SelfUserPasswordChangeServiceTest {
   @Mock private AppSelfServiceUserRepository repository;
   @Mock private PlatformPasswordEncoder encoder;
   @Mock private PasswordValidationPolicyRepository policyRepository;
+  @Mock private SelfServiceAuthenticationTokenService authenticationTokenService;
   @Mock private AppSelfServiceUser authenticated;
   @Mock private AppSelfServiceUser persisted;
 
@@ -68,13 +69,14 @@ class SelfUserPasswordChangeServiceTest {
             repository,
             encoder,
             policyRepository,
-            new SelfServiceForgotPasswordDataValidator(json));
+            new SelfServiceForgotPasswordDataValidator(json),
+            authenticationTokenService);
     final Office office = mock(Office.class);
     when(office.getId()).thenReturn(1L);
     when(authenticated.getId()).thenReturn(42L);
     when(persisted.getId()).thenReturn(42L);
     when(persisted.getOffice()).thenReturn(office);
-    when(repository.findById(42L)).thenReturn(Optional.of(persisted));
+    when(repository.findByIdForUpdate(42L)).thenReturn(Optional.of(persisted));
     when(encoder.encode(persisted)).thenReturn("ENCODED");
   }
 
@@ -108,7 +110,7 @@ class SelfUserPasswordChangeServiceTest {
   void usesThePersistedRowOfTheAuthenticatedUser() {
     service.changePassword(authenticated, BODY);
 
-    verify(repository).findById(42L);
+    verify(repository).findByIdForUpdate(42L);
     verify(authenticated, never()).updatePassword(any());
   }
 
@@ -201,5 +203,47 @@ class SelfUserPasswordChangeServiceTest {
         () -> service.validateRequest("{\"password\":\"short\",\"repeatPassword\":\"short\"}"));
     assertEquals(NEW_PASSWORD, service.validateRequest(BODY));
     verifyNoInteractions(repository);
+  }
+
+  // -------------------------------------------------------------------------
+  // password update and session revocation are one transaction
+  // -------------------------------------------------------------------------
+
+  @Test
+  void revokesEverySessionInTheSameChangeWhenRequested() {
+    service.changePassword(authenticated, BODY, true);
+
+    final InOrder order = inOrder(repository, authenticationTokenService);
+    order.verify(repository).saveAndFlush(persisted);
+    order.verify(authenticationTokenService).invalidateAllForUser(42L);
+  }
+
+  @Test
+  void keepsSessionsWhenTheTenantSwitchedInvalidationOff() {
+    service.changePassword(authenticated, BODY, false);
+
+    verify(repository).saveAndFlush(persisted);
+    verify(authenticationTokenService, never()).invalidateAllForUser(any());
+  }
+
+  @Test
+  void aRefusedPasswordChangeDoesNotRevokeAnything() {
+    org.mockito.Mockito.doThrow(
+            new NoAuthorizationException("Password of this user may not be modified"))
+        .when(persisted)
+        .updatePassword(NEW_PASSWORD);
+
+    assertThrows(
+        NoAuthorizationException.class, () -> service.changePassword(authenticated, BODY, true));
+
+    verify(repository, never()).saveAndFlush(any());
+    verify(authenticationTokenService, never()).invalidateAllForUser(any());
+  }
+
+  @Test
+  void theConvenienceMethodRevokesSessionsByDefault() {
+    service.changePassword(authenticated, BODY);
+
+    verify(authenticationTokenService).invalidateAllForUser(42L);
   }
 }
