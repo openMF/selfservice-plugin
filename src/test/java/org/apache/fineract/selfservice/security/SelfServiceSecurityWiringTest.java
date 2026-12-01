@@ -10,9 +10,13 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import org.apache.fineract.infrastructure.security.service.PlatformUserDetailsChecker;
 import org.apache.fineract.infrastructure.security.service.TenantAwareJpaPlatformUserDetailsService;
 import org.apache.fineract.selfservice.security.exception.SelfServiceDisabledException;
 import org.apache.fineract.selfservice.security.exception.SelfServiceLockedException;
@@ -26,6 +30,7 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.ApplicationContext;
 import org.springframework.security.authentication.AccountExpiredException;
 import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.authentication.CredentialsExpiredException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
 import org.springframework.security.core.userdetails.UserDetailsService;
@@ -51,6 +56,8 @@ class SelfServiceSecurityWiringTest {
 
   @Autowired
   private TenantAwareJpaPlatformSelfServiceUserDetailsService selfServiceUserDetailsService;
+
+  @Autowired private PlatformUserDetailsChecker platformUserDetailsChecker;
 
   @Test
   void selfServiceAuthProvider_usesSelfServiceUserDetailsService() {
@@ -177,15 +184,53 @@ class SelfServiceSecurityWiringTest {
                 new UsernamePasswordAuthenticationToken("expiredUser", "correctPass")));
   }
 
-  private void stubUser(
+  @Test
+  void
+      selfServiceAuthProvider_expiredCredentials_withIncorrectPassword_throwsBadCredentialsException() {
+    AppSelfServiceUser user = stubUser("expiredCredUser", false, true, true, false);
+    doCallRealMethod().when(platformUserDetailsChecker).check(user);
+
+    assertThrows(
+        BadCredentialsException.class,
+        () ->
+            selfServiceProvider.authenticate(
+                new UsernamePasswordAuthenticationToken("expiredCredUser", "wrongPass")));
+    verify(platformUserDetailsChecker, never()).check(user);
+  }
+
+  @Test
+  void
+      selfServiceAuthProvider_expiredCredentials_withCorrectPassword_throwsCredentialsExpiredException() {
+    AppSelfServiceUser user = stubUser("expiredCredUser", false, true, true, false);
+    doCallRealMethod().when(platformUserDetailsChecker).check(user);
+
+    assertThrows(
+        CredentialsExpiredException.class,
+        () ->
+            selfServiceProvider.authenticate(
+                new UsernamePasswordAuthenticationToken("expiredCredUser", "correctPass")));
+    verify(platformUserDetailsChecker).check(user);
+  }
+
+  private AppSelfServiceUser stubUser(
       String username, boolean enabled, boolean accountNonLocked, boolean accountNonExpired) {
+    return stubUser(username, enabled, accountNonLocked, accountNonExpired, true);
+  }
+
+  private AppSelfServiceUser stubUser(
+      String username,
+      boolean enabled,
+      boolean accountNonLocked,
+      boolean accountNonExpired,
+      boolean credentialsNonExpired) {
     AppSelfServiceUser user = mock(AppSelfServiceUser.class);
     when(user.getUsername()).thenReturn(username);
     when(user.getPassword()).thenReturn("{noop}correctPass");
     when(user.isEnabled()).thenReturn(enabled);
     when(user.isAccountNonLocked()).thenReturn(accountNonLocked);
     when(user.isAccountNonExpired()).thenReturn(accountNonExpired);
-    when(user.isCredentialsNonExpired()).thenReturn(true);
+    when(user.isCredentialsNonExpired()).thenReturn(credentialsNonExpired);
     when(selfServiceUserDetailsService.loadUserByUsername(username)).thenReturn(user);
+    return user;
   }
 }
