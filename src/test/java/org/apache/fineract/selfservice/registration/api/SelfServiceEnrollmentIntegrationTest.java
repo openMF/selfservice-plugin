@@ -483,6 +483,9 @@ public class SelfServiceEnrollmentIntegrationTest extends SelfServiceIntegration
   void testRegistrationForClientWithSelfServiceUserReturnsConflict() {
     String id = numericId();
     String accountNumber = enrollClientWithUser(id);
+    // Self-enrollment defaults active=false (Pending), so activate the client before checking 409
+    executeSqlInPostgres(
+        "UPDATE m_client SET status_enum = 300 WHERE account_no = %s", accountNumber);
     String secondUsername = "second_" + id;
 
     given(SelfServiceTestUtils.requestSpec(getFineractPort()))
@@ -499,5 +502,29 @@ public class SelfServiceEnrollmentIntegrationTest extends SelfServiceIntegration
         0L,
         queryCount("select count(*) from request_audit_table where username = ?", secondUsername),
         "No registration request may be created for a client that already has a user");
+  }
+
+  /**
+   * Verifies that self-service registration rejects clients that are not in active status
+   * (status_enum = 300) with 404 before creating a registration request.
+   */
+  @Test
+  @DisplayName("Registration for a non-active client returns 404")
+  void testRegistrationForInactiveClientReturnsNotFound() {
+    String id = numericId();
+    String accountNumber = enrollClientWithUser(id);
+    String secondUsername = "inactive_" + id;
+
+    given(SelfServiceTestUtils.requestSpec(getFineractPort()))
+        .body(registrationPayload(secondUsername, accountNumber))
+        .when()
+        .post(SelfServiceTestUtils.SELF_REGISTRATION_PATH)
+        .then()
+        .statusCode(404);
+
+    assertEquals(
+        0L,
+        queryCount("select count(*) from request_audit_table where username = ?", secondUsername),
+        "No registration request may be created for a non-active client");
   }
 }
