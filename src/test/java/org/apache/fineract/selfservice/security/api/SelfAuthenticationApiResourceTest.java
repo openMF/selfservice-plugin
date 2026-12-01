@@ -46,6 +46,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.core.env.Environment;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
 import org.springframework.security.core.Authentication;
@@ -76,7 +77,7 @@ class SelfAuthenticationApiResourceTest {
   void setUp() {
     TokenPair mockTokens = new TokenPair("mock-access-token-123", "mock-refresh-token-456");
     lenient()
-        .when(selfServiceAuthenticationTokenService.generateTokens(any(), any()))
+        .when(selfServiceAuthenticationTokenService.generateTokensForAuthenticatedUser(any()))
         .thenReturn(mockTokens);
 
     lenient()
@@ -204,6 +205,28 @@ class SelfAuthenticationApiResourceTest {
 
     assertThrows(
         SelfServicePasswordResetRequiredException.class,
+        () -> resource.authenticate(requestBody, true, httpServletRequest));
+    verifyNoInteractions(applicationEventPublisher);
+  }
+
+  @Test
+  void authenticate_propagatesAStaleAuthenticationRejectionAndIssuesNoSession() {
+    String requestBody = "{\"username\":\"admin\", \"password\":\"pass\"}";
+
+    Authentication auth = mock(Authentication.class);
+    when(auth.isAuthenticated()).thenReturn(true);
+
+    AppSelfServiceUser principal = mock(AppSelfServiceUser.class);
+    when(auth.getPrincipal()).thenReturn(principal);
+    when(auth.getAuthorities()).thenReturn(Collections.emptyList());
+
+    when(daoAuthenticationProvider.authenticate(any(UsernamePasswordAuthenticationToken.class)))
+        .thenReturn(auth);
+    when(selfServiceAuthenticationTokenService.generateTokensForAuthenticatedUser(principal))
+        .thenThrow(new BadCredentialsException("Password changed after authentication"));
+
+    assertThrows(
+        BadCredentialsException.class,
         () -> resource.authenticate(requestBody, true, httpServletRequest));
     verifyNoInteractions(applicationEventPublisher);
   }

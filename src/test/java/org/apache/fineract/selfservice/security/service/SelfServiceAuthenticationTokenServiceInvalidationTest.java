@@ -6,8 +6,10 @@
  */
 package org.apache.fineract.selfservice.security.service;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
@@ -17,6 +19,10 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Optional;
 import org.apache.fineract.selfservice.security.domain.SelfServiceAuthenticationToken;
 import org.apache.fineract.selfservice.security.domain.SelfServiceAuthenticationToken.TokenType;
@@ -24,12 +30,17 @@ import org.apache.fineract.selfservice.security.domain.SelfServiceAuthentication
 import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUser;
 import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUserRepository;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 class SelfServiceAuthenticationTokenServiceInvalidationTest {
 
   private static final String REFRESH_TOKEN = "refresh-token";
+  private static final Long USER_ID = 7L;
+  private static final String USERNAME = "jdoe";
 
   private final SelfServiceAuthenticationTokenRepository repository =
       mock(SelfServiceAuthenticationTokenRepository.class);
@@ -40,11 +51,11 @@ class SelfServiceAuthenticationTokenServiceInvalidationTest {
 
   @Test
   void invalidateAllForUser_locksTheUserThenRemovesAllTokensOfThatUser() {
-    service.invalidateAllForUser(7L);
+    service.invalidateAllForUser(USER_ID);
 
     InOrder order = inOrder(userRepository, repository);
-    order.verify(userRepository).findByIdForUpdate(7L);
-    order.verify(repository).deleteAllOfUser(7L);
+    order.verify(userRepository).findByIdForUpdate(USER_ID);
+    order.verify(repository).deleteAllOfUser(USER_ID);
   }
 
   @Test
@@ -58,17 +69,30 @@ class SelfServiceAuthenticationTokenServiceInvalidationTest {
   @Test
   void refreshTokens_locksTheUserBeforeUsingUpTheRefreshToken() {
     stubRefreshToken();
-    when(userRepository.findByIdForUpdate(7L))
-        .thenReturn(Optional.of(mock(AppSelfServiceUser.class)));
+    lockUser();
     when(repository.deleteValidToken(eq(REFRESH_TOKEN), eq(TokenType.REFRESH), any()))
         .thenReturn(1);
 
     assertNotNull(service.refreshTokens(REFRESH_TOKEN));
 
     InOrder order = inOrder(userRepository, repository);
-    order.verify(userRepository).findByIdForUpdate(7L);
+    order.verify(userRepository).findByIdForUpdate(USER_ID);
     order.verify(repository).deleteValidToken(eq(REFRESH_TOKEN), eq(TokenType.REFRESH), any());
     order.verify(repository, times(2)).save(any(SelfServiceAuthenticationToken.class));
+  }
+
+  @Test
+  void refreshTokens_locksTheUserExactlyOnce() {
+    stubRefreshToken();
+    lockUser();
+    when(repository.deleteValidToken(eq(REFRESH_TOKEN), eq(TokenType.REFRESH), any()))
+        .thenReturn(1);
+
+    service.refreshTokens(REFRESH_TOKEN);
+
+    // The refresh path already holds the lock and must not re-enter the lock through
+    // generateTokens.
+    verify(userRepository, times(1)).findByIdForUpdate(USER_ID);
   }
 
   @Test
@@ -76,8 +100,7 @@ class SelfServiceAuthenticationTokenServiceInvalidationTest {
     // The token was still there before the lock, but a password reset deleted it and committed
     // while this refresh waited, so using it up deletes nothing.
     stubRefreshToken();
-    when(userRepository.findByIdForUpdate(7L))
-        .thenReturn(Optional.of(mock(AppSelfServiceUser.class)));
+    lockUser();
     when(repository.deleteValidToken(eq(REFRESH_TOKEN), eq(TokenType.REFRESH), any()))
         .thenReturn(0);
 
@@ -98,14 +121,214 @@ class SelfServiceAuthenticationTokenServiceInvalidationTest {
     verify(repository, never()).save(any());
   }
 
+  @Test
+  void generateTokens_locksTheUserBeforeCreatingTokens() {
+    lockUser();
+
+    SelfServiceAuthenticationTokenService.TokenPair tokens =
+        service.generateTokens(USER_ID, USERNAME);
+
+    assertNotNull(tokens.accessToken());
+    assertNotNull(tokens.refreshToken());
+
+    InOrder order = inOrder(userRepository, repository);
+    order.verify(userRepository).findByIdForUpdate(USER_ID);
+    order.verify(repository).deleteByUserId(USER_ID);
+    ArgumentCaptor<SelfServiceAuthenticationToken> savedTokens =
+        ArgumentCaptor.forClass(SelfServiceAuthenticationToken.class);
+    order.verify(repository, times(2)).save(savedTokens.capture());
+
+    List<SelfServiceAuthenticationToken> entities = savedTokens.getAllValues();
+    assertStoredToken(entities.get(0), tokens.accessToken(), TokenType.ACCESS, 7);
+    assertStoredToken(entities.get(1), tokens.refreshToken(), TokenType.REFRESH, 30);
+  }
+
+  @Test
+  void generateTokens_throwsWhenUserNotFound() {
+    when(userRepository.findByIdForUpdate(USER_ID)).thenReturn(Optional.empty());
+
+    assertThrows(IllegalArgumentException.class, () -> service.generateTokens(USER_ID, USERNAME));
+
+    verify(repository, never()).deleteByUserId(any());
+    verify(repository, never()).save(any());
+  }
+
+  @Test
+  void generateTokens_withNullUserId_doesNotTouchTokens() {
+    when(userRepository.findByIdForUpdate(null)).thenReturn(Optional.empty());
+
+    assertThrows(IllegalArgumentException.class, () -> service.generateTokens(null, USERNAME));
+
+    verify(repository, never()).deleteByUserId(any());
+    verify(repository, never()).save(any());
+  }
+
+  @Test
+  void generateTokens_thenInvalidateAllForUser_useTheSameUserLock() {
+    lockUser();
+
+    service.generateTokens(USER_ID, USERNAME);
+    service.invalidateAllForUser(USER_ID);
+
+    InOrder order = inOrder(userRepository, repository);
+    order.verify(userRepository).findByIdForUpdate(USER_ID);
+    order.verify(repository).deleteByUserId(USER_ID);
+    order.verify(repository, times(2)).save(any(SelfServiceAuthenticationToken.class));
+    order.verify(userRepository).findByIdForUpdate(USER_ID);
+    order.verify(repository).deleteAllOfUser(USER_ID);
+  }
+
+  @Test
+  void generateTokens_isTransactionalWithRequiredPropagation() throws NoSuchMethodException {
+    Transactional transactional =
+        SelfServiceAuthenticationTokenService.class
+            .getMethod("generateTokens", Long.class, String.class)
+            .getAnnotation(Transactional.class);
+
+    assertNotNull(transactional, "generateTokens must run inside a transaction to hold the lock");
+    assertEquals(Propagation.REQUIRED, transactional.propagation());
+  }
+
+  @Test
+  void generateTokensForAuthenticatedUser_locksThenIssuesTokensWhenTheHashIsUnchanged() {
+    AppSelfServiceUser principal = authenticatedUser("stored-hash");
+    AppSelfServiceUser lockedUser = lockedUser("stored-hash");
+    when(userRepository.findByIdForUpdate(USER_ID)).thenReturn(Optional.of(lockedUser));
+
+    SelfServiceAuthenticationTokenService.TokenPair tokens =
+        service.generateTokensForAuthenticatedUser(principal);
+
+    assertNotNull(tokens.accessToken());
+    assertNotNull(tokens.refreshToken());
+
+    InOrder order = inOrder(userRepository, repository);
+    order.verify(userRepository).findByIdForUpdate(USER_ID);
+    order.verify(repository).deleteByUserId(USER_ID);
+    order.verify(repository, times(2)).save(any(SelfServiceAuthenticationToken.class));
+  }
+
+  @Test
+  void generateTokensForAuthenticatedUser_rejectsAPasswordChangedAfterAuthentication() {
+    // The provider verified "old-hash"; a reset/change committed "new-hash" before this login
+    // acquired the user lock. No token may be written for the stale credentials.
+    AppSelfServiceUser principal = authenticatedUser("old-hash");
+    AppSelfServiceUser lockedUser = lockedUser("new-hash");
+    when(userRepository.findByIdForUpdate(USER_ID)).thenReturn(Optional.of(lockedUser));
+
+    assertThrows(
+        BadCredentialsException.class, () -> service.generateTokensForAuthenticatedUser(principal));
+
+    verify(repository, never()).deleteByUserId(any());
+    verify(repository, never()).save(any());
+  }
+
+  @Test
+  void generateTokensForAuthenticatedUser_rejectsAMissingUserWithoutWritingTokens() {
+    when(userRepository.findByIdForUpdate(USER_ID)).thenReturn(Optional.empty());
+
+    assertThrows(
+        BadCredentialsException.class,
+        () -> service.generateTokensForAuthenticatedUser(authenticatedUser("stored-hash")));
+
+    verify(repository, never()).deleteByUserId(any());
+    verify(repository, never()).save(any());
+  }
+
+  @Test
+  void generateTokensForAuthenticatedUser_rejectsANullPrincipalOrMissingId() {
+    assertThrows(
+        BadCredentialsException.class, () -> service.generateTokensForAuthenticatedUser(null));
+
+    AppSelfServiceUser withoutId = mock(AppSelfServiceUser.class);
+    assertThrows(
+        BadCredentialsException.class, () -> service.generateTokensForAuthenticatedUser(withoutId));
+
+    verify(userRepository, never()).findByIdForUpdate(any());
+    verify(repository, never()).save(any());
+  }
+
+  @Test
+  void generateTokensForAuthenticatedUser_isTransactionalWithRequiredPropagation()
+      throws NoSuchMethodException {
+    Transactional transactional =
+        SelfServiceAuthenticationTokenService.class
+            .getMethod("generateTokensForAuthenticatedUser", AppSelfServiceUser.class)
+            .getAnnotation(Transactional.class);
+
+    assertNotNull(
+        transactional,
+        "the authenticated-user token generation must hold the user lock in a transaction");
+    assertEquals(Propagation.REQUIRED, transactional.propagation());
+  }
+
+  @Test
+  void legacyGenerateToken_locksTheUserBeforeReplacingTokens() {
+    AppSelfServiceUser user = lockedUser("stored-hash");
+    when(userRepository.findByIdForUpdate(USER_ID)).thenReturn(Optional.of(user));
+
+    String token = service.generateToken(USER_ID, USERNAME);
+
+    assertNotNull(token);
+    InOrder order = inOrder(userRepository, repository);
+    order.verify(userRepository).findByIdForUpdate(USER_ID);
+    order.verify(repository).deleteByUserId(USER_ID);
+    order.verify(repository).save(any(SelfServiceAuthenticationToken.class));
+  }
+
+  @Test
+  void generateTokensWithoutLock_isPrivateSoOnlyLockHoldingCallersCanUseIt()
+      throws NoSuchMethodException {
+    Method helper =
+        SelfServiceAuthenticationTokenService.class.getDeclaredMethod(
+            "generateTokensWithoutLock", Long.class, String.class);
+
+    assertTrue(
+        Modifier.isPrivate(helper.getModifiers()),
+        "the no-lock helper must not be callable outside a transaction that already holds the"
+            + " lock");
+  }
+
+  private void lockUser() {
+    when(userRepository.findByIdForUpdate(USER_ID))
+        .thenReturn(Optional.of(mock(AppSelfServiceUser.class)));
+  }
+
+  private static AppSelfServiceUser authenticatedUser(String passwordHash) {
+    AppSelfServiceUser user = mock(AppSelfServiceUser.class);
+    when(user.getId()).thenReturn(USER_ID);
+    when(user.getPassword()).thenReturn(passwordHash);
+    return user;
+  }
+
+  private static AppSelfServiceUser lockedUser(String passwordHash) {
+    AppSelfServiceUser user = mock(AppSelfServiceUser.class);
+    when(user.getId()).thenReturn(USER_ID);
+    when(user.getUsername()).thenReturn(USERNAME);
+    when(user.getPassword()).thenReturn(passwordHash);
+    return user;
+  }
+
   private void stubRefreshToken() {
     SelfServiceAuthenticationToken token = new SelfServiceAuthenticationToken();
-    token.setUserId(7L);
-    token.setUsername("jdoe");
+    token.setUserId(USER_ID);
+    token.setUsername(USERNAME);
     token.setToken(REFRESH_TOKEN);
     token.setTokenType(TokenType.REFRESH);
     when(repository.findByTokenAndTokenTypeAndExpiresAtAfter(
             eq(REFRESH_TOKEN), eq(TokenType.REFRESH), any()))
         .thenReturn(Optional.of(token));
+  }
+
+  private static void assertStoredToken(
+      SelfServiceAuthenticationToken entity, String token, TokenType type, int validityDays) {
+    assertEquals(token, entity.getToken());
+    assertEquals(type, entity.getTokenType());
+    assertEquals(USER_ID, entity.getUserId());
+    assertEquals(USERNAME, entity.getUsername());
+    assertNotNull(entity.getCreatedAt());
+    assertNotNull(entity.getExpiresAt());
+    LocalDateTime expectedExpiry = LocalDateTime.now().plusDays(validityDays);
+    assertTrue(entity.getExpiresAt().isAfter(expectedExpiry.minusMinutes(1)));
+    assertTrue(entity.getExpiresAt().isBefore(expectedExpiry.plusMinutes(1)));
   }
 }

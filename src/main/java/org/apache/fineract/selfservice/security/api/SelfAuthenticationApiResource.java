@@ -240,8 +240,10 @@ public class SelfAuthenticationApiResource {
       }
 
       final AppSelfServiceUser principal = (AppSelfServiceUser) authenticationCheck.getPrincipal();
+      // Revalidate the verified password hash under the user lock: a reset/change that committed
+      // after the provider checked the old password must not yield fresh tokens.
       final SelfServiceAuthenticationTokenService.TokenPair tokens =
-          tokenService.generateTokens(principal.getId(), request.username);
+          tokenService.generateTokensForAuthenticatedUser(principal);
 
       final byte[] base64AccessKey =
           Base64.getEncoder().encode(tokens.accessToken().getBytes(StandardCharsets.UTF_8));

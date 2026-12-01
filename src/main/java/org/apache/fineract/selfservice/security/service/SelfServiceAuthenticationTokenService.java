@@ -15,10 +15,12 @@
 package org.apache.fineract.selfservice.security.service;
 
 import java.time.LocalDateTime;
+import java.util.Objects;
 import java.util.UUID;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.fineract.selfservice.security.domain.SelfServiceAuthenticationToken;
 import org.apache.fineract.selfservice.security.domain.SelfServiceAuthenticationTokenRepository;
+import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUser;
 import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUserRepository;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.stereotype.Service;
@@ -40,8 +42,68 @@ public class SelfServiceAuthenticationTokenService {
     this.userRepository = userRepository;
   }
 
+  /**
+   * Issues a token pair for a user whose credentials have just been verified.
+   *
+   * <p>The password check happens in the authentication provider, before this method runs. A
+   * password reset or change can commit in that gap: the login would then acquire the user lock
+   * after the change and would otherwise still mint tokens for credentials that no longer exist. To
+   * close that stale-authentication window, the password hash captured during authentication is
+   * compared with the hash of the row protected by the same pessimistic lock that password changes
+   * and session revocation take. If the hash changed, authentication is rejected and no token is
+   * written.
+   *
+   * @param authenticatedUser the principal returned by the authentication provider
+   * @return a fresh access/refresh token pair
+   * @throws BadCredentialsException if the user disappeared or the password changed after the
+   *     credentials were verified
+   */
+  @Transactional
+  public TokenPair generateTokensForAuthenticatedUser(final AppSelfServiceUser authenticatedUser) {
+    if (authenticatedUser == null || authenticatedUser.getId() == null) {
+      throw new BadCredentialsException("Invalid credentials");
+    }
+
+    final Long userId = authenticatedUser.getId();
+    final String authenticatedPasswordHash = authenticatedUser.getPassword();
+
+    final AppSelfServiceUser currentUser =
+        userRepository
+            .findByIdForUpdate(userId)
+            .orElseThrow(() -> new BadCredentialsException("Invalid credentials"));
+
+    if (!Objects.equals(authenticatedPasswordHash, currentUser.getPassword())) {
+      throw new BadCredentialsException(
+          "Credentials changed after authentication; no tokens were issued");
+    }
+
+    return generateTokensWithoutLock(userId, currentUser.getUsername());
+  }
+
+  /**
+   * Issues a token pair by user id.
+   *
+   * <p>Kept for backwards compatibility. Callers that have just authenticated a principal should
+   * prefer {@link #generateTokensForAuthenticatedUser(AppSelfServiceUser)}, which also rejects a
+   * login whose password was changed while it was waiting for the user lock.
+   */
   @Transactional
   public TokenPair generateTokens(Long userId, String username) {
+    // Login must take the same user lock as refreshTokens() and invalidateAllForUser() before it
+    // replaces any token. Otherwise a password change/reset that commits while a login is still
+    // writing tokens could leave a freshly issued pair behind after the revocation.
+    userRepository
+        .findByIdForUpdate(userId)
+        .orElseThrow(() -> new IllegalArgumentException("User not found: " + userId));
+    return generateTokensWithoutLock(userId, username);
+  }
+
+  /**
+   * Generates a new access/refresh token pair. The caller must already hold the user's pessimistic
+   * write lock in the current transaction; this method is private so it cannot accidentally be
+   * invoked outside that transaction.
+   */
+  private TokenPair generateTokensWithoutLock(Long userId, String username) {
     repository.deleteByUserId(userId); // Invalidate all existing tokens for this user
 
     String accessToken = UUID.randomUUID().toString();
@@ -103,7 +165,7 @@ public class SelfServiceAuthenticationTokenService {
         == 0) {
       throw new BadCredentialsException("Invalid or expired refresh token");
     }
-    return generateTokens(refreshEntity.getUserId(), refreshEntity.getUsername());
+    return generateTokensWithoutLock(refreshEntity.getUserId(), refreshEntity.getUsername());
   }
 
   @Transactional(readOnly = true)
@@ -149,6 +211,11 @@ public class SelfServiceAuthenticationTokenService {
 
   @Transactional
   public String generateToken(Long userId, String username) {
+    // Legacy single-token API: take the same user lock as the other token writers so it cannot
+    // race with a password-change revocation. It has no production callers today.
+    if (userId != null) {
+      userRepository.findByIdForUpdate(userId);
+    }
     // Invalidate existing tokens for this user (single active session)
     repository.deleteByUserId(userId);
 
