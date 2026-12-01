@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.fineract.infrastructure.core.exception.GeneralPlatformDomainRuleException;
 import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
@@ -51,6 +52,16 @@ public class RemittanceExternalService {
 
   private boolean isEnabled(Map<String, String> props) {
     return "true".equalsIgnoreCase(props.get("isEnabled"));
+  }
+
+  private Map<String, String> requireEnabledPayoutProperties() {
+    Map<String, String> props = getServiceProperties();
+    if (!isEnabled(props)) {
+      throw new GeneralPlatformDomainRuleException(
+          "error.msg.remittance.service.disabled",
+          "RemittanceService is disabled in configuration");
+    }
+    return props;
   }
 
   private String getHost(Map<String, String> props) {
@@ -178,10 +189,7 @@ public class RemittanceExternalService {
   }
 
   public String assignPayout(String vendor, String transactionId, Object body) {
-    Map<String, String> props = getServiceProperties();
-    if (!isEnabled(props)) {
-      return "{\"status\":\"disabled\"}";
-    }
+    Map<String, String> props = requireEnabledPayoutProperties();
     String v = vendor != null ? vendor : getDefaultVendor(props);
     String url =
         getHost(props)
@@ -197,10 +205,7 @@ public class RemittanceExternalService {
 
   public String confirmPayout(
       String vendor, String transactionId, String clientIdMifos, Object body) {
-    Map<String, String> props = getServiceProperties();
-    if (!isEnabled(props)) {
-      return "{\"status\":\"disabled\"}";
-    }
+    Map<String, String> props = requireEnabledPayoutProperties();
     String v = vendor != null ? vendor : getDefaultVendor(props);
     String url =
         getHost(props)
@@ -216,10 +221,7 @@ public class RemittanceExternalService {
   }
 
   public String unassignPayout(String vendor, String transactionId, Object body) {
-    Map<String, String> props = getServiceProperties();
-    if (!isEnabled(props)) {
-      return "{\"status\":\"disabled\"}";
-    }
+    Map<String, String> props = requireEnabledPayoutProperties();
     // Note: Postman uses /v1/remittances path in some places; adapt to consistent tenant/vendor
     // style
     String v = vendor != null ? vendor : getDefaultVendor(props);
@@ -234,10 +236,7 @@ public class RemittanceExternalService {
   }
 
   public String rejectPayout(String vendor, String transactionId, Object body) {
-    Map<String, String> props = getServiceProperties();
-    if (!isEnabled(props)) {
-      return "{\"status\":\"disabled\"}";
-    }
+    Map<String, String> props = requireEnabledPayoutProperties();
     String url = getHost(props) + "/api/transactions/" + transactionId + "/payout-rejection";
     return executePostRequest(url, body, buildHeaders(props));
   }
