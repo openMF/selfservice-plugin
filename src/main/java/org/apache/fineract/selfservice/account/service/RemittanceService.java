@@ -11,9 +11,11 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import java.math.BigDecimal;
+import java.sql.SQLException;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -36,6 +38,8 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 @Slf4j
 public class RemittanceService {
+
+  private static final String CANONICAL_PIN_CONSTRAINT = "uq_ss_remittance_vendor_pin_canonical";
 
   private final RemittanceExternalService externalService;
   private final SelfServiceRemittanceRepository remittanceRepository;
@@ -95,31 +99,25 @@ public class RemittanceService {
       // leave as is; external may use different format
     }
 
-    // Persist / update local audit if not exists. PINs are only unique per vendor, so match on
-    // both, the same way updateLocalStatus does.
-    remittanceRepository
-        .findByPinAndVendor(id, vendor)
-        .orElseGet(
-            () -> {
-              SelfServiceRemittance entity = new SelfServiceRemittance();
-              AppSelfServiceUser user = context.authenticatedSelfServiceUser();
-              Client client = linkedClientOf(user);
-              entity.setAppSelfServiceUserId(user.getId());
-              entity.setClientId(client.getId());
-              entity.setVendor(vendor);
-              entity.setOperationType("PAYOUT");
-              entity.setPin(id);
-              entity.setStatus(builder.build().getStatus());
-              entity.setSenderName(builder.build().getSenderName());
-              entity.setRecipientName(builder.build().getRecipientName());
-              entity.setReceivingAmount(builder.build().getReceivingAmount());
-              entity.setReceivingCurrency(builder.build().getReceivingCurrency());
-              entity.setCreatedOn(LocalDateTime.now());
-              entity.setExternalResponse(raw);
-              return remittanceRepository.save(entity);
-            });
-
-    return builder.build();
+    RemittanceResponse response = builder.build();
+    if (remittanceRepository.findByPinAndVendor(id, vendor).isEmpty()) {
+      AppSelfServiceUser user = context.authenticatedSelfServiceUser();
+      Client client = linkedClientOf(user);
+      SelfServiceRemittance entity = new SelfServiceRemittance();
+      entity.setAppSelfServiceUserId(user.getId());
+      entity.setClientId(client.getId());
+      entity.setVendor(vendor);
+      entity.setOperationType("PAYOUT");
+      entity.setPin(id);
+      entity.setStatus(response.getStatus());
+      entity.setSenderName(response.getSenderName());
+      entity.setRecipientName(response.getRecipientName());
+      entity.setReceivingAmount(response.getReceivingAmount());
+      entity.setReceivingCurrency(response.getReceivingCurrency());
+      entity.setExternalResponse(raw);
+      insertCanonicalAudit(entity);
+    }
+    return response;
   }
 
   public String validateRecipient(
@@ -334,7 +332,15 @@ public class RemittanceService {
       }
     }
 
-    entity = remittanceRepository.save(entity);
+    if (entity.getPin() == null) {
+      entity = remittanceRepository.save(entity);
+    } else if (!insertCanonicalAudit(entity)) {
+      // The provider has already accepted this send. Keep its audit details and user association
+      // without replacing the existing payout record.
+      entity.setId(null);
+      entity.setCanonical(null);
+      entity = remittanceRepository.saveAndFlush(entity);
+    }
 
     return RemittanceResponse.builder()
         .id(entity.getId())
@@ -354,6 +360,23 @@ public class RemittanceService {
         .createdOn(entity.getCreatedOn())
         .message("Remittance created successfully")
         .build();
+  }
+
+  private boolean insertCanonicalAudit(SelfServiceRemittance remittance) {
+    try {
+      remittanceRepository.saveAndFlush(remittance);
+      return true;
+    } catch (RuntimeException error) {
+      for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+        if (cause instanceof SQLException sql
+            && ("23505".equals(sql.getSQLState()) || sql.getErrorCode() == 1062)
+            && sql.getMessage() != null
+            && sql.getMessage().toLowerCase(Locale.ROOT).contains(CANONICAL_PIN_CONSTRAINT)) {
+          return false;
+        }
+      }
+      throw error;
+    }
   }
 
   /**

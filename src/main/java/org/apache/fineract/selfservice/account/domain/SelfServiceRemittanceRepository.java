@@ -9,7 +9,11 @@ package org.apache.fineract.selfservice.account.domain;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 @Repository
 public interface SelfServiceRemittanceRepository
@@ -17,7 +21,16 @@ public interface SelfServiceRemittanceRepository
 
   Optional<SelfServiceRemittance> findByExternalId(String externalId);
 
-  Optional<SelfServiceRemittance> findByPinAndVendor(String pin, String vendor);
+  @Query(
+      "SELECT r FROM SelfServiceRemittance r WHERE r.pin = :pin AND r.vendor = :vendor"
+          + " AND r.canonical = TRUE")
+  Optional<SelfServiceRemittance> findByPinAndVendor(
+      @Param("pin") String pin, @Param("vendor") String vendor);
+
+  // A competing insert can fail without marking the caller's transaction for rollback.
+  @Override
+  @Transactional(propagation = Propagation.REQUIRES_NEW)
+  <S extends SelfServiceRemittance> S saveAndFlush(S remittance);
 
   List<SelfServiceRemittance> findByAppSelfServiceUserIdOrderByCreatedOnDesc(
       Long appSelfServiceUserId);
