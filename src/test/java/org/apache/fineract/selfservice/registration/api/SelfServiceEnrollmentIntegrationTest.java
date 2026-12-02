@@ -485,7 +485,7 @@ public class SelfServiceEnrollmentIntegrationTest extends SelfServiceIntegration
     String accountNumber = enrollClientWithUser(id);
     // Self-enrollment defaults active=false (Pending), so activate the client before checking 409
     executeSqlInPostgres(
-        "UPDATE m_client SET status_enum = 300 WHERE account_no = %s", accountNumber);
+        "UPDATE m_client SET status_enum = 300 WHERE account_no = %s;", accountNumber);
     String secondUsername = "second_" + id;
 
     given(SelfServiceTestUtils.requestSpec(getFineractPort()))
