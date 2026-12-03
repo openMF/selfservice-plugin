@@ -281,7 +281,7 @@ class RemittanceServiceTest {
         GeneralPlatformDomainRuleException.class,
         () -> remittanceService.findRemittance("RIA", "PIN1"));
 
-    verify(remittanceRepository, never()).save(any());
+    verify(remittanceRepository, never()).saveAndFlush(any());
   }
 
   @Test
@@ -290,14 +290,12 @@ class RemittanceServiceTest {
     when(remittanceRepository.findByPinAndVendor("PIN1", "OTHER"))
         .thenReturn(Optional.of(new SelfServiceRemittance()));
     when(externalService.findTransaction("RIA", "PIN1")).thenReturn("{\"status\":\"AVAILABLE\"}");
-    when(remittanceRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
-
     remittanceService.findRemittance("RIA", "PIN1");
 
     verify(remittanceRepository).findByPinAndVendor("PIN1", "RIA");
     ArgumentCaptor<SelfServiceRemittance> saved =
         ArgumentCaptor.forClass(SelfServiceRemittance.class);
-    verify(remittanceRepository).save(saved.capture());
+    verify(remittanceRepository).saveAndFlush(saved.capture());
     assertEquals("RIA", saved.getValue().getVendor());
     assertEquals("PIN1", saved.getValue().getPin());
     assertEquals(OWN_CLIENT_ID, saved.getValue().getClientId());
@@ -311,7 +309,7 @@ class RemittanceServiceTest {
 
     remittanceService.findRemittance("RIA", "PIN1");
 
-    verify(remittanceRepository, never()).save(any());
+    verify(remittanceRepository, never()).saveAndFlush(any());
   }
 
   @Test
@@ -391,7 +389,11 @@ class RemittanceServiceTest {
     assertEquals("Remittance created successfully", response.getMessage());
     ArgumentCaptor<SelfServiceRemittance> saved =
         ArgumentCaptor.forClass(SelfServiceRemittance.class);
-    verify(remittanceRepository).save(saved.capture());
+    if (response.getPin() == null) {
+      verify(remittanceRepository).save(saved.capture());
+    } else {
+      verify(remittanceRepository).saveAndFlush(saved.capture());
+    }
     return saved.getValue();
   }
 
