@@ -69,6 +69,7 @@ import org.apache.fineract.selfservice.account.data.AccountTransferPrepareReques
 import org.apache.fineract.selfservice.account.data.AccountTransferQuoteResponse;
 import org.apache.fineract.selfservice.account.data.FeeCollectionRequest;
 import org.apache.fineract.selfservice.account.data.FeeCollectionResult;
+import org.apache.fineract.selfservice.account.data.PaymentDetailUpdateRequest;
 import org.apache.fineract.selfservice.account.data.ResendOtpRequest;
 import org.apache.fineract.selfservice.account.data.SelfAccountTemplateData;
 import org.apache.fineract.selfservice.account.data.SelfAccountTransferDataValidator;
@@ -2206,6 +2207,27 @@ class SelfAccountTransferWritePlatformServiceImplTest {
     verify(savingsAccountTransactionRepository, never()).findById(TRANSFER_DETAILS_ID);
     verify(selfServiceAccountTransferRepository, never())
         .findCreatedOnUtcByTransferId(TRANSFER_DETAILS_ID);
+  }
+
+  @Test
+  void confirmTransfer_sameBank_savesTheRoutingCodeOnTheTransfersOwnPaymentDetail() {
+    AccountTransferConfirmRequest request = sameBankTransferTo(ownClient);
+    sameBankTransferIsCreated();
+    when(jdbcTemplate.queryForMap(contains("account_transfer_details_id"), eq(TRANSFER_DETAILS_ID)))
+        .thenReturn(Map.of("from_savings_transaction_id", FROM_SAVINGS_TXN_ID));
+    when(jdbcTemplate.queryForObject(
+            contains("payment_detail_id"), eq(Long.class), eq(FROM_SAVINGS_TXN_ID)))
+        .thenReturn(900L);
+
+    AccountTransferConfirmResponse response =
+        (AccountTransferConfirmResponse) service.confirmTransfer(request, httpRequest);
+    Map<?, ?> data = (Map<?, ?>) response.getData();
+
+    ArgumentCaptor<PaymentDetailUpdateRequest> captor =
+        ArgumentCaptor.forClass(PaymentDetailUpdateRequest.class);
+    verify(paymentDetailService).updateRoutingCode(captor.capture());
+    assertEquals(900L, captor.getValue().getPaymentDetailId());
+    assertEquals(data.get("internalRefNumber"), captor.getValue().getRoutingCode());
   }
 
   @Test
