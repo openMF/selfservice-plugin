@@ -31,7 +31,6 @@ import org.apache.fineract.selfservice.activity.domain.ActivityOutcome;
 import org.apache.fineract.selfservice.activity.domain.ActivityType;
 import org.apache.fineract.selfservice.activity.service.ActivityLogService;
 import org.apache.fineract.selfservice.security.service.PlatformSelfServiceSecurityContext;
-import org.apache.fineract.selfservice.security.service.SelfServiceAuthenticationTokenService;
 import org.apache.fineract.selfservice.security.service.SelfUserPasswordChangeService;
 import org.apache.fineract.selfservice.stepup.domain.StepUpAction;
 import org.apache.fineract.selfservice.stepup.service.StepUpGuard;
@@ -50,7 +49,6 @@ public class SelfUserApiResource {
   private final SelfUserPasswordChangeService passwordChangeService;
   private final StepUpGuard stepUpGuard;
   private final StepUpSettingsProvider stepUpSettingsProvider;
-  private final SelfServiceAuthenticationTokenService tokenService;
   private final ActivityLogService activityLogService;
 
   @PUT
@@ -89,16 +87,17 @@ public class SelfUserApiResource {
         httpRequest,
         () -> StepUpPayloadHasher.hash(StepUpAction.CHANGE_PASSWORD, java.util.Map.of()));
 
+    // US-E01-03: the password change forces a re-login. Read the setting strictly: a failed read
+    // must not silently skip the revocation. The revocation itself runs inside changePassword()'s
+    // transaction, so the new hash and the token deletion commit together and no refresh can mint
+    // a session in between.
+    final boolean invalidateSessions =
+        this.stepUpSettingsProvider.currentStrict().invalidateSessionsOnPasswordChange();
     final String response =
-        this.passwordChangeService.changePassword(appUser, apiRequestBodyAsJson);
+        this.passwordChangeService.changePassword(
+            appUser, apiRequestBodyAsJson, invalidateSessions);
     this.activityLogService.record(
         ActivityType.PASSWORD_CHANGED, ActivityOutcome.SUCCESS, appUser.getId(), null, null);
-
-    // US-E01-03: the password change forces a re-login. All sessions of the user are revoked so a
-    // stolen session cannot outlive the change.
-    if (this.stepUpSettingsProvider.current().invalidateSessionsOnPasswordChange()) {
-      this.tokenService.invalidateAllForUser(appUser.getId());
-    }
     return response;
   }
 }
