@@ -436,7 +436,7 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
           new User(
               selfServiceRegistration.getUsername(),
               selfServiceRegistration.getPassword(),
-              false, // Disabled by default until confirmEnrollment is called
+              true, // enabled, the registration token was already checked in this step
               true, // accountNonExpired
               true, // credentialsNonExpired
               true, // accountNonLocked
@@ -479,7 +479,7 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
             e);
       }
 
-      initOnboardingThroughPassword(appUser.getId());
+      initOnboardingThroughConfirmation(appUser.getId());
 
       publishUserCreatedEvent(appUser, selfServiceRegistration);
       return appUser;
