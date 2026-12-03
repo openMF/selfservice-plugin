@@ -274,7 +274,10 @@ public class RemittanceService {
         .build();
   }
 
-  @Transactional
+  /**
+   * Confirms a send without holding a tenant connection across the provider call. Each audit
+   * attempt borrows a connection in its own transaction.
+   */
   public RemittanceResponse confirmRemittance(RemittanceConfirmRequest request) {
     AppSelfServiceUser user = context.authenticatedSelfServiceUser();
     Client client = linkedClientOf(user);

@@ -17,6 +17,7 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import com.zaxxer.hikari.HikariDataSource;
 import jakarta.persistence.EntityManagerFactory;
 import java.util.Map;
 import java.util.Set;
@@ -45,12 +46,11 @@ import org.springframework.context.annotation.FilterType;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.orm.jpa.JpaTransactionManager;
 import org.springframework.orm.jpa.LocalContainerEntityManagerFactoryBean;
 import org.springframework.orm.jpa.persistenceunit.PersistenceManagedTypes;
 import org.springframework.orm.jpa.vendor.EclipseLinkJpaVendorAdapter;
-import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.transaction.annotation.EnableTransactionManagement;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -74,9 +74,22 @@ class RemittanceAuditIntegrationTest {
 
   @BeforeAll
   static void createDatabaseAndApplyMigration() throws Exception {
-    DataSource dataSource =
-        new DriverManagerDataSource(
-            POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
+    var dataSource = new HikariDataSource();
+    dataSource.setJdbcUrl(POSTGRES.getJdbcUrl());
+    dataSource.setUsername(POSTGRES.getUsername());
+    dataSource.setPassword(POSTGRES.getPassword());
+    dataSource.setMaximumPoolSize(1);
+    dataSource.setConnectionTimeout(3000);
+    context = new AnnotationConfigApplicationContext();
+    context.registerBean(DataSource.class, () -> dataSource);
+    context.registerBean(
+        RemittanceExternalService.class, () -> mock(RemittanceExternalService.class));
+    context.registerBean(
+        RemittanceService.class,
+        () ->
+            service(
+                context.getBean(RemittanceExternalService.class),
+                context.getBean(SelfServiceRemittanceRepository.class)));
     jdbc = new JdbcTemplate(dataSource);
     migrate(dataSource, "080-create-remittance-table.xml");
     jdbc.update(INSERT, "RIA", "LEGACY", "PENDING");
@@ -89,8 +102,6 @@ class RemittanceAuditIntegrationTest {
     jdbc.update(INSERT, "RIA", null, "PREPARED");
     migrate(dataSource, "090-enforce-remittance-audit-uniqueness.xml");
 
-    context = new AnnotationConfigApplicationContext();
-    context.registerBean(DataSource.class, () -> dataSource);
     context.register(PersistenceConfig.class);
     context.refresh();
     repository = context.getBean(SelfServiceRemittanceRepository.class);
@@ -152,18 +163,20 @@ class RemittanceAuditIntegrationTest {
   }
 
   @Test
-  void sendConfirmationPreservesItsOwnAuditWhenThePinAlreadyHasAPayoutRow() {
+  void sendConfirmationPreservesItsAuditWithOneConnectionWhenThePinAlreadyHasAPayoutRow() {
     String pin = "SEND-COLLISION";
     jdbc.update(INSERT, "RIA", pin, "READY_FOR_PAYOUT");
-    var gateway = mock(RemittanceExternalService.class);
+    var gateway = context.getBean(RemittanceExternalService.class);
     when(gateway.createRemittance(eq("RIA"), any()))
-        .thenReturn("{\"pin\":\"SEND-COLLISION\",\"referenceNumber\":\"SEND-REF\"}");
+        .thenAnswer(
+            invocation -> {
+              // The real gateway reads its configuration from the tenant database before sending.
+              jdbc.queryForObject("SELECT 1", Integer.class);
+              return "{\"pin\":\"SEND-COLLISION\",\"referenceNumber\":\"SEND-REF\"}";
+            });
     var request = new RemittanceConfirmRequest();
     request.setVendor("RIA");
-    var service = service(gateway, repository);
-
-    var transaction = new TransactionTemplate(context.getBean(JpaTransactionManager.class));
-    var response = transaction.execute(status -> service.confirmRemittance(request));
+    var response = context.getBean(RemittanceService.class).confirmRemittance(request);
 
     assertEquals("SEND-REF", response.getReferenceNumber());
     assertEquals(2, countRows("RIA", pin));
@@ -205,6 +218,7 @@ class RemittanceAuditIntegrationTest {
   }
 
   @Configuration(proxyBeanMethods = false)
+  @EnableTransactionManagement
   @EnableJpaRepositories(
       basePackageClasses = SelfServiceRemittanceRepository.class,
       includeFilters =
