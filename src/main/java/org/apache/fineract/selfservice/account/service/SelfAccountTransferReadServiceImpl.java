@@ -28,13 +28,14 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.fineract.infrastructure.core.data.ApiParameterError;
 import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidationException;
-import org.apache.fineract.portfolio.client.domain.Client;
 import org.apache.fineract.portfolio.savings.domain.SavingsAccount;
 import org.apache.fineract.portfolio.savings.domain.SavingsAccountRepositoryWrapper;
+import org.apache.fineract.portfolio.savings.exception.SavingsAccountNotFoundException;
 import org.apache.fineract.selfservice.account.data.SelfAccountTemplateData;
 import org.apache.fineract.selfservice.account.domain.SelfServiceSameBankTransferAudit;
 import org.apache.fineract.selfservice.account.domain.SelfServiceSameBankTransferAuditRepository;
 import org.apache.fineract.selfservice.account.exception.SelfAccountTransferTransactionNotFoundException;
+import org.apache.fineract.selfservice.security.guard.SelfServiceOwnershipGuard;
 import org.apache.fineract.selfservice.security.service.PlatformSelfServiceSecurityContext;
 import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUser;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -53,6 +54,7 @@ public class SelfAccountTransferReadServiceImpl implements SelfAccountTransferRe
   private final SelfServiceSameBankTransferAuditRepository sameBankTransferAuditRepository;
   private final PinExternalTransferService pinExternalTransferService;
   private final SinpeExternalApiClient sinpeExternalApiClient;
+  private final SelfServiceOwnershipGuard ownershipGuard;
   private final Gson gson = new Gson();
 
   @Override
@@ -100,18 +102,21 @@ public class SelfAccountTransferReadServiceImpl implements SelfAccountTransferRe
       Long accountId, String txnId, String transferType) {
 
     AppSelfServiceUser user = this.context.authenticatedSelfServiceUser();
-    Client client = user.getAppUserClientMappings().iterator().next().getClient();
 
     SavingsAccount savingsAccount =
         this.savingsAccountRepositoryWrapper.findOneWithNotFoundDetection(accountId);
 
-    if (!savingsAccount.getClient().getId().equals(client.getId())) {
+    // The account can belong to any client linked to the user, not only the first one
+    try {
+      this.ownershipGuard.validateSavingsOwnership(accountId);
+    } catch (SavingsAccountNotFoundException e) {
       log.error(
           "SECURITY ALERT: User {} attempted to access account {} not belonging to them.",
           user.getId(),
           accountId);
       throw accountAccessValidationError(accountId);
     }
+    Long clientId = savingsAccount.getClient().getId();
 
     log.info(
         "FETCH DETAILS: Querying details for account: {}, txnId: {}, transferType: {}",
@@ -123,7 +128,7 @@ public class SelfAccountTransferReadServiceImpl implements SelfAccountTransferRe
     if ("Apolo".equalsIgnoreCase(transferType)
         || "SAME_BANK".equalsIgnoreCase(transferType)
         || "FEE".equalsIgnoreCase(transferType)) {
-      rawData = processApoloTransfer(client.getId(), accountId, txnId, transferType);
+      rawData = processApoloTransfer(clientId, accountId, txnId, transferType);
     } else if ("PIN".equalsIgnoreCase(transferType)
         || "SINPE".equalsIgnoreCase(transferType)
         || "SINPE_MOVIL".equalsIgnoreCase(transferType)) {
