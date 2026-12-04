@@ -495,7 +495,7 @@ public class SelfSavingsAccountApiResource {
     }
 
     HashMap<String, Object> attr =
-        this.dataValidator.validateSavingsApplication(apiRequestBodyAsJson);
+        this.dataValidator.validateModifySavingsApplication(apiRequestBodyAsJson);
     // Fineract moves the account to the client (or group) given in the body, so the client must be
     // one of the user's own, as on submit, and a group cannot be set at all.
     final Long clientId =
