@@ -46,21 +46,30 @@ import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.UriInfo;
 import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import lombok.RequiredArgsConstructor;
+import org.apache.commons.lang3.StringUtils;
 import org.apache.fineract.infrastructure.contentstore.detector.ContentDetectorContext;
 import org.apache.fineract.infrastructure.contentstore.detector.ContentDetectorManager;
+import org.apache.fineract.infrastructure.contentstore.exception.ContentDetectorException;
 import org.apache.fineract.infrastructure.contentstore.processor.Base64DecoderContentProcessor;
 import org.apache.fineract.infrastructure.contentstore.processor.Base64EncoderContentProcessor;
+import org.apache.fineract.infrastructure.contentstore.processor.ContentProcessor;
 import org.apache.fineract.infrastructure.contentstore.processor.ContentProcessorContext;
 import org.apache.fineract.infrastructure.contentstore.processor.DataUrlDecoderContentProcessor;
 import org.apache.fineract.infrastructure.contentstore.processor.DataUrlEncoderContentProcessor;
 import org.apache.fineract.infrastructure.contentstore.processor.ImageResizeContentProcessor;
 import org.apache.fineract.infrastructure.contentstore.processor.SizeContentProcessor;
 import org.apache.fineract.infrastructure.core.api.ApiRequestParameterHelper;
+import org.apache.fineract.infrastructure.core.data.ApiParameterError;
+import org.apache.fineract.infrastructure.core.data.DataValidatorBuilder;
 import org.apache.fineract.infrastructure.core.data.UploadRequest;
+import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidationException;
 import org.apache.fineract.infrastructure.core.serialization.ApiRequestJsonSerializationSettings;
 import org.apache.fineract.infrastructure.core.serialization.DefaultToApiJsonSerializer;
 import org.apache.fineract.infrastructure.core.serialization.ToApiJsonSerializer;
@@ -104,6 +113,9 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 @Conditional(SelfServiceModuleIsEnabledCondition.class)
 public class SelfClientsApiResource {
+
+  private static final Pattern RESIZABLE_IMAGE_FORMATS =
+      Pattern.compile("^(gif|jpg|jpeg|png)$", Pattern.CASE_INSENSITIVE);
 
   private final PlatformSelfServiceSecurityContext context;
   private final SelfServiceClientReadPlatformService selfServiceClientReadPlatformService;
@@ -288,31 +300,46 @@ public class SelfClientsApiResource {
 
     validateAppuserClientsMapping(clientId);
     this.context.validateHasReadPermission("CLIENTIMAGE");
+    validateImageDimensions(maxWidth, maxHeight);
 
     final var content =
         imageReadPlatformService.retrieveImage(ClientApiConstants.clientEntityName, clientId);
 
-    final var detectorCtx =
-        contentDetectorManager.detect(
-            ContentDetectorContext.builder().fileName(content.getFileName()).build());
-    final var ctx =
-        imageResizeContentProcessor
-            .then(base64EncoderContentProcessor)
-            .then(dataUrlEncoderContentProcessor)
-            .process(
-                new ContentProcessorContext(
-                    content.getStream(),
-                    Map.of(
-                        IMAGE_RESIZE_PARAM_MAX_WIDTH,
-                        maxWidth,
-                        IMAGE_RESIZE_PARAM_MAX_HEIGHT,
-                        maxHeight,
-                        IMAGE_RESIZE_PARAM_FORMAT,
-                        detectorCtx.getFormat(),
-                        DATA_URL_ENCODE_PARAM_CONTENT_TYPE,
-                        detectorCtx.getMimeType(),
-                        DATA_URL_ENCODE_PARAM_ENCODING,
-                        "base64")));
+    final ContentDetectorContext detectorCtx =
+        StringUtils.isNotBlank(content.getFileName()) ? detectSafely(content.getFileName()) : null;
+    final String format =
+        firstNonBlank(detectorCtx != null ? detectorCtx.getFormat() : null, content.getFormat());
+    final String contentType =
+        firstNonBlank(
+            detectorCtx != null ? detectorCtx.getMimeType() : null,
+            content.getContentType(),
+            MediaType.APPLICATION_OCTET_STREAM);
+
+    final Map<String, Object> params = new HashMap<>();
+    params.put(DATA_URL_ENCODE_PARAM_CONTENT_TYPE, contentType);
+    params.put(DATA_URL_ENCODE_PARAM_ENCODING, "base64");
+
+    final boolean shouldResize =
+        maxWidth != null
+            && maxHeight != null
+            && (format == null || RESIZABLE_IMAGE_FORMATS.matcher(format).matches());
+
+    final ContentProcessor processor;
+    if (shouldResize) {
+      params.put(IMAGE_RESIZE_PARAM_MAX_WIDTH, maxWidth);
+      params.put(IMAGE_RESIZE_PARAM_MAX_HEIGHT, maxHeight);
+      if (format != null) {
+        params.put(IMAGE_RESIZE_PARAM_FORMAT, format);
+      }
+      processor =
+          imageResizeContentProcessor
+              .then(base64EncoderContentProcessor)
+              .then(dataUrlEncoderContentProcessor);
+    } else {
+      processor = base64EncoderContentProcessor.then(dataUrlEncoderContentProcessor);
+    }
+
+    final var ctx = processor.process(new ContentProcessorContext(content.getStream(), params));
 
     final var streamResponseData =
         StreamResponseUtil.StreamResponseData.builder()
@@ -322,6 +349,42 @@ public class SelfClientsApiResource {
             .build();
 
     return StreamResponseUtil.ok(streamResponseData);
+  }
+
+  private static void validateImageDimensions(final Integer maxWidth, final Integer maxHeight) {
+    final List<ApiParameterError> errors = new ArrayList<>();
+    final DataValidatorBuilder validator = new DataValidatorBuilder(errors).resource("clientImage");
+    validator.reset().parameter("maxWidth").value(maxWidth).ignoreIfNull().integerGreaterThanZero();
+    validator
+        .reset()
+        .parameter("maxHeight")
+        .value(maxHeight)
+        .ignoreIfNull()
+        .integerGreaterThanZero();
+    if (!errors.isEmpty()) {
+      throw new PlatformApiDataValidationException(errors);
+    }
+  }
+
+  private ContentDetectorContext detectSafely(final String fileName) {
+    if (contentDetectorManager == null) {
+      return null;
+    }
+    try {
+      return contentDetectorManager.detect(
+          ContentDetectorContext.builder().fileName(fileName).build());
+    } catch (ContentDetectorException e) {
+      return null;
+    }
+  }
+
+  private static String firstNonBlank(final String... candidates) {
+    for (final String candidate : candidates) {
+      if (StringUtils.isNotBlank(candidate)) {
+        return candidate;
+      }
+    }
+    return null;
   }
 
   @GET

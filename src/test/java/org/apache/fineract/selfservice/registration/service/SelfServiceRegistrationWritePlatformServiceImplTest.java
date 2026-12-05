@@ -8,6 +8,7 @@ package org.apache.fineract.selfservice.registration.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -28,6 +29,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
+import org.apache.fineract.command.core.CommandDispatcher;
 import org.apache.fineract.infrastructure.businessdate.domain.BusinessDateType;
 import org.apache.fineract.infrastructure.core.data.ApiParameterError;
 import org.apache.fineract.infrastructure.core.domain.FineractPlatformTenant;
@@ -36,7 +38,6 @@ import org.apache.fineract.infrastructure.core.serialization.FromJsonHelper;
 import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
 import org.apache.fineract.infrastructure.core.service.TransactionDateManagementService;
 import org.apache.fineract.infrastructure.core.util.TransactionDateUtil;
-import org.apache.fineract.command.core.CommandDispatcher;
 import org.apache.fineract.infrastructure.security.service.PlatformPasswordEncoder;
 import org.apache.fineract.onboarding.service.SelfServiceOnboardingStepService;
 import org.apache.fineract.organisation.office.domain.Office;
@@ -619,5 +620,22 @@ class SelfServiceRegistrationWritePlatformServiceImplTest {
     assertEquals(1, ex.getErrors().size());
     assertEquals(
         SelfServiceApiConstants.passwordParamName, ex.getErrors().get(0).getParameterName());
+  }
+
+  @Test
+  void validateForDuplicateUsername_throwsConflictWithoutExposingSensitiveData() {
+    when(appUserReadPlatformService.isUsernameExist("existingUser")).thenReturn(true);
+
+    SelfServiceEnrollmentConflictException ex =
+        assertThrows(
+            SelfServiceEnrollmentConflictException.class,
+            () -> service.validateForDuplicateUsername("existingUser"));
+
+    assertEquals("error.msg.user.duplicate.username", ex.getUserMessageGlobalisationCode());
+    assertEquals(SelfServiceApiConstants.usernameParamName, ex.getParameterName());
+    assertNull(ex.getUserId());
+    assertNull(ex.getPendingConfirmation());
+    assertNull(ex.getOnboarding());
+    verify(appSelfServiceUserRepository, never()).findAppSelfServiceUserByName(anyString());
   }
 }

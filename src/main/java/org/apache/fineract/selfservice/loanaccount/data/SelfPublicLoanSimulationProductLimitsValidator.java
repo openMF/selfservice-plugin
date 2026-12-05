@@ -52,22 +52,13 @@ public class SelfPublicLoanSimulationProductLimitsValidator {
   private final LoanProductDataValidator loanProductDataValidator;
 
   /**
-   * @throws PlatformApiDataValidationException if {@code productId} is missing or a value is
-   *     outside the product's limits
+   * @throws PlatformApiDataValidationException if {@code productId} is missing or invalid, or a
+   *     value is outside the product's limits
    * @throws ResourceNotFoundException if the product does not exist or is not active (only active
    *     products can be simulated, as on the products and template endpoints)
    */
   public void validateWithinProductLimits(final JsonElement element) {
-    final Long productId = this.fromJsonHelper.extractLongNamed("productId", element);
-    if (productId == null) {
-      final List<ApiParameterError> errors = new ArrayList<>();
-      new DataValidatorBuilder(errors)
-          .resource("loan.simulation")
-          .parameter("productId")
-          .value(null)
-          .notNull();
-      throw new PlatformApiDataValidationException(errors);
-    }
+    final Long productId = extractValidProductId(element);
     final boolean active =
         this.loanProductReadService.retrieveAllActiveLoanProducts().stream()
             .anyMatch(product -> productId.equals(product.getId()));
@@ -92,6 +83,23 @@ public class SelfPublicLoanSimulationProductLimitsValidator {
     if (!errors.isEmpty()) {
       throw new PlatformApiDataValidationException(errors);
     }
+  }
+
+  /** Extracts {@code productId} safely and ensures it is a positive integer before lookup. */
+  private Long extractValidProductId(final JsonElement element) {
+    final String productIdValue =
+        element == null ? null : this.fromJsonHelper.extractStringNamed("productId", element);
+    final List<ApiParameterError> errors = new ArrayList<>();
+    new DataValidatorBuilder(errors)
+        .resource("loan.simulation")
+        .parameter("productId")
+        .value(productIdValue)
+        .notNull()
+        .longGreaterThanZero();
+    if (!errors.isEmpty()) {
+      throw new PlatformApiDataValidationException(errors);
+    }
+    return Long.parseLong(productIdValue);
   }
 
   /**

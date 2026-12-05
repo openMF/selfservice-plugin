@@ -26,13 +26,13 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.exception.ExceptionUtils;
+import org.apache.fineract.command.core.CommandDispatcher;
 import org.apache.fineract.infrastructure.businessdate.domain.BusinessDateType;
 import org.apache.fineract.infrastructure.core.api.JsonCommand;
 import org.apache.fineract.infrastructure.core.data.ApiParameterError;
 import org.apache.fineract.infrastructure.core.data.CommandProcessingResult;
 import org.apache.fineract.infrastructure.core.data.DataValidatorBuilder;
 import org.apache.fineract.infrastructure.core.domain.FineractPlatformTenant;
-import org.apache.fineract.command.core.CommandDispatcher;
 import org.apache.fineract.infrastructure.core.exception.ErrorHandler;
 import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidationException;
 import org.apache.fineract.infrastructure.core.exception.PlatformDataIntegrityException;
@@ -320,45 +320,14 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
   }
 
   /**
-   * Always throws. Loads existing self-service user + onboarding so the client can resume
-   * enrollment when the username is already taken.
+   * Always throws. Returns duplicate username conflict without exposing existing user's ID,
+   * confirmation state, or onboarding details to anonymous callers.
    */
   private SelfServiceEnrollmentConflictException buildDuplicateUsernameConflict(String username) {
-    Long userId = null;
-    Boolean pendingConfirmation = null;
-    OnboardingProgressData onboarding = null;
-
-    try {
-      AppSelfServiceUser existing =
-          this.appSelfServiceUserRepository.findAppSelfServiceUserByName(username);
-      if (existing != null) {
-        userId = existing.getId();
-        pendingConfirmation = !existing.isEnabled();
-        if (onboardingStepService != null) {
-          try {
-            onboarding = onboardingStepService.getOrInitProgress(userId);
-          } catch (Exception e) {
-            log.warn(
-                "Duplicate username: could not load onboarding for userId={} (non-fatal)",
-                userId,
-                e);
-          }
-        }
-      }
-    } catch (Exception e) {
-      log.warn(
-          "Duplicate username: could not resolve existing user for username={} (non-fatal)",
-          username,
-          e);
-    }
-
     return new SelfServiceEnrollmentConflictException(
         "error.msg.user.duplicate.username",
         "Username already exists",
-        SelfServiceApiConstants.usernameParamName,
-        userId,
-        pendingConfirmation,
-        onboarding);
+        SelfServiceApiConstants.usernameParamName);
   }
 
   /**
@@ -1116,9 +1085,7 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
 
   private void validateForDuplicateUsernameForEnrollment(String username) {
     boolean isDuplicateUserName = this.appUserReadPlatformService.isUsernameExist(username);
-    if (isDuplicateUserName)
-      // Use buildDuplicateUsernameConflict to load userId, pendingConfirmation, and onboarding data
-      throw buildDuplicateUsernameConflict(username);
+    if (isDuplicateUserName) throw buildDuplicateUsernameConflict(username);
   }
 
   private SelfServiceEnrollmentConflictException enrollmentConflict(
