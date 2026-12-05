@@ -50,6 +50,10 @@ public class SelfServiceRemittance {
   @Column(name = "pin", length = 64)
   private String pin;
 
+  // Null keeps a historical row out of the single-record payout lookup.
+  @Column(name = "is_canonical")
+  private Boolean canonical = Boolean.TRUE;
+
   @Column(name = "reference_number", length = 128)
   private String referenceNumber;
 
