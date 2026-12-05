@@ -28,6 +28,7 @@ public final class ExternalApiRestServicesConstants {
   public static final String NOTIFICATION_HTTP_METHOD = "httpMethod";
   public static final String NOTIFICATION_IS_EMAIL = "isEmail";
   public static final String NOTIFICATION_IS_SMS = "isSms";
+  public static final String NOTIFICATION_IS_IN_APP = "isInApp";
   public static final String NOTIFICATION_IS_WHATSAPP = "isWhatsapp";
   public static final String NOTIFICATION_IS_ENABLED = "isEnabled";
 

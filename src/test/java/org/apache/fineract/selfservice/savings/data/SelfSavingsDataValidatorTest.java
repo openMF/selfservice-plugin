@@ -14,6 +14,9 @@ import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidati
 import org.apache.fineract.infrastructure.core.serialization.FromJsonHelper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class SelfSavingsDataValidatorTest {
 
@@ -57,5 +60,48 @@ class SelfSavingsDataValidatorTest {
     String json = "{\"clientId\": 10, \"productId\": 1, \"locale\": \"en\"}";
     HashMap<String, Object> result = validator.validateSavingsApplication(json);
     assertEquals(10L, result.get("clientId"));
+  }
+
+  // --- validateModifySavingsApplication ---
+
+  @ParameterizedTest
+  @ValueSource(strings = {"{}", "{\"externalId\": \"x\", \"nominalAnnualInterestRate\": 5.0}"})
+  void validateModifySavingsApplication_shouldAllowOmittedClientId(String json) {
+    HashMap<String, Object> result = validator.validateModifySavingsApplication(json);
+    assertFalse(result.containsKey("clientId"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"{\"clientId\": 42}", "{\"clientId\": \"42\"}"})
+  void validateModifySavingsApplication_shouldReturnClientIdWhenValid(String json) {
+    HashMap<String, Object> result = validator.validateModifySavingsApplication(json);
+    assertEquals(42L, result.get("clientId"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "{\"clientId\": null}",
+        "{\"clientId\": \"abc\"}",
+        "{\"clientId\": 1.5}",
+        "{\"clientId\": \"\"}",
+        "{\"clientId\": 0}",
+        "{\"clientId\": -1}",
+        "{\"clientId\": \"-5\"}"
+      })
+  void validateModifySavingsApplication_shouldRejectInvalidClientId(String json) {
+    PlatformApiDataValidationException error =
+        assertThrows(
+            PlatformApiDataValidationException.class,
+            () -> validator.validateModifySavingsApplication(json));
+    assertEquals("clientId", error.getErrors().get(0).getParameterName());
+  }
+
+  @ParameterizedTest
+  @NullAndEmptySource
+  @ValueSource(strings = {"   ", "[]", "[{\"clientId\": 1}]", "\"x\"", "123", "null", "true"})
+  void validateModifySavingsApplication_shouldThrowOnBlankNullOrNonObjectJson(String json) {
+    assertThrows(
+        InvalidJsonException.class, () -> validator.validateModifySavingsApplication(json));
   }
 }

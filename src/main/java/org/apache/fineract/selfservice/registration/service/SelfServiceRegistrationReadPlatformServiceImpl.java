@@ -29,7 +29,7 @@ public class SelfServiceRegistrationReadPlatformServiceImpl
     final StringBuilder sql =
         new StringBuilder(
             "select count(*) from m_client"
-                + " where account_no = ? and firstname = ? and lastname = ?");
+                + " where account_no = ? and firstname = ? and lastname = ? and status_enum = 300");
     final List<Object> params = new ArrayList<>();
     params.add(accountNumber);
     params.add(firstName);
