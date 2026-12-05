@@ -17,6 +17,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import jakarta.ws.rs.NotFoundException;
 import jakarta.ws.rs.core.MultivaluedHashMap;
 import jakarta.ws.rs.core.UriInfo;
 import java.lang.reflect.Field;
@@ -156,6 +157,38 @@ class SelfLoanProductsApiResourceTest {
         NoAuthorizationException.class,
         () -> resource.retrieveLoanProductDetails(PRODUCT_ID, uriInfo));
     verifyNoInteractions(loanProductReadPlatformService);
+  }
+
+  @Test
+  void retrieveLoanProductDetails_closedProduct_throwsNotFound() {
+    LoanProductData closed = mock(LoanProductData.class);
+    when(closed.getCloseDate()).thenReturn(DateUtils.getBusinessLocalDate().minusDays(1));
+    when(loanProductReadPlatformService.retrieveLoanProduct(PRODUCT_ID)).thenReturn(closed);
+
+    assertThrows(
+        NotFoundException.class, () -> resource.retrieveLoanProductDetails(PRODUCT_ID, uriInfo));
+  }
+
+  @Test
+  void retrieveLoanProductDetails_notYetStartedProduct_throwsNotFound() {
+    LoanProductData future = mock(LoanProductData.class);
+    when(future.getStartDate()).thenReturn(DateUtils.getBusinessLocalDate().plusDays(1));
+    when(loanProductReadPlatformService.retrieveLoanProduct(PRODUCT_ID)).thenReturn(future);
+
+    assertThrows(
+        NotFoundException.class, () -> resource.retrieveLoanProductDetails(PRODUCT_ID, uriInfo));
+  }
+
+  @Test
+  void retrieveLoanProductDetails_productClosingToday_isReturned() {
+    LocalDate today = DateUtils.getBusinessLocalDate();
+    LoanProductData boundary = mock(LoanProductData.class);
+    when(boundary.getStartDate()).thenReturn(today);
+    when(boundary.getCloseDate()).thenReturn(today);
+    when(loanProductReadPlatformService.retrieveLoanProduct(PRODUCT_ID)).thenReturn(boundary);
+    when(toApiJsonSerializer.serialize(any(), any(LoanProductData.class))).thenReturn("{}");
+
+    assertEquals("{}", resource.retrieveLoanProductDetails(PRODUCT_ID, uriInfo));
   }
 
   @Test
