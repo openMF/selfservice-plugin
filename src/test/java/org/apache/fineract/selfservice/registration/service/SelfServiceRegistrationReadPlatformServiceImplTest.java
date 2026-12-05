@@ -77,13 +77,30 @@ class SelfServiceRegistrationReadPlatformServiceImplTest {
     assertFalse(service.isClientExist("000000001", "Ana", "Maria", "Lopez", "88887777", false));
   }
 
+  @Test
+  void isClientExist_closedClient_returnsFalse() {
+    when(jdbcTemplate.queryForObject(anyString(), eq(Integer.class), any(Object[].class)))
+        .thenReturn(0);
+
+    assertFalse(service.isClientExist("000000001", "Ana", "Maria", "Lopez", "88887777", false));
+  }
+
+  @Test
+  void isClientExist_activeClient_returnsTrue() {
+    when(jdbcTemplate.queryForObject(anyString(), eq(Integer.class), any(Object[].class)))
+        .thenReturn(1);
+
+    assertTrue(service.isClientExist("000000001", "Ana", "Maria", "Lopez", "88887777", false));
+  }
+
   private void assertQuery(String extraConditions, Object... expectedParams) {
     ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
     ArgumentCaptor<Object[]> params = ArgumentCaptor.forClass(Object[].class);
     verify(jdbcTemplate).queryForObject(sql.capture(), eq(Integer.class), params.capture());
 
     assertEquals(
-        "select count(*) from m_client where account_no = ? and firstname = ? and lastname = ?"
+        "select count(*) from m_client where account_no = ? and firstname = ? and lastname = ? and"
+            + " status_enum = 300"
             + extraConditions,
         sql.getValue());
     assertArrayEquals(expectedParams, params.getValue());
