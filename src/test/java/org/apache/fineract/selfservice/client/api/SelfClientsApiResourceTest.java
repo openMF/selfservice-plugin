@@ -9,25 +9,50 @@ package org.apache.fineract.selfservice.client.api;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.MultivaluedHashMap;
+import jakarta.ws.rs.core.Response;
+import jakarta.ws.rs.core.StreamingOutput;
 import jakarta.ws.rs.core.UriInfo;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import javax.imageio.ImageIO;
+import org.apache.fineract.infrastructure.contentstore.detector.ContentDetectorContext;
+import org.apache.fineract.infrastructure.contentstore.detector.ContentDetectorManager;
+import org.apache.fineract.infrastructure.contentstore.exception.ContentDetectorException;
+import org.apache.fineract.infrastructure.contentstore.processor.Base64EncoderContentProcessor;
+import org.apache.fineract.infrastructure.contentstore.processor.ContentProcessorContext;
+import org.apache.fineract.infrastructure.contentstore.processor.DataUrlEncoderContentProcessor;
+import org.apache.fineract.infrastructure.contentstore.processor.ImageResizeContentProcessor;
+import org.apache.fineract.infrastructure.contentstore.util.ContentPipe;
 import org.apache.fineract.infrastructure.core.api.ApiRequestParameterHelper;
+import org.apache.fineract.infrastructure.core.config.FineractProperties;
+import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidationException;
 import org.apache.fineract.infrastructure.core.serialization.ApiRequestJsonSerializationSettings;
 import org.apache.fineract.infrastructure.core.serialization.DefaultToApiJsonSerializer;
 import org.apache.fineract.infrastructure.core.serialization.ToApiJsonSerializer;
 import org.apache.fineract.infrastructure.core.service.Page;
 import org.apache.fineract.infrastructure.core.service.SearchParameters;
+import org.apache.fineract.infrastructure.documentmanagement.data.DocumentContent;
 import org.apache.fineract.infrastructure.documentmanagement.data.ImageCreateRequest;
 import org.apache.fineract.infrastructure.documentmanagement.data.ImageCreateResponse;
 import org.apache.fineract.infrastructure.documentmanagement.data.ImageDeleteResponse;
@@ -55,9 +80,12 @@ import org.apache.fineract.selfservice.security.service.PlatformSelfServiceSecur
 import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUser;
 import org.glassfish.jersey.media.multipart.FormDataBodyPart;
 import org.glassfish.jersey.media.multipart.FormDataContentDisposition;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -81,9 +109,12 @@ class SelfClientsApiResourceTest {
   @Mock private SelfClientDataValidator dataValidator;
   @Mock private ImageReadPlatformService imageReadPlatformService;
   @Mock private ImageWritePlatformService imageWritePlatformService;
+  @Mock private ContentDetectorManager contentDetectorManager;
   @Mock private ActivityLogService activityLogService;
   @Mock private UriInfo uriInfo;
 
+  private ExecutorService contentExecutor;
+  private ImageResizeContentProcessor imageResizeContentProcessor;
   private SelfClientsApiResource resource;
 
   private static final Long USER_ID = 10L;
@@ -91,6 +122,16 @@ class SelfClientsApiResourceTest {
 
   @BeforeEach
   void setUp() {
+    contentExecutor = Executors.newCachedThreadPool();
+    FineractProperties properties = new FineractProperties();
+    properties.setContent(new FineractProperties.FineractContentProperties());
+    ContentPipe contentPipe = new ContentPipe(contentExecutor, properties);
+    imageResizeContentProcessor = spy(new ImageResizeContentProcessor(contentPipe));
+    Base64EncoderContentProcessor base64EncoderContentProcessor =
+        new Base64EncoderContentProcessor(contentPipe, properties);
+    DataUrlEncoderContentProcessor dataUrlEncoderContentProcessor =
+        new DataUrlEncoderContentProcessor(contentPipe, properties);
+
     resource =
         new SelfClientsApiResource(
             context,
@@ -109,13 +150,13 @@ class SelfClientsApiResourceTest {
             dataValidator,
             imageReadPlatformService,
             imageWritePlatformService,
-            null, // imageResizeContentProcessor
-            null, // base64EncoderContentProcessor
+            imageResizeContentProcessor,
+            base64EncoderContentProcessor,
             null, // base64DecoderContentProcessor
-            null, // dataUrlEncoderContentProcessor
+            dataUrlEncoderContentProcessor,
             null, // dataUrlDecoderContentProcessor
             null, // sizeContentProcessor
-            null, // contentDetectorManager
+            contentDetectorManager,
             activityLogService);
 
     org.mockito.Mockito.lenient()
@@ -124,6 +165,13 @@ class SelfClientsApiResourceTest {
     org.mockito.Mockito.lenient()
         .when(apiRequestParameterHelper.process(any()))
         .thenReturn(mock(ApiRequestJsonSerializationSettings.class));
+  }
+
+  @AfterEach
+  void tearDown() {
+    if (contentExecutor != null) {
+      contentExecutor.shutdownNow();
+    }
   }
 
   private void mockAuthenticatedUser() {
@@ -242,6 +290,235 @@ class SelfClientsApiResourceTest {
         () -> resource.retrieveAllClientTransactions(CLIENT_ID, uriInfo, null, null));
     verify(clientTransactionReadPlatformService, never())
         .retrieveAllTransactions(anyLong(), any(SearchParameters.class));
+  }
+
+  // --- retrieveImage ---
+
+  @Test
+  void retrieveImage_withoutDimensions_returnsEncodedImageWithoutResizing() throws IOException {
+    mockClientMapped();
+    byte[] pngBytes = samplePngBytes();
+    when(imageReadPlatformService.retrieveImage(ClientApiConstants.clientEntityName, CLIENT_ID))
+        .thenReturn(
+            DocumentContent.builder()
+                .fileName("avatar.png")
+                .contentType("image/png")
+                .format("png")
+                .stream(new ByteArrayInputStream(pngBytes))
+                .build());
+    when(contentDetectorManager.detect(any()))
+        .thenReturn(
+            ContentDetectorContext.builder()
+                .fileName("avatar.png")
+                .mimeType("image/png")
+                .format("png")
+                .build());
+
+    Response response = resource.retrieveImage(CLIENT_ID, null, null, null);
+
+    assertEquals(200, response.getStatus());
+    String body = readResponseBody(response);
+    assertEquals("data:image/png;base64," + Base64.getEncoder().encodeToString(pngBytes), body);
+    verify(context).validateHasReadPermission("CLIENTIMAGE");
+    verifyNoInteractions(imageResizeContentProcessor);
+  }
+
+  @Test
+  void retrieveImage_withOnlyMaxWidth_returnsEncodedImageWithoutResizing() throws IOException {
+    mockClientMapped();
+    byte[] pngBytes = samplePngBytes();
+    when(imageReadPlatformService.retrieveImage(ClientApiConstants.clientEntityName, CLIENT_ID))
+        .thenReturn(
+            DocumentContent.builder().fileName("avatar.png").stream(
+                    new ByteArrayInputStream(pngBytes))
+                .build());
+    when(contentDetectorManager.detect(any()))
+        .thenReturn(
+            ContentDetectorContext.builder()
+                .fileName("avatar.png")
+                .mimeType("image/png")
+                .format("png")
+                .build());
+
+    Response response = resource.retrieveImage(CLIENT_ID, 10, null, null);
+
+    assertEquals(200, response.getStatus());
+    assertEquals(
+        "data:image/png;base64," + Base64.getEncoder().encodeToString(pngBytes),
+        readResponseBody(response));
+    verifyNoInteractions(imageResizeContentProcessor);
+  }
+
+  @Test
+  void retrieveImage_withOnlyMaxHeight_returnsEncodedImageWithoutResizing() throws IOException {
+    mockClientMapped();
+    byte[] pngBytes = samplePngBytes();
+    when(imageReadPlatformService.retrieveImage(ClientApiConstants.clientEntityName, CLIENT_ID))
+        .thenReturn(
+            DocumentContent.builder().fileName("avatar.png").stream(
+                    new ByteArrayInputStream(pngBytes))
+                .build());
+    when(contentDetectorManager.detect(any()))
+        .thenReturn(
+            ContentDetectorContext.builder()
+                .fileName("avatar.png")
+                .mimeType("image/png")
+                .format("png")
+                .build());
+
+    Response response = resource.retrieveImage(CLIENT_ID, null, 10, null);
+
+    assertEquals(200, response.getStatus());
+    assertEquals(
+        "data:image/png;base64," + Base64.getEncoder().encodeToString(pngBytes),
+        readResponseBody(response));
+    verifyNoInteractions(imageResizeContentProcessor);
+  }
+
+  @Test
+  void retrieveImage_withValidPositiveDimensions_resizesAndReturnsEncodedImage()
+      throws IOException {
+    mockClientMapped();
+    byte[] pngBytes = samplePngBytes();
+    when(imageReadPlatformService.retrieveImage(ClientApiConstants.clientEntityName, CLIENT_ID))
+        .thenReturn(
+            DocumentContent.builder().fileName("avatar.png").stream(
+                    new ByteArrayInputStream(pngBytes))
+                .build());
+    when(contentDetectorManager.detect(any()))
+        .thenReturn(
+            ContentDetectorContext.builder()
+                .fileName("avatar.png")
+                .mimeType("image/png")
+                .format("png")
+                .build());
+
+    Response response = resource.retrieveImage(CLIENT_ID, 10, 10, null);
+
+    assertEquals(200, response.getStatus());
+    String body = readResponseBody(response);
+    assertTrue(body.startsWith("data:image/png;base64,"));
+    byte[] decoded = Base64.getDecoder().decode(body.substring("data:image/png;base64,".length()));
+    BufferedImage resized = ImageIO.read(new ByteArrayInputStream(decoded));
+    assertNotNull(resized);
+    assertTrue(resized.getWidth() <= 10 && resized.getHeight() <= 10);
+    verify(imageResizeContentProcessor).process(any(ContentProcessorContext.class));
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "0, , maxWidth",
+    ", 0, maxHeight",
+    "-5, , maxWidth",
+    ", -5, maxHeight",
+    "0, 100, maxWidth",
+    "100, 0, maxHeight",
+    "-1, 100, maxWidth",
+    "100, -1, maxHeight"
+  })
+  void retrieveImage_withZeroOrNegativeDimensions_throwsValidationExceptionBeforeImageRead(
+      Integer maxWidth, Integer maxHeight, String expectedParam) {
+    mockClientMapped();
+
+    PlatformApiDataValidationException exception =
+        assertThrows(
+            PlatformApiDataValidationException.class,
+            () -> resource.retrieveImage(CLIENT_ID, maxWidth, maxHeight, null));
+
+    assertEquals(expectedParam, exception.getErrors().get(0).getParameterName());
+    verifyNoInteractions(
+        imageReadPlatformService, contentDetectorManager, imageResizeContentProcessor);
+  }
+
+  @Test
+  void retrieveImage_withMissingContentTypeAndFormat_fallsBackSafely() throws IOException {
+    mockClientMapped();
+    byte[] pngBytes = samplePngBytes();
+    when(imageReadPlatformService.retrieveImage(ClientApiConstants.clientEntityName, CLIENT_ID))
+        .thenReturn(
+            DocumentContent.builder().fileName(null).contentType(null).format(null).stream(
+                    new ByteArrayInputStream(pngBytes))
+                .build());
+
+    Response response = resource.retrieveImage(CLIENT_ID, null, null, null);
+
+    assertEquals(200, response.getStatus());
+    assertEquals(
+        "data:application/octet-stream;base64," + Base64.getEncoder().encodeToString(pngBytes),
+        readResponseBody(response));
+    verifyNoInteractions(contentDetectorManager, imageResizeContentProcessor);
+  }
+
+  @Test
+  void retrieveImage_whenDetectorThrowsAndMetadataMissing_fallsBackSafely() throws IOException {
+    mockClientMapped();
+    byte[] pngBytes = samplePngBytes();
+    when(imageReadPlatformService.retrieveImage(ClientApiConstants.clientEntityName, CLIENT_ID))
+        .thenReturn(
+            DocumentContent.builder().fileName("avatar").stream(new ByteArrayInputStream(pngBytes))
+                .build());
+    when(contentDetectorManager.detect(any()))
+        .thenThrow(new ContentDetectorException(new IllegalArgumentException("missing extension")));
+
+    Response response = resource.retrieveImage(CLIENT_ID, null, null, null);
+
+    assertEquals(200, response.getStatus());
+    assertEquals(
+        "data:application/octet-stream;base64," + Base64.getEncoder().encodeToString(pngBytes),
+        readResponseBody(response));
+    verifyNoInteractions(imageResizeContentProcessor);
+  }
+
+  @Test
+  void retrieveImage_withUnsupportedResizeFormat_skipsResizingInsteadOfFailing()
+      throws IOException {
+    mockClientMapped();
+    byte[] svgBytes =
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" />".getBytes(StandardCharsets.UTF_8);
+    when(imageReadPlatformService.retrieveImage(ClientApiConstants.clientEntityName, CLIENT_ID))
+        .thenReturn(
+            DocumentContent.builder().fileName("avatar.svg").stream(
+                    new ByteArrayInputStream(svgBytes))
+                .build());
+    when(contentDetectorManager.detect(any()))
+        .thenReturn(
+            ContentDetectorContext.builder()
+                .fileName("avatar.svg")
+                .mimeType("image/svg+xml")
+                .format("svg")
+                .build());
+
+    Response response = resource.retrieveImage(CLIENT_ID, 50, 50, null);
+
+    assertEquals(200, response.getStatus());
+    assertEquals(
+        "data:image/svg+xml;base64," + Base64.getEncoder().encodeToString(svgBytes),
+        readResponseBody(response));
+    verifyNoInteractions(imageResizeContentProcessor);
+  }
+
+  @Test
+  void retrieveImage_throwsIfNoPermission() {
+    mockClientMapped();
+    doThrow(new NoAuthorizationException("no auth")).when(context).validateHasReadPermission(any());
+
+    assertThrows(
+        NoAuthorizationException.class, () -> resource.retrieveImage(CLIENT_ID, null, null, null));
+    verifyNoInteractions(imageReadPlatformService, imageResizeContentProcessor);
+  }
+
+  private static byte[] samplePngBytes() throws IOException {
+    BufferedImage image = new BufferedImage(20, 20, BufferedImage.TYPE_INT_RGB);
+    ByteArrayOutputStream out = new ByteArrayOutputStream();
+    ImageIO.write(image, "png", out);
+    return out.toByteArray();
+  }
+
+  private static String readResponseBody(Response response) throws IOException {
+    StreamingOutput streamingOutput = (StreamingOutput) response.getEntity();
+    ByteArrayOutputStream out = new ByteArrayOutputStream();
+    streamingOutput.write(out);
+    return out.toString(StandardCharsets.UTF_8);
   }
 
   // --- addNewClientImage ---
