@@ -29,6 +29,7 @@ import org.apache.fineract.selfservice.account.service.SelfBeneficiariesTPTReadP
 import org.apache.fineract.selfservice.account.service.SelfBeneficiariesTPTWritePlatformService;
 import org.apache.fineract.selfservice.account.service.SelfBeneficiariesTPTWritePlatformServiceImpl;
 import org.apache.fineract.selfservice.account.service.SinpeExternalApiClient;
+import org.apache.fineract.selfservice.security.guard.SelfServiceOwnershipGuard;
 import org.apache.fineract.selfservice.security.service.PlatformSelfServiceSecurityContext;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.context.annotation.Bean;
@@ -46,14 +47,16 @@ public class SelfAccountConfiguration {
       SavingsAccountRepositoryWrapper savingsAccountRepositoryWrapper,
       SelfServiceSameBankTransferAuditRepository sameBankTransferAuditRepository,
       PinExternalTransferService pinExternalTransferService,
-      SinpeExternalApiClient sinpeExternalApiClient) {
+      SinpeExternalApiClient sinpeExternalApiClient,
+      SelfServiceOwnershipGuard ownershipGuard) {
     return new SelfAccountTransferReadServiceImpl(
         jdbcTemplate,
         context,
         savingsAccountRepositoryWrapper,
         sameBankTransferAuditRepository,
         pinExternalTransferService,
-        sinpeExternalApiClient);
+        sinpeExternalApiClient,
+        ownershipGuard);
   }
 
   @Bean
