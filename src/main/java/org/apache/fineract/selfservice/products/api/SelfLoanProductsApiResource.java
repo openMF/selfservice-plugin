@@ -20,6 +20,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.GET;
+import jakarta.ws.rs.NotFoundException;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
@@ -245,14 +246,7 @@ public class SelfLoanProductsApiResource {
         this.loanProductReadPlatformService.retrieveAllLoanProducts();
 
     final Collection<LoanProductData> activeProducts =
-        products.stream()
-            .filter(
-                product ->
-                    (product.getStartDate() == null
-                            || !product.getStartDate().isAfter(businessDate))
-                        && (product.getCloseDate() == null
-                            || !product.getCloseDate().isBefore(businessDate)))
-            .toList();
+        products.stream().filter(product -> isActive(product, businessDate)).toList();
 
     return this.toApiJsonSerializer.serialize(settings, activeProducts);
   }
@@ -278,6 +272,15 @@ public class SelfLoanProductsApiResource {
         this.apiRequestParameterHelper.process(uriInfo.getQueryParameters());
     final LoanProductData loanProduct =
         this.loanProductReadPlatformService.retrieveLoanProduct(productId);
+    // The list leaves out closed and not yet started products, so the detail must not return them
+    if (!isActive(loanProduct, DateUtils.getBusinessLocalDate())) {
+      throw new NotFoundException("Loan product not found or inactive");
+    }
     return this.toApiJsonSerializer.serialize(settings, loanProduct);
+  }
+
+  private static boolean isActive(final LoanProductData product, final LocalDate businessDate) {
+    return (product.getStartDate() == null || !product.getStartDate().isAfter(businessDate))
+        && (product.getCloseDate() == null || !product.getCloseDate().isBefore(businessDate));
   }
 }
