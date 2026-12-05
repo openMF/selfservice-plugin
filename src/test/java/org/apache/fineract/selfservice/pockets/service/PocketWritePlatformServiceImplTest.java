@@ -19,6 +19,7 @@ import static org.mockito.Mockito.when;
 
 import com.google.gson.JsonElement;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import org.apache.fineract.infrastructure.accountnumberformat.domain.EntityAccountType;
 import org.apache.fineract.infrastructure.core.api.JsonCommand;
@@ -108,6 +109,37 @@ class PocketWritePlatformServiceImplTest {
     verify(accountEntityService).validateSelfUserAccountMapping(ACCOUNT_ID);
     verify(pocketRepositoryWrapper, never()).saveAndFlush(any());
     verify(pocketAccountMappingRepositoryWrapper).save(anyList());
+  }
+
+  @Test
+  void linkAccounts_lowerCaseSavingsUnderTurkishLocale_usesSavingsService() {
+    final Locale original = Locale.getDefault();
+    final Locale originalDisplay = Locale.getDefault(Locale.Category.DISPLAY);
+    final Locale originalFormat = Locale.getDefault(Locale.Category.FORMAT);
+    Locale.setDefault(Locale.forLanguageTag("tr-TR"));
+    try {
+      mockAuthenticatedUser();
+      when(pocketRepositoryWrapper.findByAppUserId(USER_ID)).thenReturn(POCKET_ID);
+      when(accountEntityServiceFactory.getAccountEntityService("SAVINGS"))
+          .thenReturn(Optional.of(accountEntityService));
+      when(pocketAccountMappingReadPlatformService.validatePocketAndAccountMapping(
+              eq(POCKET_ID), eq(ACCOUNT_ID), eq(EntityAccountType.SAVINGS.getValue())))
+          .thenReturn(false);
+      when(accountEntityService.retrieveAccountNumberByAccountId(ACCOUNT_ID))
+          .thenReturn("000000011");
+
+      CommandProcessingResult result =
+          service.linkAccounts(
+              command("{\"accountsDetail\":[{\"accountId\":11,\"accountType\":\"savings\"}]}"));
+
+      assertEquals(POCKET_ID, result.getResourceId());
+      verify(accountEntityService).validateSelfUserAccountMapping(ACCOUNT_ID);
+      verify(pocketAccountMappingRepositoryWrapper).save(anyList());
+    } finally {
+      Locale.setDefault(original);
+      Locale.setDefault(Locale.Category.DISPLAY, originalDisplay);
+      Locale.setDefault(Locale.Category.FORMAT, originalFormat);
+    }
   }
 
   @Test

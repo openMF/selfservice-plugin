@@ -41,25 +41,26 @@ public class ExternalApiRestServicesPropertiesReadPlatformServiceImpl
       String headerValue = null;
       String httpMethod = null;
       String parameterName = null;
-      Boolean isEnabled = null;
+      boolean isEnabled = false;
       while (rs.next()) {
-        if (rs.getString("name")
-            .equalsIgnoreCase(ExternalApiRestServicesConstants.NATIONAL_ID_HOST)) {
+        final String name = rs.getString("name");
+        if (name == null) {
+          continue;
+        }
+        if (name.equalsIgnoreCase(ExternalApiRestServicesConstants.NATIONAL_ID_HOST)) {
           host = rs.getString("value");
-        } else if (rs.getString("name")
-            .equalsIgnoreCase(ExternalApiRestServicesConstants.NATIONAL_ID_HEADER)) {
+        } else if (name.equalsIgnoreCase(ExternalApiRestServicesConstants.NATIONAL_ID_HEADER)) {
           header = rs.getString("value");
-        } else if (rs.getString("name")
-            .equalsIgnoreCase(ExternalApiRestServicesConstants.NATIONAL_ID_HEADER_VALUE)) {
+        } else if (name.equalsIgnoreCase(
+            ExternalApiRestServicesConstants.NATIONAL_ID_HEADER_VALUE)) {
           headerValue = rs.getString("value");
-        } else if (rs.getString("name")
-            .equalsIgnoreCase(ExternalApiRestServicesConstants.NATIONAL_ID_HTTP_METHOD)) {
+        } else if (name.equalsIgnoreCase(
+            ExternalApiRestServicesConstants.NATIONAL_ID_HTTP_METHOD)) {
           httpMethod = rs.getString("value");
-        } else if (rs.getString("name")
-            .equalsIgnoreCase(ExternalApiRestServicesConstants.NATIONAL_ID_PARAMETER_NAME)) {
+        } else if (name.equalsIgnoreCase(
+            ExternalApiRestServicesConstants.NATIONAL_ID_PARAMETER_NAME)) {
           parameterName = rs.getString("value");
-        } else if (rs.getString("name")
-            .equalsIgnoreCase(ExternalApiRestServicesConstants.NATIONAL_ID_IS_ENABLED)) {
+        } else if (name.equalsIgnoreCase(ExternalApiRestServicesConstants.NATIONAL_ID_IS_ENABLED)) {
           isEnabled = rs.getBoolean("value");
         }
       }
@@ -83,34 +84,37 @@ public class ExternalApiRestServicesPropertiesReadPlatformServiceImpl
       String header = null;
       String headerValue = null;
       String httpMethod = null;
-      Boolean isEmail = null;
-      Boolean isSms = null;
-      Boolean isWhatsapp = null;
-      Boolean isEnabled = null;
+      boolean isEmail = false;
+      boolean isSms = false;
+      boolean isInApp = false;
+      boolean isWhatsapp = false;
+      boolean isEnabled = false;
       while (rs.next()) {
-        if (rs.getString("name")
-            .equalsIgnoreCase(ExternalApiRestServicesConstants.NOTIFICATION_HOST)) {
+        final String name = rs.getString("name");
+        if (name == null) {
+          continue;
+        }
+        if (name.equalsIgnoreCase(ExternalApiRestServicesConstants.NOTIFICATION_HOST)) {
           host = rs.getString("value");
-        } else if (rs.getString("name")
-            .equalsIgnoreCase(ExternalApiRestServicesConstants.NOTIFICATION_HEADER)) {
+        } else if (name.equalsIgnoreCase(ExternalApiRestServicesConstants.NOTIFICATION_HEADER)) {
           header = rs.getString("value");
-        } else if (rs.getString("name")
-            .equalsIgnoreCase(ExternalApiRestServicesConstants.NOTIFICATION_HEADER_VALUE)) {
+        } else if (name.equalsIgnoreCase(
+            ExternalApiRestServicesConstants.NOTIFICATION_HEADER_VALUE)) {
           headerValue = rs.getString("value");
-        } else if (rs.getString("name")
-            .equalsIgnoreCase(ExternalApiRestServicesConstants.NOTIFICATION_HTTP_METHOD)) {
+        } else if (name.equalsIgnoreCase(
+            ExternalApiRestServicesConstants.NOTIFICATION_HTTP_METHOD)) {
           httpMethod = rs.getString("value");
-        } else if (rs.getString("name")
-            .equalsIgnoreCase(ExternalApiRestServicesConstants.NOTIFICATION_IS_EMAIL)) {
+        } else if (name.equalsIgnoreCase(ExternalApiRestServicesConstants.NOTIFICATION_IS_EMAIL)) {
           isEmail = rs.getBoolean("value");
-        } else if (rs.getString("name")
-            .equalsIgnoreCase(ExternalApiRestServicesConstants.NOTIFICATION_IS_SMS)) {
+        } else if (name.equalsIgnoreCase(ExternalApiRestServicesConstants.NOTIFICATION_IS_SMS)) {
           isSms = rs.getBoolean("value");
-        } else if (rs.getString("name")
-            .equalsIgnoreCase(ExternalApiRestServicesConstants.NOTIFICATION_IS_WHATSAPP)) {
+        } else if (name.equalsIgnoreCase(ExternalApiRestServicesConstants.NOTIFICATION_IS_IN_APP)) {
+          isInApp = rs.getBoolean("value");
+        } else if (name.equalsIgnoreCase(
+            ExternalApiRestServicesConstants.NOTIFICATION_IS_WHATSAPP)) {
           isWhatsapp = rs.getBoolean("value");
-        } else if (rs.getString("name")
-            .equalsIgnoreCase(ExternalApiRestServicesConstants.NATIONAL_ID_IS_ENABLED)) {
+        } else if (name.equalsIgnoreCase(
+            ExternalApiRestServicesConstants.NOTIFICATION_IS_ENABLED)) {
           isEnabled = rs.getBoolean("value");
         }
       }
@@ -121,6 +125,7 @@ public class ExternalApiRestServicesPropertiesReadPlatformServiceImpl
           .setHttpMethod(httpMethod)
           .setEmail(isEmail)
           .setSms(isSms)
+          .setInApp(isInApp)
           .setWhatsapp(isWhatsapp)
           .setEnabled(isEnabled);
     }

@@ -21,6 +21,7 @@ import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
@@ -77,9 +78,9 @@ public class PocketDataValidator {
 
     final List<String> valueList =
         Arrays.asList(
-            EntityAccountType.LOAN.name().toLowerCase(),
-            EntityAccountType.SAVINGS.name().toLowerCase(),
-            EntityAccountType.SHARES.name().toLowerCase());
+            EntityAccountType.LOAN.name().toLowerCase(Locale.ROOT),
+            EntityAccountType.SAVINGS.name().toLowerCase(Locale.ROOT),
+            EntityAccountType.SHARES.name().toLowerCase(Locale.ROOT));
 
     if (accountsDetail != null) {
       for (JsonElement accountDetails : accountsDetail) {
@@ -110,7 +111,8 @@ public class PocketDataValidator {
                 PocketApiConstants.accountTypeParamName, accountDetails);
         // Account type is matched case-insensitively; the Swagger example uses upper case
         // (e.g. "LOAN") while the enum names are compared in lower case here.
-        final String normalizedAccountType = accountType == null ? null : accountType.toLowerCase();
+        final String normalizedAccountType =
+            accountType == null ? null : accountType.toLowerCase(Locale.ROOT);
         baseDataValidator
             .reset()
             .parameter(PocketApiConstants.accountTypeParamName)

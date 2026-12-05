@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+ Copyright since 2026 Mifos Initiative
+ This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+-->
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+                   http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+
+    <changeSet author="fineract" id="ss-0090-1">
+        <addColumn tableName="m_selfservice_remittance">
+            <column name="is_canonical" type="BOOLEAN" defaultValueBoolean="true"/>
+        </addColumn>
+    </changeSet>
+
+    <changeSet author="fineract" id="ss-0090-2">
+        <comment>Keep the last updated row for payout lookup, or the first inserted row if none were updated. Preserve all other audit rows and their IDs.</comment>
+        <sql>
+            UPDATE m_selfservice_remittance
+            SET is_canonical = NULL
+            WHERE id IN (
+                SELECT ranked.id
+                FROM (
+                    SELECT id, ROW_NUMBER() OVER (
+                        PARTITION BY vendor, pin
+                        ORDER BY CASE WHEN updated_on IS NULL THEN 1 ELSE 0 END, updated_on DESC, id
+                    ) AS row_rank
+                    FROM m_selfservice_remittance
+                    WHERE pin IS NOT NULL
+                ) ranked
+                WHERE ranked.row_rank &gt; 1
+            )
+        </sql>
+        <!-- Rolling back the column change removes the classification from every row. -->
+        <rollback/>
+    </changeSet>
+
+    <changeSet author="fineract" id="ss-0090-3">
+        <comment>Only one canonical row per vendor and PIN. Null markers and null PINs allow historical and prepared rows.</comment>
+        <addUniqueConstraint tableName="m_selfservice_remittance"
+                             columnNames="vendor,pin,is_canonical"
+                             constraintName="uq_ss_remittance_vendor_pin_canonical"/>
+    </changeSet>
+</databaseChangeLog>
