@@ -7,11 +7,14 @@
 package org.apache.fineract.selfservice.security.api;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -23,12 +26,15 @@ import org.apache.fineract.infrastructure.core.exception.InvalidJsonException;
 import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidationException;
 import org.apache.fineract.infrastructure.core.serialization.ToApiJsonSerializer;
 import org.apache.fineract.infrastructure.core.util.TransactionDateUtil;
+import org.apache.fineract.onboarding.domain.OnboardingProgressData;
 import org.apache.fineract.onboarding.service.SelfServiceOnboardingStepService;
 import org.apache.fineract.organisation.office.domain.Office;
 import org.apache.fineract.selfservice.client.service.SelfServiceClientReadPlatformService;
 import org.apache.fineract.selfservice.kyc.service.KycFeatureStatusReadService;
 import org.apache.fineract.selfservice.notification.SelfServiceNotificationEvent;
 import org.apache.fineract.selfservice.notification.util.NotificationDeliveryModeUtil;
+import org.apache.fineract.selfservice.security.data.SelfServiceAuthenticatedUserData;
+import org.apache.fineract.selfservice.security.exception.SelfServiceDisabledException;
 import org.apache.fineract.selfservice.security.exception.SelfServicePasswordResetRequiredException;
 import org.apache.fineract.selfservice.security.service.PlatformSelfServiceSecurityContext;
 import org.apache.fineract.selfservice.security.service.SelfServiceAuthenticationTokenService;
@@ -42,10 +48,12 @@ import org.apache.fineract.useradministration.domain.Role;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.core.env.Environment;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
 import org.springframework.security.core.Authentication;
@@ -206,5 +214,54 @@ class SelfAuthenticationApiResourceTest {
         SelfServicePasswordResetRequiredException.class,
         () -> resource.authenticate(requestBody, true, httpServletRequest));
     verifyNoInteractions(applicationEventPublisher);
+  }
+
+  @Test
+  void authenticate_disabledUserWithWrongPassword_throwsBadCredentials() {
+    String requestBody = "{\"username\":\"disabledUser\", \"password\":\"wrongPass\"}";
+
+    AppSelfServiceUser disabledUser = mock(AppSelfServiceUser.class);
+    lenient().when(disabledUser.isEnabled()).thenReturn(false);
+    when(appUserRepository.findAppSelfServiceUserByName("disabledUser")).thenReturn(disabledUser);
+
+    when(daoAuthenticationProvider.authenticate(any(UsernamePasswordAuthenticationToken.class)))
+        .thenThrow(new BadCredentialsException("Bad credentials"));
+
+    assertThrows(
+        BadCredentialsException.class,
+        () -> resource.authenticate(requestBody, true, httpServletRequest));
+
+    verify(applicationEventPublisher).publishEvent(any(SelfServiceNotificationEvent.class));
+    verifyNoInteractions(toApiJsonSerializer);
+    verify(onboardingStepService, never()).getOrInitProgress(any());
+  }
+
+  @Test
+  void authenticate_disabledUserWithCorrectPassword_returnsOnboardingState() {
+    String requestBody = "{\"username\":\"disabledUser\", \"password\":\"correctPass\"}";
+
+    AppSelfServiceUser disabledUser = mock(AppSelfServiceUser.class);
+    when(disabledUser.getId()).thenReturn(200L);
+
+    OnboardingProgressData mockProgress = mock(OnboardingProgressData.class);
+    when(onboardingStepService.getOrInitProgress(200L)).thenReturn(mockProgress);
+
+    when(daoAuthenticationProvider.authenticate(any(UsernamePasswordAuthenticationToken.class)))
+        .thenThrow(new SelfServiceDisabledException("User account is disabled", disabledUser));
+    when(toApiJsonSerializer.serialize(any())).thenReturn("{\"authenticated\":false}");
+
+    String result = resource.authenticate(requestBody, true, httpServletRequest);
+    assertNotNull(result);
+    assertEquals("{\"authenticated\":false}", result);
+    verify(applicationEventPublisher).publishEvent(any(SelfServiceNotificationEvent.class));
+
+    ArgumentCaptor<SelfServiceAuthenticatedUserData> captor =
+        ArgumentCaptor.forClass(SelfServiceAuthenticatedUserData.class);
+    verify(toApiJsonSerializer).serialize(captor.capture());
+    SelfServiceAuthenticatedUserData captured = captor.getValue();
+    assertEquals("disabledUser", captured.getUsername());
+    assertEquals(200L, captured.getUserId());
+    assertFalse(captured.isAuthenticated());
+    assertEquals(mockProgress, captured.getOnboarding());
   }
 }
