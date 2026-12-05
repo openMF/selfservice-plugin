@@ -3,6 +3,7 @@ package org.apache.fineract.selfservice.security.service;
 import org.apache.fineract.selfservice.security.filter.SelfServiceTokenAuthenticationToken;
 import org.springframework.security.authentication.AuthenticationProvider;
 import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.authentication.DisabledException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.AuthenticationException;
@@ -33,11 +34,14 @@ public class SelfServiceTokenAuthenticationProvider implements AuthenticationPro
       throw new BadCredentialsException("Invalid or expired access token");
     }
 
+    UserDetails userDetails = userDetailsService.loadUserByUsername(username);
+    if (!userDetails.isEnabled()) {
+      throw new DisabledException("User is disabled");
+    }
+
     // 2. Sliding Expiration: Extend the token life on every successful request
     // This ensures the current frontend never gets logged out while active
     tokenService.extendAccessTokenExpiry(token, 7);
-
-    UserDetails userDetails = userDetailsService.loadUserByUsername(username);
 
     UsernamePasswordAuthenticationToken result =
         new UsernamePasswordAuthenticationToken(
