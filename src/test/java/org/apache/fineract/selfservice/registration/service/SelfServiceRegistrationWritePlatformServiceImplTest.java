@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -405,6 +406,37 @@ class SelfServiceRegistrationWritePlatformServiceImplTest {
     try {
       AppSelfServiceUser result = service.createSelfServiceUser("{}", httpServletRequest);
       assertNotNull(result);
+    } finally {
+      ThreadLocalContextUtil.setTenant(null);
+    }
+  }
+
+  @Test
+  void createSelfServiceUser_createsAnEnabledUserThatCanLogIn() {
+    when(fromApiJsonHelper.extractStringNamed(
+            eq(SelfServiceApiConstants.externalAuthenticationTokenParamName), any()))
+        .thenReturn("external-token");
+
+    SelfServiceRegistration registration = mock(SelfServiceRegistration.class);
+    when(registration.getUsername()).thenReturn("jdoe");
+    when(registration.getPassword()).thenReturn("encoded-pass");
+    when(registration.getEmail()).thenReturn("test@test.com");
+
+    Client client = mock(Client.class);
+    when(client.getOffice()).thenReturn(mock(Office.class));
+    when(registration.getClient()).thenReturn(client);
+
+    when(selfServiceRegistrationRepository.getRequestByExternalAuthorizationToken(
+            "external-token", SelfServiceRequestType.REGISTRATION))
+        .thenReturn(registration);
+    when(roleRepository.getRoleByName(SelfServiceApiConstants.SELF_SERVICE_USER_ROLE))
+        .thenReturn(mock(Role.class));
+
+    ThreadLocalContextUtil.setTenant(
+        new FineractPlatformTenant(1L, "default", "Default", "UTC", null));
+    try {
+      AppSelfServiceUser result = service.createSelfServiceUser("{}", httpServletRequest);
+      assertTrue(result.isEnabled());
     } finally {
       ThreadLocalContextUtil.setTenant(null);
     }
