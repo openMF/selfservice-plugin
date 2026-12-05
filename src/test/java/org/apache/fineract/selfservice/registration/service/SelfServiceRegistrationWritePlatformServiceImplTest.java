@@ -8,7 +8,9 @@ package org.apache.fineract.selfservice.registration.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -27,6 +29,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
+import org.apache.fineract.command.core.CommandDispatcher;
 import org.apache.fineract.infrastructure.businessdate.domain.BusinessDateType;
 import org.apache.fineract.infrastructure.core.data.ApiParameterError;
 import org.apache.fineract.infrastructure.core.domain.FineractPlatformTenant;
@@ -35,7 +38,6 @@ import org.apache.fineract.infrastructure.core.serialization.FromJsonHelper;
 import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
 import org.apache.fineract.infrastructure.core.service.TransactionDateManagementService;
 import org.apache.fineract.infrastructure.core.util.TransactionDateUtil;
-import org.apache.fineract.command.core.CommandDispatcher;
 import org.apache.fineract.infrastructure.security.service.PlatformPasswordEncoder;
 import org.apache.fineract.onboarding.service.SelfServiceOnboardingStepService;
 import org.apache.fineract.organisation.office.domain.Office;
@@ -410,6 +412,37 @@ class SelfServiceRegistrationWritePlatformServiceImplTest {
   }
 
   @Test
+  void createSelfServiceUser_createsAnEnabledUserThatCanLogIn() {
+    when(fromApiJsonHelper.extractStringNamed(
+            eq(SelfServiceApiConstants.externalAuthenticationTokenParamName), any()))
+        .thenReturn("external-token");
+
+    SelfServiceRegistration registration = mock(SelfServiceRegistration.class);
+    when(registration.getUsername()).thenReturn("jdoe");
+    when(registration.getPassword()).thenReturn("encoded-pass");
+    when(registration.getEmail()).thenReturn("test@test.com");
+
+    Client client = mock(Client.class);
+    when(client.getOffice()).thenReturn(mock(Office.class));
+    when(registration.getClient()).thenReturn(client);
+
+    when(selfServiceRegistrationRepository.getRequestByExternalAuthorizationToken(
+            "external-token", SelfServiceRequestType.REGISTRATION))
+        .thenReturn(registration);
+    when(roleRepository.getRoleByName(SelfServiceApiConstants.SELF_SERVICE_USER_ROLE))
+        .thenReturn(mock(Role.class));
+
+    ThreadLocalContextUtil.setTenant(
+        new FineractPlatformTenant(1L, "default", "Default", "UTC", null));
+    try {
+      AppSelfServiceUser result = service.createSelfServiceUser("{}", httpServletRequest);
+      assertTrue(result.isEnabled());
+    } finally {
+      ThreadLocalContextUtil.setTenant(null);
+    }
+  }
+
+  @Test
   void createSelfServiceUser_rejectsClientThatAlreadyHasUser() {
     when(fromApiJsonHelper.extractStringNamed(
             eq(SelfServiceApiConstants.externalAuthenticationTokenParamName), any()))
@@ -587,5 +620,22 @@ class SelfServiceRegistrationWritePlatformServiceImplTest {
     assertEquals(1, ex.getErrors().size());
     assertEquals(
         SelfServiceApiConstants.passwordParamName, ex.getErrors().get(0).getParameterName());
+  }
+
+  @Test
+  void validateForDuplicateUsername_throwsConflictWithoutExposingSensitiveData() {
+    when(appUserReadPlatformService.isUsernameExist("existingUser")).thenReturn(true);
+
+    SelfServiceEnrollmentConflictException ex =
+        assertThrows(
+            SelfServiceEnrollmentConflictException.class,
+            () -> service.validateForDuplicateUsername("existingUser"));
+
+    assertEquals("error.msg.user.duplicate.username", ex.getUserMessageGlobalisationCode());
+    assertEquals(SelfServiceApiConstants.usernameParamName, ex.getParameterName());
+    assertNull(ex.getUserId());
+    assertNull(ex.getPendingConfirmation());
+    assertNull(ex.getOnboarding());
+    verify(appSelfServiceUserRepository, never()).findAppSelfServiceUserByName(anyString());
   }
 }

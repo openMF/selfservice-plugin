@@ -218,10 +218,6 @@ public class SelfAuthenticationApiResource {
             request.username,
             httpRequest,
             null);
-        // Pending confirmation: Spring often surfaces this as BadCredentials, not Disabled
-        if (!failedUser.isEnabled()) {
-          return serializeWithOnboardingOnly(request.username, failedUser);
-        }
       }
       throw ex;
     }

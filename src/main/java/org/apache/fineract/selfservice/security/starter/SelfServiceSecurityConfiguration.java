@@ -273,10 +273,10 @@ public class SelfServiceSecurityConfiguration {
   public DaoAuthenticationProvider selfServiceAuthProvider() {
     DaoAuthenticationProvider authProvider = new DaoAuthenticationProvider(userDetailsService);
     authProvider.setPasswordEncoder(selfServicePasswordEncoder());
-    authProvider.setPreAuthenticationChecks(
+    authProvider.setPreAuthenticationChecks(user -> {});
+    authProvider.setPostAuthenticationChecks(
         new org.apache.fineract.selfservice.security.service.SelfServiceUserDetailsChecker(
-            platformUserDetailsChecker));
-    authProvider.setPostAuthenticationChecks(platformUserDetailsChecker);
+            platformUserDetailsChecker, true, true));
     return authProvider;
   }
 
