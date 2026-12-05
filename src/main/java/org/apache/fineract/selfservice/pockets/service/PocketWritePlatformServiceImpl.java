@@ -20,6 +20,7 @@ import com.google.gson.JsonObject;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.apache.fineract.infrastructure.accountnumberformat.domain.EntityAccountType;
@@ -79,7 +80,7 @@ public class PocketWritePlatformServiceImpl implements PocketWritePlatformServic
 
       final AccountEntityService accountEntityService =
           this.accountEntityServiceFactory
-              .getAccountEntityService(accountType.toUpperCase())
+              .getAccountEntityService(accountType.toUpperCase(Locale.ROOT))
               .orElseThrow(
                   () ->
                       new PlatformDataIntegrityException(
@@ -88,7 +89,8 @@ public class PocketWritePlatformServiceImpl implements PocketWritePlatformServic
                           PocketApiConstants.accountTypeParamName,
                           accountType));
       accountEntityService.validateSelfUserAccountMapping(accountId);
-      Integer accountTypeValue = EntityAccountType.valueOf(accountType.toUpperCase()).getValue();
+      Integer accountTypeValue =
+          EntityAccountType.valueOf(accountType.toUpperCase(Locale.ROOT)).getValue();
       if (!accountsInRequest.add(accountId + ":" + accountTypeValue)
           || this.pocketAccountMappingReadPlatformService.validatePocketAndAccountMapping(
               pocketId, accountId, accountTypeValue)) {

@@ -43,12 +43,11 @@ public class TenantAwareJpaPlatformSelfServiceUserDetailsService
   public UserDetails loadUserByUsername(final String username)
       throws UsernameNotFoundException, DataAccessException {
 
-    // Retrieve active users only
+    // Retrieve non-deleted users (both enabled and disabled/pending confirmation)
     final boolean deleted = false;
-    final boolean enabled = true;
 
     final PlatformSelfServiceUser appUser =
-        this.platformUserRepository.findByUsernameAndDeletedAndEnabled(username, deleted, enabled);
+        this.platformUserRepository.findByUsernameAndDeleted(username, deleted);
 
     if (appUser == null) {
       throw new UsernameNotFoundException(username + ": not found");
