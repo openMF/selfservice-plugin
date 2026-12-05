@@ -315,8 +315,27 @@ class SelfSavingsAccountApiResourceTest {
     String result = resource.modifySavingsAccountApplication(ACCOUNT_ID, null, "{}", httpRequest);
 
     assertNotNull(result);
-    verify(dataValidator).validateSavingsApplication("{}");
+    verify(dataValidator).validateModifySavingsApplication("{}");
+    verify(selfServiceOwnershipGuard, never()).validateClientOwnership(any());
     verify(savingsAccountsApiResource).update(ACCOUNT_ID, "{}", null);
+  }
+
+  @Test
+  void
+      modifySavingsAccountApplication_partialUpdateWithoutClientId_succeedsWithoutClientOwnershipCheck() {
+    mockSavingsMapped();
+    final String json = "{\"externalId\":\"x\",\"nominalAnnualInterestRate\":5.0}";
+    when(dataValidator.validateModifySavingsApplication(json)).thenReturn(new HashMap<>());
+    when(savingsAccountsApiResource.update(ACCOUNT_ID, json, null))
+        .thenReturn("{\"resourceId\":5}");
+
+    String result = resource.modifySavingsAccountApplication(ACCOUNT_ID, null, json, httpRequest);
+
+    assertEquals("{\"resourceId\":5}", result);
+    verify(dataValidator).validateModifySavingsApplication(json);
+    verify(selfServiceOwnershipGuard).validateSavingsOwnership(ACCOUNT_ID);
+    verify(selfServiceOwnershipGuard, never()).validateClientOwnership(any());
+    verify(savingsAccountsApiResource).update(ACCOUNT_ID, json, null);
   }
 
   @Test
@@ -351,7 +370,7 @@ class SelfSavingsAccountApiResourceTest {
     final String json = "{\"clientId\":" + CLIENT_ID + "}";
     final HashMap<String, Object> attr = new HashMap<>();
     attr.put("clientId", CLIENT_ID);
-    when(dataValidator.validateSavingsApplication(json)).thenReturn(attr);
+    when(dataValidator.validateModifySavingsApplication(json)).thenReturn(attr);
     mockClientNotMapped();
 
     assertThrows(
@@ -366,7 +385,7 @@ class SelfSavingsAccountApiResourceTest {
     final String json = "{\"clientId\":" + CLIENT_ID + ",\"externalId\":\"x\"}";
     final HashMap<String, Object> attr = new HashMap<>();
     attr.put("clientId", CLIENT_ID);
-    when(dataValidator.validateSavingsApplication(json)).thenReturn(attr);
+    when(dataValidator.validateModifySavingsApplication(json)).thenReturn(attr);
     when(savingsAccountsApiResource.update(ACCOUNT_ID, json, null)).thenReturn("{}");
 
     assertNotNull(resource.modifySavingsAccountApplication(ACCOUNT_ID, null, json, httpRequest));
@@ -379,7 +398,7 @@ class SelfSavingsAccountApiResourceTest {
     final String json = "{\"clientId\":" + CLIENT_ID + ",\"groupId\":3}";
     final HashMap<String, Object> attr = new HashMap<>();
     attr.put("clientId", CLIENT_ID);
-    when(dataValidator.validateSavingsApplication(json)).thenReturn(attr);
+    when(dataValidator.validateModifySavingsApplication(json)).thenReturn(attr);
 
     PlatformApiDataValidationException error =
         assertThrows(

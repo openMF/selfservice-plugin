@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import java.util.Locale;
 import org.apache.fineract.infrastructure.core.data.ApiParameterError;
 import org.apache.fineract.infrastructure.core.exception.InvalidJsonException;
 import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidationException;
@@ -55,6 +56,22 @@ class PocketDataValidatorTest {
         "{\"accountsDetail\":[{\"accountId\":1,\"accountType\":\"SAVINGS\"},"
             + "{\"accountId\":2,\"accountType\":\"SHARES\"}]}";
     assertDoesNotThrow(() -> validator.validateForLinkingAccounts(json));
+  }
+
+  @Test
+  void validateForLinkingAccounts_shouldAcceptLowerCaseSavingsUnderTurkishLocale() {
+    final Locale original = Locale.getDefault();
+    final Locale originalDisplay = Locale.getDefault(Locale.Category.DISPLAY);
+    final Locale originalFormat = Locale.getDefault(Locale.Category.FORMAT);
+    Locale.setDefault(Locale.forLanguageTag("tr-TR"));
+    try {
+      String json = "{\"accountsDetail\":[{\"accountId\":1,\"accountType\":\"savings\"}]}";
+      assertDoesNotThrow(() -> validator.validateForLinkingAccounts(json));
+    } finally {
+      Locale.setDefault(original);
+      Locale.setDefault(Locale.Category.DISPLAY, originalDisplay);
+      Locale.setDefault(Locale.Category.FORMAT, originalFormat);
+    }
   }
 
   @Test

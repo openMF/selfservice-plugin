@@ -8,9 +8,7 @@ package org.apache.fineract.selfservice.registration.api;
 
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.equalTo;
-import static org.hamcrest.Matchers.greaterThan;
-import static org.hamcrest.Matchers.greaterThanOrEqualTo;
-import static org.hamcrest.Matchers.notNullValue;
+import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -357,7 +355,7 @@ public class SelfServiceEnrollmentIntegrationTest extends SelfServiceIntegration
         """
             .formatted(username, password, id2, id2);
 
-    // Step 3 & 4: Assert 409 Conflict and verify onboarding fields in response
+    // Step 3 & 4: Assert 409 Conflict and verify sensitive fields are NOT exposed
     given(SelfServiceTestUtils.requestSpec(getFineractPort()))
         .body(duplicatePayload)
         .when()
@@ -365,14 +363,9 @@ public class SelfServiceEnrollmentIntegrationTest extends SelfServiceIntegration
         .then()
         .statusCode(409)
         .body("userMessageGlobalisationCode", equalTo("error.msg.user.duplicate.username"))
-        .body("userId", notNullValue())
-        .body("pendingConfirmation", equalTo(true))
-        .body("onboarding", notNullValue())
-        .body("onboarding.onboardingComplete", equalTo(false))
-        .body("onboarding.totalSteps", greaterThan(0))
-        .body("onboarding.completedSteps", greaterThanOrEqualTo(0))
-        .body("onboarding.currentStep", notNullValue())
-        .body("onboarding.steps", notNullValue());
+        .body("userId", nullValue())
+        .body("pendingConfirmation", nullValue())
+        .body("onboarding", nullValue());
   }
 
   /** Verifies that a second enrollment attempt with the same mobile number returns a conflict. */
@@ -483,6 +476,9 @@ public class SelfServiceEnrollmentIntegrationTest extends SelfServiceIntegration
   void testRegistrationForClientWithSelfServiceUserReturnsConflict() {
     String id = numericId();
     String accountNumber = enrollClientWithUser(id);
+    // Self-enrollment defaults active=false (Pending), so activate the client before checking 409
+    executeSqlInPostgres(
+        "UPDATE m_client SET status_enum = 300 WHERE account_no = %s;", accountNumber);
     String secondUsername = "second_" + id;
 
     given(SelfServiceTestUtils.requestSpec(getFineractPort()))
@@ -499,5 +495,29 @@ public class SelfServiceEnrollmentIntegrationTest extends SelfServiceIntegration
         0L,
         queryCount("select count(*) from request_audit_table where username = ?", secondUsername),
         "No registration request may be created for a client that already has a user");
+  }
+
+  /**
+   * Verifies that self-service registration rejects clients that are not in active status
+   * (status_enum = 300) with 404 before creating a registration request.
+   */
+  @Test
+  @DisplayName("Registration for a non-active client returns 404")
+  void testRegistrationForInactiveClientReturnsNotFound() {
+    String id = numericId();
+    String accountNumber = enrollClientWithUser(id);
+    String secondUsername = "inactive_" + id;
+
+    given(SelfServiceTestUtils.requestSpec(getFineractPort()))
+        .body(registrationPayload(secondUsername, accountNumber))
+        .when()
+        .post(SelfServiceTestUtils.SELF_REGISTRATION_PATH)
+        .then()
+        .statusCode(404);
+
+    assertEquals(
+        0L,
+        queryCount("select count(*) from request_audit_table where username = ?", secondUsername),
+        "No registration request may be created for a non-active client");
   }
 }

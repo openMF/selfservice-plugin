@@ -154,4 +154,45 @@ public class SelfSavingsDataValidator {
 
     return parameterMap;
   }
+
+  public HashMap<String, Object> validateModifySavingsApplication(final String json) {
+    if (StringUtils.isBlank(json)) {
+      throw new InvalidJsonException();
+    }
+
+    final List<ApiParameterError> dataValidationErrors = new ArrayList<>();
+    final DataValidatorBuilder baseDataValidator =
+        new DataValidatorBuilder(dataValidationErrors)
+            .resource(SelfSavingsAccountConstants.savingsAccountResource);
+
+    final JsonElement element = this.fromApiJsonHelper.parse(json);
+    if (element == null || !element.isJsonObject()) {
+      throw new InvalidJsonException();
+    }
+
+    String clientId = null;
+    if (this.fromApiJsonHelper.parameterExists(
+        SelfSavingsAccountConstants.clientIdParameterName, element)) {
+      clientId =
+          this.fromApiJsonHelper.extractStringNamed(
+              SelfSavingsAccountConstants.clientIdParameterName, element);
+      baseDataValidator
+          .reset()
+          .parameter(SelfSavingsAccountConstants.clientIdParameterName)
+          .value(clientId)
+          .notNull()
+          .longGreaterThanZero();
+    }
+
+    if (!dataValidationErrors.isEmpty()) {
+      throw new PlatformApiDataValidationException(dataValidationErrors);
+    }
+
+    HashMap<String, Object> parameterMap = new HashMap<>();
+    if (clientId != null) {
+      parameterMap.put(SelfSavingsAccountConstants.clientIdParameterName, Long.parseLong(clientId));
+    }
+
+    return parameterMap;
+  }
 }

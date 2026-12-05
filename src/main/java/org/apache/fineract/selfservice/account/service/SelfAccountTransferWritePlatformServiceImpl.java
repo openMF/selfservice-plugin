@@ -1006,12 +1006,19 @@ public class SelfAccountTransferWritePlatformServiceImpl
     String description = "Rejected";
     Integer stateCode = 128;
 
+    // resourceId is the transfer details id, so read the date and ref no from its transactions
+    SavingsTxnPair savingxTxnPair = resolveSavingsTransactionIds(result.getResourceId());
+    Long fromSavingsTxnId = savingxTxnPair != null ? savingxTxnPair.fromId() : null;
+    Long toSavingsTxnId = savingxTxnPair != null ? savingxTxnPair.toId() : null;
+
     if (result.getResourceId() != null) {
-      transferTransaction =
-          savingsAccountTransactionRepository.findById(result.getResourceId()).orElse(null);
       log.info("Transfer created with id: {}. ", result.getResourceId());
-      instant =
-          selfServiceAccountTransferRepository.findCreatedOnUtcByTransferId(result.getResourceId());
+      if (fromSavingsTxnId != null) {
+        transferTransaction =
+            savingsAccountTransactionRepository.findById(fromSavingsTxnId).orElse(null);
+        instant =
+            selfServiceAccountTransferRepository.findCreatedOnUtcByTransferId(fromSavingsTxnId);
+      }
       log.info("Fetching created_on_utc: {} ", instant);
       if (instant != null) {
         processingDate = instant;
@@ -1037,16 +1044,14 @@ public class SelfAccountTransferWritePlatformServiceImpl
     String internalRefNumber =
         generateInternalRefNumber(processingDate, fromOfficeId, result.getResourceId());
 
-    SavingsTxnPair savingxTxnPair = this.resolveSavingsTransactionIds(result.getResourceId());
-
     SavingsAccountTransactionData transactionData = null;
-    if (savingxTxnPair.fromId != null) {
+    if (fromSavingsTxnId != null) {
       transactionData =
           this.savingsAccountReadPlatformService.retrieveSavingsTransaction(
-              fromAccountId, savingxTxnPair.fromId, DepositAccountType.SAVINGS_DEPOSIT);
+              fromAccountId, fromSavingsTxnId, DepositAccountType.SAVINGS_DEPOSIT);
     }
 
-    Long paymentDetailId = resolvePaymentDetailId(savingxTxnPair.fromId, transactionData);
+    Long paymentDetailId = resolvePaymentDetailId(fromSavingsTxnId, transactionData);
     if (paymentDetailId != null) {
       PaymentDetailUpdateRequest updateReq =
           new PaymentDetailUpdateRequest(paymentDetailId, internalRefNumber);
@@ -1097,17 +1102,6 @@ public class SelfAccountTransferWritePlatformServiceImpl
             .stateCode(stateCode)
             .successful(stateCode == 32)
             .build();
-
-    Long fromSavingsTxnId = null;
-    Long toSavingsTxnId = null;
-    SavingsTxnPair satPair = resolveSavingsTransactionIds(result.getResourceId());
-    if (satPair != null) {
-      fromSavingsTxnId = satPair.fromId();
-      toSavingsTxnId = satPair.toId();
-    } else if (result.getResourceId() != null) {
-      // Fallback: some Fineract builds return savings transaction id as resourceId
-      fromSavingsTxnId = result.getResourceId();
-    }
 
     log.info("Persist the audit trail");
     persistSameBankTransferAudit(
@@ -1210,18 +1204,19 @@ public class SelfAccountTransferWritePlatformServiceImpl
   private record SavingsTxnPair(Long fromId, Long toId) {}
 
   /**
-   * Resolves from/to savings transaction ids via m_account_transfer_transaction when resourceId is
-   * the account-transfer id. Multi-tenant safe (tenant DataSource routing).
+   * Resolves from/to savings transaction ids of a transfer. Fineract returns the transfer details
+   * id as resourceId, so the m_account_transfer_transaction row is found by
+   * account_transfer_details_id. Multi-tenant safe (tenant DataSource routing).
    */
-  private SavingsTxnPair resolveSavingsTransactionIds(Long resourceId) {
-    if (resourceId == null) {
+  private SavingsTxnPair resolveSavingsTransactionIds(Long transferDetailsId) {
+    if (transferDetailsId == null) {
       return null;
     }
     try {
       final String sql =
           "SELECT from_savings_transaction_id, to_savings_transaction_id "
-              + "FROM m_account_transfer_transaction WHERE id = ?";
-      Map<String, Object> row = jdbcTemplate.queryForMap(sql, resourceId);
+              + "FROM m_account_transfer_transaction WHERE account_transfer_details_id = ?";
+      Map<String, Object> row = jdbcTemplate.queryForMap(sql, transferDetailsId);
       Long fromId =
           row.get("from_savings_transaction_id") != null
               ? ((Number) row.get("from_savings_transaction_id")).longValue()
@@ -1235,8 +1230,8 @@ public class SelfAccountTransferWritePlatformServiceImpl
       }
     } catch (Exception e) {
       log.debug(
-          "Could not resolve savings txn ids from account_transfer_transaction id={}: {}",
-          resourceId,
+          "Could not resolve savings txn ids for account_transfer_details_id={}: {}",
+          transferDetailsId,
           e.getMessage());
     }
     return null;
@@ -1701,7 +1696,8 @@ public class SelfAccountTransferWritePlatformServiceImpl
           final String routingSql =
               "SELECT pd.routing_code FROM m_account_transfer_transaction att JOIN"
                   + " m_savings_account_transaction sat ON att.from_savings_transaction_id = sat.id"
-                  + " JOIN m_payment_detail pd ON sat.payment_detail_id = pd.id WHERE att.id = ?"
+                  + " JOIN m_payment_detail pd ON sat.payment_detail_id = pd.id"
+                  + " WHERE att.account_transfer_details_id = ?"
                   + " LIMIT 1";
           List<String> codes =
               jdbcTemplate.queryForList(routingSql, String.class, result.getResourceId());

@@ -15,6 +15,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -26,6 +27,7 @@ import static org.mockito.Mockito.when;
 import jakarta.servlet.http.HttpServletRequest;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -36,6 +38,7 @@ import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import org.apache.fineract.infrastructure.configuration.domain.ConfigurationDomainService;
 import org.apache.fineract.infrastructure.core.data.CommandProcessingResult;
+import org.apache.fineract.infrastructure.core.data.CommandProcessingResultBuilder;
 import org.apache.fineract.infrastructure.core.domain.ExternalId;
 import org.apache.fineract.infrastructure.core.domain.FineractPlatformTenant;
 import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidationException;
@@ -59,11 +62,14 @@ import org.apache.fineract.portfolio.savings.domain.SavingsAccountAssembler;
 import org.apache.fineract.portfolio.savings.domain.SavingsAccountRepositoryWrapper;
 import org.apache.fineract.portfolio.savings.domain.SavingsAccountTransactionRepository;
 import org.apache.fineract.portfolio.savings.exception.SavingsAccountNotFoundException;
+import org.apache.fineract.portfolio.savings.service.SavingsAccountReadPlatformService;
 import org.apache.fineract.selfservice.account.data.AccountTransferConfirmRequest;
+import org.apache.fineract.selfservice.account.data.AccountTransferConfirmResponse;
 import org.apache.fineract.selfservice.account.data.AccountTransferPrepareRequest;
 import org.apache.fineract.selfservice.account.data.AccountTransferQuoteResponse;
 import org.apache.fineract.selfservice.account.data.FeeCollectionRequest;
 import org.apache.fineract.selfservice.account.data.FeeCollectionResult;
+import org.apache.fineract.selfservice.account.data.PaymentDetailUpdateRequest;
 import org.apache.fineract.selfservice.account.data.ResendOtpRequest;
 import org.apache.fineract.selfservice.account.data.SelfAccountTemplateData;
 import org.apache.fineract.selfservice.account.data.SelfAccountTransferDataValidator;
@@ -102,6 +108,7 @@ import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.core.env.Environment;
+import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -157,6 +164,8 @@ class SelfAccountTransferWritePlatformServiceImplTest {
   @Mock private AppSelfServiceUserRepository appSelfServiceUserRepository;
   @Mock private TransactionTemplate transactionTemplate;
   @Mock private PlatformTransactionManager transactionManager;
+  @Mock private SavingsAccountReadPlatformService savingsAccountReadPlatformService;
+  @Mock private PaymentDetailService paymentDetailService;
 
   @InjectMocks private SelfAccountTransferWritePlatformServiceImpl service;
 
@@ -2194,6 +2203,73 @@ class SelfAccountTransferWritePlatformServiceImplTest {
     verify(stepUpGuard, never()).requireIfProtected(any(), any(), any());
     verify(transferApprovalRepository, never()).decide(any(), any(), any(), any(), any());
     verifyNoInteractions(accountTransfersWritePlatformService);
+  }
+
+  // --- MX-685: SAME_BANK transfer reads its own transactions ---
+
+  private static final Long TRANSFER_DETAILS_ID = 7L;
+  private static final Long FROM_SAVINGS_TXN_ID = 40L;
+
+  /** Fineract answers a transfer with the transfer details id as resourceId. */
+  private void sameBankTransferIsCreated() {
+    validLegacyOtp();
+    CommandProcessingResult result =
+        new CommandProcessingResultBuilder().withEntityId(TRANSFER_DETAILS_ID).build();
+    when(accountTransfersWritePlatformService.create(any())).thenReturn(result);
+  }
+
+  @Test
+  void confirmTransfer_sameBank_readsTheDateFromTheTransfersOwnTransaction() {
+    AccountTransferConfirmRequest request = sameBankTransferTo(ownClient);
+    sameBankTransferIsCreated();
+    when(jdbcTemplate.queryForMap(contains("account_transfer_details_id"), eq(TRANSFER_DETAILS_ID)))
+        .thenReturn(Map.of("from_savings_transaction_id", FROM_SAVINGS_TXN_ID));
+    OffsetDateTime createdOn = OffsetDateTime.parse("2026-01-02T09:30:00Z");
+    when(selfServiceAccountTransferRepository.findCreatedOnUtcByTransferId(FROM_SAVINGS_TXN_ID))
+        .thenReturn(createdOn);
+
+    AccountTransferConfirmResponse response =
+        (AccountTransferConfirmResponse) service.confirmTransfer(request, httpRequest);
+    Map<?, ?> data = (Map<?, ?>) response.getData();
+
+    assertEquals(createdOn.toString(), data.get("processingDate"));
+    verify(savingsAccountTransactionRepository, atLeastOnce()).findById(FROM_SAVINGS_TXN_ID);
+    verify(savingsAccountTransactionRepository, never()).findById(TRANSFER_DETAILS_ID);
+    verify(selfServiceAccountTransferRepository, never())
+        .findCreatedOnUtcByTransferId(TRANSFER_DETAILS_ID);
+  }
+
+  @Test
+  void confirmTransfer_sameBank_savesTheRoutingCodeOnTheTransfersOwnPaymentDetail() {
+    AccountTransferConfirmRequest request = sameBankTransferTo(ownClient);
+    sameBankTransferIsCreated();
+    when(jdbcTemplate.queryForMap(contains("account_transfer_details_id"), eq(TRANSFER_DETAILS_ID)))
+        .thenReturn(Map.of("from_savings_transaction_id", FROM_SAVINGS_TXN_ID));
+    when(jdbcTemplate.queryForObject(
+            contains("payment_detail_id"), eq(Long.class), eq(FROM_SAVINGS_TXN_ID)))
+        .thenReturn(900L);
+
+    AccountTransferConfirmResponse response =
+        (AccountTransferConfirmResponse) service.confirmTransfer(request, httpRequest);
+    Map<?, ?> data = (Map<?, ?>) response.getData();
+
+    ArgumentCaptor<PaymentDetailUpdateRequest> captor =
+        ArgumentCaptor.forClass(PaymentDetailUpdateRequest.class);
+    verify(paymentDetailService).updateRoutingCode(captor.capture());
+    assertEquals(900L, captor.getValue().getPaymentDetailId());
+    assertEquals(data.get("internalRefNumber"), captor.getValue().getRoutingCode());
+  }
+
+  @Test
+  void confirmTransfer_sameBank_withoutATransferTransactionRow_stillCompletes() {
+    AccountTransferConfirmRequest request = sameBankTransferTo(ownClient);
+    sameBankTransferIsCreated();
+    when(jdbcTemplate.queryForMap(contains("account_transfer_details_id"), eq(TRANSFER_DETAILS_ID)))
+        .thenThrow(new EmptyResultDataAccessException(1));
+
+    assertDoesNotThrow(() -> service.confirmTransfer(request, httpRequest));
+
+    verify(savingsAccountTransactionRepository, never()).findById(TRANSFER_DETAILS_ID);
   }
 
   private static String errorCodes(PlatformApiDataValidationException ex) {
