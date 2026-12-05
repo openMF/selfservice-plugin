@@ -1153,6 +1153,36 @@ class SelfAccountTransferWritePlatformServiceImplTest {
     verifyNoInteractions(registrationRepository, applicationEventPublisher);
   }
 
+  @Test
+  void generateAndSendOtp_verifiesClientMobileNumberPassedToRegistration() {
+    stepUpProtectsConfirmation(false);
+    SavingsAccount ownSavings = savingsAccount(SAVINGS_ID, ownClient, new BigDecimal("100.00"));
+    numericSourceAccount(SAVINGS_ID, ownSavings);
+    when(ownClient.getMobileNo()).thenReturn("88887777");
+
+    service.resendTransferOtp(resendRequest(), httpRequest);
+
+    ArgumentCaptor<SelfServiceRegistration> registrationCaptor =
+        ArgumentCaptor.forClass(SelfServiceRegistration.class);
+    verify(registrationRepository, times(2)).saveAndFlush(registrationCaptor.capture());
+    assertEquals("88887777", registrationCaptor.getValue().getMobileNumber());
+  }
+
+  @Test
+  void generateAndSendOtp_usesNaFallbackWhenClientMobileNumberIsNull() {
+    stepUpProtectsConfirmation(false);
+    SavingsAccount ownSavings = savingsAccount(SAVINGS_ID, ownClient, new BigDecimal("100.00"));
+    numericSourceAccount(SAVINGS_ID, ownSavings);
+    when(ownClient.getMobileNo()).thenReturn(null);
+
+    service.resendTransferOtp(resendRequest(), httpRequest);
+
+    ArgumentCaptor<SelfServiceRegistration> registrationCaptor =
+        ArgumentCaptor.forClass(SelfServiceRegistration.class);
+    verify(registrationRepository, times(2)).saveAndFlush(registrationCaptor.capture());
+    assertEquals("N/A", registrationCaptor.getValue().getMobileNumber());
+  }
+
   private Map<String, Object> transferParams(Long fromId, Long toId, String amount) {
     Map<String, Object> params = new HashMap<>();
     params.put("fromAccount", new SelfAccountTemplateData(fromId, 2, 5L, 1L));

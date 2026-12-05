@@ -2105,7 +2105,7 @@ public class SelfAccountTransferWritePlatformServiceImpl
             sourceClient.getFirstname(),
             sourceClient.getMiddlename(),
             sourceClient.getLastname(),
-            request.getFromAccount() != null ? request.getFromAccount() : "N/A",
+            sourceClient.getMobileNo() != null ? sourceClient.getMobileNo() : "N/A",
             user.getEmail(),
             otp,
             otp,
