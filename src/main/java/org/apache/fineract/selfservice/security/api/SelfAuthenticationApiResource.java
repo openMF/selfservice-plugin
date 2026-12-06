@@ -602,11 +602,16 @@ public class SelfAuthenticationApiResource {
   public String refreshToken(final String apiRequestBodyAsJson) {
     RefreshTokenRequest request = gson.fromJson(apiRequestBodyAsJson, RefreshTokenRequest.class);
     if (request == null || StringUtils.isBlank(request.refreshToken)) {
-      throw new IllegalArgumentException("Refresh token is missing in the request body.");
+      throw new PlatformApiDataValidationException(
+          List.of(
+              ApiParameterError.parameterError(
+                  "validation.msg.selfservice.authentication.refreshToken.cannot.be.blank",
+                  "The parameter `refreshToken` is mandatory.",
+                  "refreshToken")));
     }
 
     SelfServiceAuthenticationTokenService.TokenPair newTokens =
-        tokenService.refreshTokens(request.refreshToken);
+        tokenService.refreshTokens(decodeRefreshToken(request.refreshToken));
 
     byte[] base64AccessKey =
         Base64.getEncoder().encode(newTokens.accessToken().getBytes(StandardCharsets.UTF_8));
@@ -618,6 +623,15 @@ public class SelfAuthenticationApiResource {
         "base64EncodedAuthenticationKey", new String(base64AccessKey, StandardCharsets.UTF_8));
     response.put("refreshToken", new String(base64RefreshKey, StandardCharsets.UTF_8));
     return this.apiJsonSerializerService.serialize(response);
+  }
+
+  /** Login gives the refresh token in base64, so decode it. A plain token is used as it is. */
+  private static String decodeRefreshToken(String refreshToken) {
+    try {
+      return new String(Base64.getDecoder().decode(refreshToken.trim()), StandardCharsets.UTF_8);
+    } catch (IllegalArgumentException e) {
+      return refreshToken;
+    }
   }
 
   @POST

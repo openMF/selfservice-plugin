@@ -19,7 +19,9 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import jakarta.servlet.http.HttpServletRequest;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
+import java.util.Base64;
 import java.util.Collections;
 import java.util.Set;
 import org.apache.fineract.infrastructure.core.exception.InvalidJsonException;
@@ -124,6 +126,39 @@ class SelfAuthenticationApiResourceTest {
   }
 
   @Test
+  void refreshToken_decodesTheTokenAsLoginGivesIt() {
+    String fromLogin =
+        Base64.getEncoder().encodeToString("raw-refresh".getBytes(StandardCharsets.UTF_8));
+    when(selfServiceAuthenticationTokenService.refreshTokens("raw-refresh"))
+        .thenReturn(new TokenPair("new-access", "new-refresh"));
+
+    resource.refreshToken("{\"refreshToken\":\"" + fromLogin + "\"}");
+
+    verify(selfServiceAuthenticationTokenService).refreshTokens("raw-refresh");
+  }
+
+  @Test
+  void refreshToken_keepsAPlainToken() {
+    String plain = "2f1c8a4e-6b1d-4c2a-9f3e-7d5b0a1c9e88";
+    when(selfServiceAuthenticationTokenService.refreshTokens(plain))
+        .thenReturn(new TokenPair("new-access", "new-refresh"));
+
+    resource.refreshToken("{\"refreshToken\":\"" + plain + "\"}");
+
+    verify(selfServiceAuthenticationTokenService).refreshTokens(plain);
+  }
+
+  @Test
+  void refreshToken_missingToken_throwsValidationError() {
+    for (String body : new String[] {null, "", "{}", "{\"refreshToken\":\"  \"}"}) {
+      PlatformApiDataValidationException error =
+          assertThrows(PlatformApiDataValidationException.class, () -> resource.refreshToken(body));
+      assertEquals("refreshToken", error.getErrors().get(0).getParameterName());
+    }
+    verify(selfServiceAuthenticationTokenService, never()).refreshTokens(any());
+  }
+
+  @Test
   void authenticate_blankUsername_throwsValidationErrorOnUsername() {
     PlatformApiDataValidationException error =
         assertThrows(
@@ -216,7 +251,7 @@ class SelfAuthenticationApiResourceTest {
     verifyNoInteractions(applicationEventPublisher);
   }
 
-    @Test
+  @Test
   void authenticate_disabledUserWithWrongPassword_throwsBadCredentials() {
     String requestBody = "{\"username\":\"disabledUser\", \"password\":\"wrongPass\"}";
 
