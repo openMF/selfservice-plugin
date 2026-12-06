@@ -27,6 +27,7 @@ import static org.mockito.Mockito.when;
 import java.time.LocalDateTime;
 import java.util.HashSet;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import org.apache.fineract.infrastructure.core.data.CommandProcessingResult;
 import org.apache.fineract.infrastructure.core.domain.FineractPlatformTenant;
@@ -297,8 +298,10 @@ class SelfServiceForgotPasswordWritePlatformServiceImplTest {
     when(selfServiceRegistrationRepository.getRequestByExternalAuthorizationToken(
             "external-token", SelfServiceRequestType.PASSWORD_RESET))
         .thenReturn(request);
-    when(appSelfServiceUserRepository.findAppSelfServiceUserByName("jdoe"))
-        .thenReturn(mock(AppSelfServiceUser.class));
+    AppSelfServiceUser appUser = mock(AppSelfServiceUser.class);
+    when(appUser.getId()).thenReturn(7L);
+    when(appSelfServiceUserRepository.findAppSelfServiceUserByName("jdoe")).thenReturn(appUser);
+    when(appSelfServiceUserRepository.findByIdForUpdate(7L)).thenReturn(Optional.of(appUser));
 
     assertThrows(IllegalStateException.class, () -> service.renewPassword("{}"));
 
@@ -332,6 +335,8 @@ class SelfServiceForgotPasswordWritePlatformServiceImplTest {
     when(appUser.getEmail()).thenReturn("test@test.com");
     when(appUser.getAppUserClientMappings()).thenReturn(new HashSet<>());
     when(appSelfServiceUserRepository.findAppSelfServiceUserByName("jdoe")).thenReturn(appUser);
+    // renewPassword locks the row by id before mutating the password hash.
+    when(appSelfServiceUserRepository.findByIdForUpdate(7L)).thenReturn(Optional.of(appUser));
     when(platformPasswordEncoder.encode(any())).thenReturn("encoded-password");
     when(notificationDeliveryModeUtil.determineMode(any(), any())).thenReturn(true);
     return appUser;

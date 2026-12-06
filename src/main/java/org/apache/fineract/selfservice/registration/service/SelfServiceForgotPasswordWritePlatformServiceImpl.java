@@ -207,12 +207,20 @@ public class SelfServiceForgotPasswordWritePlatformServiceImpl
       throw SelfServicePasswordResetTokenException.expired();
     }
 
-    final AppSelfServiceUser user =
+    final AppSelfServiceUser userByUsername =
         appSelfServiceUserRepository.findAppSelfServiceUserByName(request.getUsername());
-    if (user == null) {
+    if (userByUsername == null) {
       // Extremely rare – token exists but user was deleted
       throw new SelfServiceUserNotFoundException(request.getUsername());
     }
+
+    // Take the same pessimistic user lock as login, refresh and session revocation before the
+    // password hash changes. A login that already verified the old password will then acquire the
+    // lock after this reset and reject the stale credentials instead of issuing new tokens.
+    final AppSelfServiceUser user =
+        appSelfServiceUserRepository
+            .findByIdForUpdate(userByUsername.getId())
+            .orElseThrow(() -> new SelfServiceUserNotFoundException(request.getUsername()));
 
     user.updatePassword(data.password());
     final String encodedPassword = platformPasswordEncoder.encode(user);
