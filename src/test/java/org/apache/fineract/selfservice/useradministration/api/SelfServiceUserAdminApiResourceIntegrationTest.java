@@ -78,6 +78,45 @@ class SelfServiceUserAdminApiResourceIntegrationTest extends SelfServiceIntegrat
         "1", querySingleValueInPostgres("SELECT COUNT(*) FROM m_client WHERE id = " + clientId));
   }
 
+  @Test
+  void unlinkClient_shouldRemoveOnlyThatLink() {
+    Integer firstClientId = createClient();
+    Integer secondClientId = createClient();
+    String userId = insertUserLinkedTo(firstClientId);
+    String secondClientPath = ADMIN_USERS_PATH + "/" + userId + "/clients/" + secondClientId;
+
+    given(SelfServiceTestUtils.requestSpecWithAuth(getFineractPort(), "mifos", "password"))
+        .when()
+        .put(secondClientPath)
+        .then()
+        .statusCode(200);
+    given(SelfServiceTestUtils.requestSpecWithAuth(getFineractPort(), "mifos", "password"))
+        .when()
+        .delete(secondClientPath)
+        .then()
+        .statusCode(200);
+
+    // Only the second link is gone. The first link, the user and both clients are still there.
+    assertEquals(
+        String.valueOf(firstClientId),
+        querySingleValueInPostgres(
+            "SELECT string_agg(client_id::text, ',') FROM m_selfservice_user_client_mapping"
+                + " WHERE appuser_id = "
+                + userId));
+    assertEquals(
+        "f",
+        querySingleValueInPostgres(
+            "SELECT is_deleted FROM m_appselfservice_user WHERE id = " + userId));
+    assertEquals(
+        "2",
+        querySingleValueInPostgres(
+            "SELECT COUNT(*) FROM m_client WHERE id IN ("
+                + firstClientId
+                + ", "
+                + secondClientId
+                + ")"));
+  }
+
   private static Integer createClient() {
     String today =
         LocalDate.now(ZoneId.of("UTC"))
