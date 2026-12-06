@@ -89,7 +89,7 @@ public class SelfServiceNotificationService {
               event.getType() != SelfServiceNotificationEvent.Type.LOGIN_FAILURE);
       if (!eventEnabled) return;
 
-      String cacheKey = event.getType().name() + ":" + event.getUserId();
+      String cacheKey = NotificationCooldownCache.keyFor(event.getType(), event.getUserId());
       if (!notificationCooldownCache.tryAcquire(cacheKey)) {
         log.info(
             "Skipping notification for event type {} and user ID {} due to cooldown.",
@@ -430,7 +430,7 @@ public class SelfServiceNotificationService {
   }
 
   private void releaseCooldown(SelfServiceNotificationEvent event) {
-    String cacheKey = event.getType().name() + ":" + event.getUserId();
+    String cacheKey = NotificationCooldownCache.keyFor(event.getType(), event.getUserId());
     notificationCooldownCache.release(cacheKey);
   }
 

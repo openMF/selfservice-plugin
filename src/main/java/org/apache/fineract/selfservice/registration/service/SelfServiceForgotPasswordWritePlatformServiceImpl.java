@@ -273,7 +273,8 @@ public class SelfServiceForgotPasswordWritePlatformServiceImpl
   private void releasePasswordResetRequestedCooldown(final AppSelfServiceUser user) {
     try {
       final String cacheKey =
-          SelfServiceNotificationEvent.Type.PASSWORD_RESET_REQUESTED.name() + ":" + user.getId();
+          NotificationCooldownCache.keyFor(
+              SelfServiceNotificationEvent.Type.PASSWORD_RESET_REQUESTED, user.getId());
       notificationCooldownCache.release(cacheKey);
       log.info(
           "FORGOT PASSWORD: Released PASSWORD_RESET_REQUESTED cooldown for user {}", user.getId());
@@ -285,7 +286,8 @@ public class SelfServiceForgotPasswordWritePlatformServiceImpl
   private void releasePasswordRenewedCooldown(final AppSelfServiceUser user) {
     try {
       final String cacheKey =
-          SelfServiceNotificationEvent.Type.PASSWORD_RENEWED.name() + ":" + user.getId();
+          NotificationCooldownCache.keyFor(
+              SelfServiceNotificationEvent.Type.PASSWORD_RENEWED, user.getId());
       notificationCooldownCache.release(cacheKey);
       log.info("FORGOT PASSWORD: Released PASSWORD_RENEWED cooldown for user {}", user.getId());
     } catch (Exception e) {

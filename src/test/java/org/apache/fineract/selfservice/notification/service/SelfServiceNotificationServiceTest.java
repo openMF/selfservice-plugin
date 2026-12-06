@@ -29,6 +29,7 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.util.Collections;
 import java.util.HashMap;
@@ -320,7 +321,7 @@ class SelfServiceNotificationServiceTest {
     service.handleNotification(emailEvent());
 
     // Cooldown MUST be released so the event can be retried after config fix
-    verify(cooldownCache).release("LOGIN_SUCCESS:1");
+    verify(cooldownCache).release("default:LOGIN_SUCCESS:1");
   }
 
   @Test
@@ -381,7 +382,7 @@ class SelfServiceNotificationServiceTest {
     service.handleNotification(emailEvent());
 
     // Cooldown MUST be released on general errors too
-    verify(cooldownCache).release("LOGIN_SUCCESS:1");
+    verify(cooldownCache).release("default:LOGIN_SUCCESS:1");
 
     List<ILoggingEvent> errors =
         logAppender.list.stream()
@@ -391,6 +392,64 @@ class SelfServiceNotificationServiceTest {
         errors.stream()
             .anyMatch(e -> e.getFormattedMessage().contains("Failed to handle notification")),
         "Should log ERROR for general exceptions");
+  }
+
+  // ---- Cooldown per tenant ----
+
+  @Test
+  void handleNotification_sameUserIdInTwoTenants_bothGetTheEmail() {
+    stubNotificationEnabled();
+    stubExternalNotificationDisabled();
+    when(selfServiceTemplateService.mergeTemplate(any(), any(), any())).thenReturn("text");
+    service = serviceWithRealCooldown();
+
+    service.handleNotification(eventInTenant("default"));
+    service.handleNotification(eventInTenant("tenant2"));
+
+    verify(emailService, times(2)).sendFormattedEmail(any(EmailDetail.class));
+  }
+
+  @Test
+  void handleNotification_sameUserIdInSameTenant_isStillBlocked() {
+    stubNotificationEnabled();
+    stubExternalNotificationDisabled();
+    when(selfServiceTemplateService.mergeTemplate(any(), any(), any())).thenReturn("text");
+    service = serviceWithRealCooldown();
+
+    service.handleNotification(eventInTenant("default"));
+    service.handleNotification(eventInTenant("default"));
+
+    verify(emailService, times(1)).sendFormattedEmail(any(EmailDetail.class));
+  }
+
+  private SelfServiceNotificationService serviceWithRealCooldown() {
+    return new SelfServiceNotificationService(
+        selfServiceTemplateService,
+        emailService,
+        smsMessageRepository,
+        smsScheduledJobService,
+        smsProviderService,
+        new NotificationCooldownCache(Duration.ofMinutes(5), 100),
+        env,
+        externalNotificationSystemClient);
+  }
+
+  /** Login event for user id 1 in the given tenant. */
+  private SelfServiceNotificationEvent eventInTenant(String tenantId) {
+    return new SelfServiceNotificationEvent(
+        this,
+        SelfServiceNotificationEvent.Type.LOGIN_SUCCESS,
+        1L,
+        "Test",
+        "User",
+        "testuser",
+        "test@example.com",
+        "1234567890",
+        true,
+        "127.0.0.1",
+        Locale.US,
+        new FineractPlatformTenant(1L, tenantId, tenantId, "UTC", null),
+        null);
   }
 
   // ---- Tenant context restoration tests ----

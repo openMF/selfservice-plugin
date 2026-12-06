@@ -82,7 +82,8 @@ abstract class NotificationStepUpDeliveryChannel implements StepUpDeliveryChanne
             contextData);
 
     cooldownCache.release(
-        SelfServiceNotificationEvent.Type.STEP_UP_OTP.name() + ":" + contact.userId());
+        NotificationCooldownCache.keyFor(
+            SelfServiceNotificationEvent.Type.STEP_UP_OTP, contact.userId()));
     try (NotificationContext.Scope ignored =
         NotificationContext.bind(SelfServiceNotificationEvent.Type.STEP_UP_OTP.name())) {
       eventPublisher.publishEvent(event);
