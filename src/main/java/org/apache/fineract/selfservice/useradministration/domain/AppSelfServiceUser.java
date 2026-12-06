@@ -426,6 +426,10 @@ public class AppSelfServiceUser extends AbstractPersistableCustom<Long>
     this.firstTimeLoginRemaining = true;
     this.username = getId() + "_DELETED_" + this.username;
     this.roles.clear();
+    // Free the client links too, so the client can register again or be linked to another user.
+    if (this.appUserClientMappings != null) {
+      this.appUserClientMappings.clear();
+    }
   }
 
   public void disable() {

@@ -21,6 +21,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import org.apache.fineract.infrastructure.businessdate.domain.BusinessDateType;
 import org.apache.fineract.infrastructure.core.domain.FineractPlatformTenant;
 import org.apache.fineract.infrastructure.core.exception.PlatformDataIntegrityException;
@@ -208,6 +209,20 @@ class SelfServiceUserAdminWritePlatformServiceImplTest {
   }
 
   @Test
+  void delete_shouldReleaseTheClientLinks() {
+    Client client = mock(Client.class);
+    when(client.getId()).thenReturn(20L);
+    AppSelfServiceUser user = user(10L, client);
+    when(readPlatformService.retrieveSelfServiceUserDomainForAdmin(10L)).thenReturn(user);
+    assertEquals(1, user.getAppUserClientMappings().size());
+
+    service.delete(10L);
+
+    assertTrue(user.getAppUserClientMappings().isEmpty());
+    verify(userRepository).saveAndFlush(user);
+  }
+
+  @Test
   void activate_shouldRejectUserOutsideHierarchy() {
     when(readPlatformService.retrieveSelfServiceUserDomainForAdmin(10L))
         .thenThrow(new UserNotFoundException(10L));
@@ -267,7 +282,7 @@ class SelfServiceUserAdminWritePlatformServiceImplTest {
     verify(userRepository).saveAndFlush(user);
   }
 
-  private AppSelfServiceUser user(Long id) {
+  private AppSelfServiceUser user(Long id, Client... clients) {
     Office office = mock(Office.class);
     ArrayList<SimpleGrantedAuthority> authorities = new ArrayList<>();
     authorities.add(new SimpleGrantedAuthority("DUMMY"));
@@ -282,7 +297,7 @@ class SelfServiceUserAdminWritePlatformServiceImplTest {
             null,
             true,
             true,
-            new ArrayList<>(),
+            new ArrayList<>(List.of(clients)),
             false);
     setId(user, id);
     return user;
