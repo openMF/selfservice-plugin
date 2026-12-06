@@ -21,6 +21,8 @@ import java.util.Iterator;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
+import org.apache.fineract.infrastructure.core.domain.FineractPlatformTenant;
+import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
 
 /**
  * Concurrent cooldown cache for notification delivery attempts.
@@ -57,6 +59,20 @@ public class NotificationCooldownCache {
       throw new IllegalArgumentException("maximumSize must be positive");
     }
     this.maximumSize = maximumSize;
+  }
+
+  /**
+   * Builds the cooldown key for a notification type and a user. The current tenant is part of the
+   * key, because user ids start from 1 in every tenant.
+   *
+   * @param type notification type
+   * @param userId user (or registration request) id of the event
+   * @return cooldown key for the current tenant
+   */
+  public static String keyFor(SelfServiceNotificationEvent.Type type, Long userId) {
+    String key = type.name() + ":" + userId;
+    FineractPlatformTenant tenant = ThreadLocalContextUtil.getTenant();
+    return tenant == null ? key : tenant.getTenantIdentifier() + ":" + key;
   }
 
   /**

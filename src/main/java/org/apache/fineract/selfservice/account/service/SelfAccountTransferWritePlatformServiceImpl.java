@@ -293,7 +293,9 @@ public class SelfAccountTransferWritePlatformServiceImpl
 
   private void releaseOtpCooldown(AppSelfServiceUser user) {
     try {
-      String cacheKey = SelfServiceNotificationEvent.Type.TRANSFER_OTP.name() + ":" + user.getId();
+      String cacheKey =
+          NotificationCooldownCache.keyFor(
+              SelfServiceNotificationEvent.Type.TRANSFER_OTP, user.getId());
       notificationCooldownCache.release(cacheKey);
       log.info("QUOTE: Released OTP cooldown for user {}", user.getId());
     } catch (Exception e) {
@@ -304,7 +306,8 @@ public class SelfAccountTransferWritePlatformServiceImpl
   private void releaseTransferSuccessCooldown(AppSelfServiceUser user) {
     try {
       String cacheKey =
-          SelfServiceNotificationEvent.Type.TRANSFER_SUCCESS.name() + ":" + user.getId();
+          NotificationCooldownCache.keyFor(
+              SelfServiceNotificationEvent.Type.TRANSFER_SUCCESS, user.getId());
       notificationCooldownCache.release(cacheKey);
       log.info(
           "CONFIRM: Released TRANSFER_SUCCESS cooldown key={} for user {}", cacheKey, user.getId());

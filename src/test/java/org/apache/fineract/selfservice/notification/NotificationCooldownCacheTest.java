@@ -23,12 +23,65 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import org.apache.fineract.infrastructure.core.domain.FineractPlatformTenant;
+import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 class NotificationCooldownCacheTest {
 
   private static final Duration TTL = Duration.ofSeconds(60);
   private static final int MAX_SIZE = 100;
+
+  @AfterEach
+  void tearDown() {
+    ThreadLocalContextUtil.reset();
+  }
+
+  // ---- Key per tenant ----
+
+  @Test
+  void keyFor_hasTheTenant() {
+    setTenant("tenant2");
+
+    assertEquals(
+        "tenant2:ENROLLMENT_TOKEN:21",
+        NotificationCooldownCache.keyFor(SelfServiceNotificationEvent.Type.ENROLLMENT_TOKEN, 21L));
+  }
+
+  @Test
+  void keyFor_withoutTenant_usesOnlyTypeAndUser() {
+    assertEquals(
+        "ENROLLMENT_TOKEN:21",
+        NotificationCooldownCache.keyFor(SelfServiceNotificationEvent.Type.ENROLLMENT_TOKEN, 21L));
+  }
+
+  @Test
+  void sameUserIdInTwoTenants_doNotBlockEachOther() {
+    NotificationCooldownCache cache = new NotificationCooldownCache(TTL, MAX_SIZE);
+
+    setTenant("default");
+    assertTrue(
+        cache.tryAcquire(
+            NotificationCooldownCache.keyFor(
+                SelfServiceNotificationEvent.Type.ENROLLMENT_TOKEN, 21L)));
+
+    setTenant("tenant2");
+    assertTrue(
+        cache.tryAcquire(
+            NotificationCooldownCache.keyFor(
+                SelfServiceNotificationEvent.Type.ENROLLMENT_TOKEN, 21L)));
+    // The same user in the same tenant is still blocked
+    assertFalse(
+        cache.tryAcquire(
+            NotificationCooldownCache.keyFor(
+                SelfServiceNotificationEvent.Type.ENROLLMENT_TOKEN, 21L)));
+  }
+
+  private static void setTenant(String tenantId) {
+    ThreadLocalContextUtil.setTenant(
+        new FineractPlatformTenant(1L, tenantId, tenantId, "UTC", null));
+  }
 
   // ---- Constructor validation ----
 
