@@ -145,6 +145,11 @@ public class SelfServiceSecurityConfiguration {
                     .permitAll()
                     .requestMatchers(HttpMethod.POST, "/v1/self/authentication")
                     .permitAll()
+                    // Refresh token: used when the access token has expired, so no login is needed
+                    .requestMatchers(HttpMethod.POST, "/api/v1/self/authentication/token")
+                    .permitAll()
+                    .requestMatchers(HttpMethod.POST, "/v1/self/authentication/token")
+                    .permitAll()
                     // Password Reset
                     .requestMatchers(HttpMethod.POST, "/api/v1/self/password")
                     .permitAll()

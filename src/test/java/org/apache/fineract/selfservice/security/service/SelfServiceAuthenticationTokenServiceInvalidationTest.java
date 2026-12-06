@@ -110,6 +110,19 @@ class SelfServiceAuthenticationTokenServiceInvalidationTest {
   }
 
   @Test
+  void refreshTokens_refusesAUserThatIsNotEnabled() {
+    // An inactive or deleted user keeps the refresh token, but must not get new tokens with it.
+    stubRefreshToken();
+    when(userRepository.findByIdForUpdate(USER_ID))
+        .thenReturn(Optional.of(mock(AppSelfServiceUser.class)));
+
+    assertThrows(BadCredentialsException.class, () -> service.refreshTokens(REFRESH_TOKEN));
+
+    verify(repository, never()).deleteValidToken(any(), any(), any());
+    verify(repository, never()).save(any());
+  }
+
+  @Test
   void refreshTokens_refusesAnUnknownToken() {
     when(repository.findByTokenAndTokenTypeAndExpiresAtAfter(
             eq(REFRESH_TOKEN), eq(TokenType.REFRESH), any()))
@@ -289,8 +302,9 @@ class SelfServiceAuthenticationTokenServiceInvalidationTest {
   }
 
   private void lockUser() {
-    when(userRepository.findByIdForUpdate(USER_ID))
-        .thenReturn(Optional.of(mock(AppSelfServiceUser.class)));
+    AppSelfServiceUser user = mock(AppSelfServiceUser.class);
+    when(user.isEnabled()).thenReturn(true);
+    when(userRepository.findByIdForUpdate(USER_ID)).thenReturn(Optional.of(user));
   }
 
   private static AppSelfServiceUser authenticatedUser(String passwordHash) {

@@ -162,6 +162,7 @@ class SelfServiceAuthenticationTokenServiceConcurrencyTest {
     when(tokenRepository.findByTokenAndTokenTypeAndExpiresAtAfter(any(), any(), any()))
         .thenReturn(Optional.of(refresh));
     AppSelfServiceUser lockedUser = lockedUserReading(new AtomicReference<>(OLD_HASH));
+    when(lockedUser.isEnabled()).thenReturn(true);
     when(userRepository.findByIdForUpdate(USER_ID)).thenReturn(Optional.of(lockedUser));
     // The revocation deleted the refresh token while this refresh waited for the lock.
     org.mockito.Mockito.doReturn(0).when(tokenRepository).deleteValidToken(any(), any(), any());

@@ -157,9 +157,14 @@ public class SelfServiceAuthenticationTokenService {
     // a DELETE. If a password reset or change revoked it while this request waited for the lock,
     // nothing is deleted and no new pair is issued. If this refresh got the lock first, the
     // revocation waits for it and then removes the new pair as well.
-    userRepository
-        .findByIdForUpdate(refreshEntity.getUserId())
-        .orElseThrow(() -> new BadCredentialsException("Invalid or expired refresh token"));
+    AppSelfServiceUser user =
+        userRepository
+            .findByIdForUpdate(refreshEntity.getUserId())
+            .orElseThrow(() -> new BadCredentialsException("Invalid or expired refresh token"));
+    // A user that the admin made inactive or deleted must not get new tokens.
+    if (!user.isEnabled()) {
+      throw new BadCredentialsException("Invalid or expired refresh token");
+    }
     if (repository.deleteValidToken(
             rawRefreshToken, SelfServiceAuthenticationToken.TokenType.REFRESH, LocalDateTime.now())
         == 0) {
