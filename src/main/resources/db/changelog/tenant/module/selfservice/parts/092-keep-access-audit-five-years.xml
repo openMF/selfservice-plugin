@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+ Copyright since 2026 Mifos Initiative
+ This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+-->
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+                   http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+
+    <changeSet author="fineract" id="ss-0092-1">
+        <comment>Audit records must be kept for 3 to 5 years. The old default of 30 days becomes 5 years. A value that was changed by hand is kept.</comment>
+        <update tableName="c_external_service_properties">
+            <column name="value" value="1825"/>
+            <where>name = 'retentionDays' AND value = '30' AND external_service_id = (SELECT id FROM c_external_service WHERE name = 'SELF_SERVICE_RATE_LIMIT')</where>
+        </update>
+    </changeSet>
+
+</databaseChangeLog>
