@@ -387,6 +387,8 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
 
       command = JsonCommand.fromJsonElement(selfServiceRegistration.getId(), element);
       username = selfServiceRegistration.getUsername();
+      // Another request with the same username may have been confirmed after this one was made
+      validateForDuplicateUsername(username);
       Client client = selfServiceRegistration.getClient();
       final boolean passwordNeverExpire = true;
       final boolean isSelfServiceUser = true;

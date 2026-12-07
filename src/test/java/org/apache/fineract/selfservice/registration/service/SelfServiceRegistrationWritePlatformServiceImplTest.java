@@ -488,6 +488,30 @@ class SelfServiceRegistrationWritePlatformServiceImplTest {
   }
 
   @Test
+  void createSelfServiceUser_rejectsUsernameTakenAfterTheRequestWasMade() {
+    when(fromApiJsonHelper.extractStringNamed(
+            eq(SelfServiceApiConstants.externalAuthenticationTokenParamName), any()))
+        .thenReturn("external-token");
+
+    SelfServiceRegistration registration = mock(SelfServiceRegistration.class);
+    when(registration.getUsername()).thenReturn("jdoe");
+    when(selfServiceRegistrationRepository.getRequestByExternalAuthorizationToken(
+            "external-token", SelfServiceRequestType.REGISTRATION))
+        .thenReturn(registration);
+    // Another request with the same username was confirmed first
+    when(appUserReadPlatformService.isUsernameExist("jdoe")).thenReturn(true);
+
+    SelfServiceEnrollmentConflictException ex =
+        assertThrows(
+            SelfServiceEnrollmentConflictException.class,
+            () -> service.createSelfServiceUser("{}", httpServletRequest));
+    assertEquals("error.msg.user.duplicate.username", ex.getUserMessageGlobalisationCode());
+    verify(registration, never()).markConsumed();
+    verify(appSelfServiceUserRepository, never()).saveAndFlush(any());
+    verifyNoInteractions(applicationEventPublisher);
+  }
+
+  @Test
   void createSelfServiceUser_throwsWhenConsumedOrExpired() {
     when(fromApiJsonHelper.extractStringNamed(
             eq(SelfServiceApiConstants.externalAuthenticationTokenParamName), any()))

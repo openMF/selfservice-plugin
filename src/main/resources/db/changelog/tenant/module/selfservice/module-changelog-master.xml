@@ -107,4 +107,6 @@
   <include file="parts/091-normalize-office-service-column-lengths.xml" relativeToChangelogFile="true"/>
 
   <include file="parts/092-office-geolocation-coordinate-precision.xml" relativeToChangelogFile="true"/>
+
+  <include file="parts/093-add-unique-username.xml" relativeToChangelogFile="true"/>
 </databaseChangeLog>
