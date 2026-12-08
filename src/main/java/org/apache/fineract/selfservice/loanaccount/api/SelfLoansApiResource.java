@@ -191,13 +191,11 @@ public class SelfLoansApiResource {
   @Operation(
       summary = "List Loan Charges",
       description =
-          "Lists loan Charges\n\n"
-              + "Example Requests:\n"
+          "Lists loan Charges. The fields parameter is not applied; the full charges are"
+              + " returned.\n\n"
+              + "Example Request:\n"
               + "\n"
-              + "self/loans/1/charges\n"
-              + "\n"
-              + "\n"
-              + "self/loans/1/charges?fields=name,amountOrPercentage")
+              + "self/loans/1/charges")
   @ApiResponses({
     @ApiResponse(
         responseCode = "200",
@@ -228,13 +226,11 @@ public class SelfLoansApiResource {
   @Operation(
       summary = "Retrieve a Loan Charge",
       description =
-          "Retrieves a Loan Charge\n\n"
-              + "Example Requests:\n"
+          "Retrieves a Loan Charge. The fields parameter is not applied; the full charge is"
+              + " returned.\n\n"
+              + "Example Request:\n"
               + "\n"
-              + "self/loans/1/charges/1\n"
-              + "\n"
-              + "\n"
-              + "self/loans/1/charges/1?fields=name,amountOrPercentage")
+              + "self/loans/1/charges/1")
   @ApiResponses({
     @ApiResponse(
         responseCode = "200",

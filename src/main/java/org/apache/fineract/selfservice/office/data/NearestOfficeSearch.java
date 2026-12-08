@@ -92,7 +92,9 @@ public record NearestOfficeSearch(
     final Double lng = parseDecimal(validator, "longitude", longitude, true, -180, 180);
     final Double radius = parseDecimal(validator, "radiusKm", radiusKm, false, 0, MAX_RADIUS_KM);
     if (radius != null && radius <= 0) {
-      validator.parameter("radiusKm").value(radiusKm).positiveAmount();
+      // Check the parsed number: the raw text may hold Unicode spaces that Double.parseDouble
+      // rejects.
+      validator.parameter("radiusKm").value(radius).positiveAmount();
     }
 
     final int effectiveMaxLimit = maxLimit < 1 ? DEFAULT_LIMIT : maxLimit;

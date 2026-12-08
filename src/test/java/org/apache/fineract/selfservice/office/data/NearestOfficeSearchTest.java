@@ -125,6 +125,17 @@ class NearestOfficeSearchTest {
   }
 
   @Test
+  void zeroRadiusWrappedInUnicodeSpaces_isAValidationError() {
+    // U+2003 (em space) is stripped by String.strip() but not by Double.parseDouble.
+    assertEquals(
+        List.of("radiusKm"),
+        errorParameters(
+            () ->
+                NearestOfficeSearch.parse(
+                    "0", "0", null, " 0 ", null, null, null, null, null, null, null, 5)));
+  }
+
+  @Test
   void services_acceptCommaSeparatedAndRepeatedValues() {
     final NearestOfficeSearch search =
         NearestOfficeSearch.parse(
