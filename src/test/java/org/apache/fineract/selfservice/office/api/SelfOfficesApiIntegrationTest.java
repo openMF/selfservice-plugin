@@ -8,6 +8,7 @@ package org.apache.fineract.selfservice.office.api;
 
 import static io.restassured.RestAssured.given;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import io.restassured.response.Response;
 import io.restassured.specification.RequestSpecification;
@@ -15,6 +16,7 @@ import java.time.DayOfWeek;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
@@ -41,6 +43,8 @@ class SelfOfficesApiIntegrationTest extends SelfServiceIntegrationTestBase {
   private static int nearestA;
   private static int nearestB;
   private static int nearestC;
+  private static LocalTime nearestAOpening;
+  private static LocalTime nearestAClosing;
 
   @BeforeAll
   static void seedTestData() {
@@ -216,8 +220,9 @@ VALUES (%s, %s, %s, %s);
    * Seeds three offices for the nearest-branch search.
    *
    * <ul>
-   *   <li>A: pinned, offers cash and withdrawal, open from two hours ago to two hours from now on
-   *       every day, so it is open whenever the test runs.
+   *   <li>A: pinned, offers cash and withdrawal, open every day from up to two hours before the
+   *       tenant's current time to up to two hours after it. The staff API rejects hours that cross
+   *       midnight, so the window stops at 00:00 and 23:59.
    *   <li>B: pinned, offers cash, closed every day.
    *   <li>C: no pin, coordinates and city on its address, no schedule.
    * </ul>
@@ -278,10 +283,18 @@ VALUES (%s, %s, %s, %s);
         .then()
         .statusCode(200);
 
-    final LocalTime now = LocalTime.now(tenantZone());
+    final LocalTime now = LocalTime.now(tenantZone()).truncatedTo(ChronoUnit.MINUTES);
+    nearestAOpening = now.isBefore(LocalTime.of(2, 0)) ? LocalTime.MIDNIGHT : now.minusHours(2);
+    nearestAClosing = now.isAfter(LocalTime.of(21, 59)) ? LocalTime.of(23, 59) : now.plusHours(2);
     final DateTimeFormatter hhmm = DateTimeFormatter.ofPattern("HH:mm");
-    putSchedule(nearestA, true, now.minusHours(2).format(hhmm), now.plusHours(2).format(hhmm));
+    putSchedule(nearestA, true, nearestAOpening.format(hhmm), nearestAClosing.format(hhmm));
     putSchedule(nearestB, false, null, null);
+  }
+
+  /** Whether the tenant's clock is still inside office A's hours; false only near midnight. */
+  private static boolean nearestAIsOpenNow() {
+    final LocalTime now = LocalTime.now(tenantZone());
+    return !now.isBefore(nearestAOpening) && now.isBefore(nearestAClosing);
   }
 
   private static int createOffice(String name, String externalId) {
@@ -583,7 +596,6 @@ VALUES (%s, %s, %s, %s);
         .isEqualTo("Testville " + nearestSuffix);
     assertThat(response.jsonPath().getList("[0].services.serviceName", String.class))
         .containsExactlyInAnyOrder("Cash " + nearestSuffix, "Withdrawal " + nearestSuffix);
-    assertThat(response.jsonPath().getBoolean("[0].openNow")).isTrue();
     assertThat(response.jsonPath().getBoolean("[1].openNow")).isFalse();
     assertThat(response.jsonPath().getMap("[2]")).containsEntry("openNow", null);
   }
@@ -618,6 +630,8 @@ VALUES (%s, %s, %s, %s);
   @Test
   @DisplayName("GET /v1/self/offices/nearest?openNow=true keeps only open offices")
   void nearest_openNow_keepsOnlyOpenOffices() {
+    assumeTrue(nearestAIsOpenNow(), "the tenant clock passed office A's closing time");
+    assertThat(nearest(Map.of("limit", 1)).jsonPath().getBoolean("[0].openNow")).isTrue();
     assertThat(nearestIds(Map.of("openNow", true, "radiusKm", 5))).containsExactly(nearestA);
   }
 
