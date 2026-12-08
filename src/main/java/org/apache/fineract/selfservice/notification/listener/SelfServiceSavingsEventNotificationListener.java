@@ -269,16 +269,10 @@ public class SelfServiceSavingsEventNotificationListener {
     try {
       return tenantDetailsService.loadTenantById(tenantIdentifier);
     } catch (Exception e) {
-      log.warn(
-          "Could not load tenant by id [{}]. Falling back to 'default'. Cause: {}",
-          tenantIdentifier,
-          e.getMessage());
-      try {
-        return tenantDetailsService.loadTenantById("default");
-      } catch (Exception ex) {
-        log.error("Even the default tenant could not be loaded", ex);
-        return null;
-      }
+      // Never fall back to another tenant: the event's account ids belong to this tenant, so in
+      // another tenant's database they point at a different customer's account.
+      log.error("Could not load tenant by id [{}]", tenantIdentifier, e);
+      return null;
     }
   }
 
