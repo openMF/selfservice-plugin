@@ -5,12 +5,12 @@ info:
 
 http:
   method: GET
-  url: http://localhost:8080/fineract-provider/api/v1/self/offices
+  url: http://localhost:8080/fineract-provider/api/v1/self/offices/1/details
   headers:
     - name: Fineract-Platform-TenantId
       value: default
     - name: Authorization
-      value: Basic cGVkcm8ubWFybW9sOk1pZm9zSW5pdGlhdGl2ZTIwMjYj
+      value: "{{auth_token}}"
   auth: inherit
 
 settings:
@@ -18,3 +18,7 @@ settings:
   timeout: 0
   followRedirects: true
   maxRedirects: 5
+
+docs: |
+  Returns the office profile with address, geolocation, weekly schedule, and services.
+  Use ?fields=address,schedule to select profile sections. Core office fields are always returned.

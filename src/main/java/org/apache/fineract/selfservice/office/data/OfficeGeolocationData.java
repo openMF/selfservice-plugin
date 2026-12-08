@@ -6,29 +6,29 @@
  */
 package org.apache.fineract.selfservice.office.data;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import java.math.BigDecimal;
+import lombok.AllArgsConstructor;
 
 /** Immutable data transfer object representing an office's geographic coordinates. */
+@AllArgsConstructor
+@JsonInclude(JsonInclude.Include.NON_NULL)
 public final class OfficeGeolocationData {
+
+  public enum Source {
+    OFFICE_GEOLOCATION,
+    OFFICE_ADDRESS
+  }
+
+  public static final OfficeGeolocationData EMPTY = new OfficeGeolocationData(null, null, null);
 
   private final BigDecimal latitude;
   private final BigDecimal longitude;
+  private final Source source;
 
-  private OfficeGeolocationData(final BigDecimal latitude, final BigDecimal longitude) {
-    this.latitude = latitude;
-    this.longitude = longitude;
-  }
-
-  /**
-   * Creates a new instance.
-   *
-   * @param latitude the latitude in decimal degrees
-   * @param longitude the longitude in decimal degrees
-   * @return a new {@code OfficeGeolocationData}
-   */
   public static OfficeGeolocationData instance(
       final BigDecimal latitude, final BigDecimal longitude) {
-    return new OfficeGeolocationData(latitude, longitude);
+    return new OfficeGeolocationData(latitude, longitude, Source.OFFICE_GEOLOCATION);
   }
 
   public BigDecimal getLatitude() {
@@ -37,5 +37,9 @@ public final class OfficeGeolocationData {
 
   public BigDecimal getLongitude() {
     return longitude;
+  }
+
+  public Source getSource() {
+    return source;
   }
 }

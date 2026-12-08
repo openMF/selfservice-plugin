@@ -9,6 +9,8 @@ package org.apache.fineract.selfservice.office.api;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.time.LocalDate;
 import java.util.Collection;
+import org.apache.fineract.selfservice.office.data.OfficeGeolocationData;
+import org.apache.fineract.selfservice.office.data.SelfOfficeWorkingHoursData;
 
 /** Created by sanyam on 14/8/17. */
 final class SelfOfficesApiResourceSwagger {
@@ -23,6 +25,8 @@ final class SelfOfficesApiResourceSwagger {
 
     @Schema(example = "Head Office")
     public String name;
+
+    public String fullName;
 
     @Schema(example = "Head Office")
     public String nameDecorated;
@@ -146,8 +150,60 @@ final class SelfOfficesApiResourceSwagger {
     @Schema(example = "Head Office")
     public String name;
 
+    public String fullName;
+
     @Schema(example = "HO-001")
     public String externalId;
+
+    @Schema(type = "string", format = "date", example = "2009-01-01")
+    public String openingDate;
+
+    public Long parentId;
+    public String parentName;
+    public GetOfficeAddressResponse address;
+    public GetOfficeGeolocationResponse geolocation;
+    public SelfOfficeWorkingHoursData schedule;
+    public Collection<GetOfficeServicesResponse> services;
+  }
+
+  @Schema(description = "GetNearestOfficesResponse")
+  public static final class GetNearestOfficesResponse {
+
+    @Schema(example = "2")
+    public Long id;
+
+    @Schema(example = "Downtown Branch")
+    public String name;
+
+    @Schema(example = "BR-001")
+    public String externalId;
+
+    @Schema(example = "1")
+    public Long parentId;
+
+    @Schema(example = "Head Office")
+    public String parentName;
+
+    @Schema(example = "1240", description = "Straight-line distance from the given point")
+    public Long distanceMeters;
+
+    @Schema(
+        example = "true",
+        nullable = true,
+        description = "Whether the office is open now; null when it has no weekly schedule")
+    public Boolean openNow;
+
+    @Schema(description = "Included unless fields leaves out address")
+    public GetOfficeAddressResponse address;
+
+    @Schema(description = "Included unless fields leaves out geolocation")
+    public GetOfficeGeolocationResponse geolocation;
+
+    @Schema(description = "Included unless fields leaves out schedule")
+    public SelfOfficeWorkingHoursData schedule;
+
+    @Schema(description = "Included unless fields leaves out services")
+    public Collection<GetOfficeServicesResponse> services;
   }
 
   @Schema(description = "GetOfficeServicesResponse")
@@ -174,6 +230,9 @@ final class SelfOfficesApiResourceSwagger {
 
     @Schema(example = "-99.1332080")
     public java.math.BigDecimal longitude;
+
+    @Schema(description = "The source of the coordinates")
+    public OfficeGeolocationData.Source source;
   }
 
   @Schema(description = "GetOfficeAddressResponse")
@@ -193,5 +252,14 @@ final class SelfOfficesApiResourceSwagger {
 
     @Schema(example = "Mexico")
     public String country;
+
+    public String addressLine1;
+    public String addressLine2;
+    public String addressLine3;
+    public String townVillage;
+    public String countyDistrict;
+    public String addressType;
+    public java.math.BigDecimal latitude;
+    public java.math.BigDecimal longitude;
   }
 }

@@ -298,7 +298,8 @@ class SelfClientsApiResourceTest {
   void retrieveImage_withoutDimensions_returnsEncodedImageWithoutResizing() throws IOException {
     mockClientMapped();
     byte[] pngBytes = samplePngBytes();
-    when(imageReadPlatformService.retrieveImage(ClientApiConstants.clientEntityName, CLIENT_ID))
+    when(imageReadPlatformService.retrieveImage(
+            SelfClientsApiResource.CLIENT_IMAGE_ENTITY_TYPE, CLIENT_ID))
         .thenReturn(
             DocumentContent.builder()
                 .fileName("avatar.png")
@@ -327,7 +328,8 @@ class SelfClientsApiResourceTest {
   void retrieveImage_withOnlyMaxWidth_returnsEncodedImageWithoutResizing() throws IOException {
     mockClientMapped();
     byte[] pngBytes = samplePngBytes();
-    when(imageReadPlatformService.retrieveImage(ClientApiConstants.clientEntityName, CLIENT_ID))
+    when(imageReadPlatformService.retrieveImage(
+            SelfClientsApiResource.CLIENT_IMAGE_ENTITY_TYPE, CLIENT_ID))
         .thenReturn(
             DocumentContent.builder().fileName("avatar.png").stream(
                     new ByteArrayInputStream(pngBytes))
@@ -353,7 +355,8 @@ class SelfClientsApiResourceTest {
   void retrieveImage_withOnlyMaxHeight_returnsEncodedImageWithoutResizing() throws IOException {
     mockClientMapped();
     byte[] pngBytes = samplePngBytes();
-    when(imageReadPlatformService.retrieveImage(ClientApiConstants.clientEntityName, CLIENT_ID))
+    when(imageReadPlatformService.retrieveImage(
+            SelfClientsApiResource.CLIENT_IMAGE_ENTITY_TYPE, CLIENT_ID))
         .thenReturn(
             DocumentContent.builder().fileName("avatar.png").stream(
                     new ByteArrayInputStream(pngBytes))
@@ -380,7 +383,8 @@ class SelfClientsApiResourceTest {
       throws IOException {
     mockClientMapped();
     byte[] pngBytes = samplePngBytes();
-    when(imageReadPlatformService.retrieveImage(ClientApiConstants.clientEntityName, CLIENT_ID))
+    when(imageReadPlatformService.retrieveImage(
+            SelfClientsApiResource.CLIENT_IMAGE_ENTITY_TYPE, CLIENT_ID))
         .thenReturn(
             DocumentContent.builder().fileName("avatar.png").stream(
                     new ByteArrayInputStream(pngBytes))
@@ -434,7 +438,8 @@ class SelfClientsApiResourceTest {
   void retrieveImage_withMissingContentTypeAndFormat_fallsBackSafely() throws IOException {
     mockClientMapped();
     byte[] pngBytes = samplePngBytes();
-    when(imageReadPlatformService.retrieveImage(ClientApiConstants.clientEntityName, CLIENT_ID))
+    when(imageReadPlatformService.retrieveImage(
+            SelfClientsApiResource.CLIENT_IMAGE_ENTITY_TYPE, CLIENT_ID))
         .thenReturn(
             DocumentContent.builder().fileName(null).contentType(null).format(null).stream(
                     new ByteArrayInputStream(pngBytes))
@@ -453,7 +458,8 @@ class SelfClientsApiResourceTest {
   void retrieveImage_whenDetectorThrowsAndMetadataMissing_fallsBackSafely() throws IOException {
     mockClientMapped();
     byte[] pngBytes = samplePngBytes();
-    when(imageReadPlatformService.retrieveImage(ClientApiConstants.clientEntityName, CLIENT_ID))
+    when(imageReadPlatformService.retrieveImage(
+            SelfClientsApiResource.CLIENT_IMAGE_ENTITY_TYPE, CLIENT_ID))
         .thenReturn(
             DocumentContent.builder().fileName("avatar").stream(new ByteArrayInputStream(pngBytes))
                 .build());
@@ -475,7 +481,8 @@ class SelfClientsApiResourceTest {
     mockClientMapped();
     byte[] svgBytes =
         "<svg xmlns=\"http://www.w3.org/2000/svg\" />".getBytes(StandardCharsets.UTF_8);
-    when(imageReadPlatformService.retrieveImage(ClientApiConstants.clientEntityName, CLIENT_ID))
+    when(imageReadPlatformService.retrieveImage(
+            SelfClientsApiResource.CLIENT_IMAGE_ENTITY_TYPE, CLIENT_ID))
         .thenReturn(
             DocumentContent.builder().fileName("avatar.svg").stream(
                     new ByteArrayInputStream(svgBytes))

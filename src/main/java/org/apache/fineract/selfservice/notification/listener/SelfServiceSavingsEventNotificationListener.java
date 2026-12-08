@@ -504,6 +504,14 @@ public class SelfServiceSavingsEventNotificationListener {
       // ignore
     }
 
+    HashMap<BusinessDateType, LocalDate> businessDates = null;
+    try {
+      HashMap<BusinessDateType, LocalDate> dates = ThreadLocalContextUtil.getBusinessDates();
+      businessDates = dates != null ? new HashMap<>(dates) : null;
+    } catch (Exception ignored) {
+      // ignore
+    }
+
     SelfServiceNotificationEvent event =
         new SelfServiceNotificationEvent(
             this,
@@ -518,7 +526,7 @@ public class SelfServiceSavingsEventNotificationListener {
             null,
             null,
             tenant,
-            null,
+            businessDates,
             contextData);
 
     eventPublisher.publishEvent(event);

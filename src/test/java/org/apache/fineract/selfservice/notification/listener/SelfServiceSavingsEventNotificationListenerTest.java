@@ -7,6 +7,7 @@
 package org.apache.fineract.selfservice.notification.listener;
 
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -118,6 +119,30 @@ class SelfServiceSavingsEventNotificationListenerTest {
 
   @Test
   void onMessage_usesTheTenantsDay_whenTheTransactionHasNoDate() throws Exception {
+    LocalDate tenantDayBefore = LocalDate.now(TENANT_ZONE);
+    SelfServiceNotificationEvent publishedEvent = publishSampleDepositEvent();
+    LocalDate tenantDayAfter = LocalDate.now(TENANT_ZONE);
+
+    assertTenantDayBetween(
+        tenantDayBefore,
+        tenantDayAfter,
+        LocalDate.parse((String) publishedEvent.getContextData().get("transactionDate")));
+  }
+
+  @Test
+  void triggerNotification_passesValidBusinessDatesToEvent() throws Exception {
+    LocalDate tenantDayBefore = LocalDate.now(TENANT_ZONE);
+    SelfServiceNotificationEvent publishedEvent = publishSampleDepositEvent();
+    LocalDate tenantDayAfter = LocalDate.now(TENANT_ZONE);
+
+    assertNotNull(publishedEvent.getBusinessDates());
+    assertTenantDayBetween(
+        tenantDayBefore,
+        tenantDayAfter,
+        publishedEvent.getBusinessDates().get(BusinessDateType.BUSINESS_DATE));
+  }
+
+  private SelfServiceNotificationEvent publishSampleDepositEvent() throws Exception {
     when(jdbcTemplate.queryForObject(anyString(), eq(Long.class), any(Object[].class)))
         .thenReturn(1L);
     when(savingsAccountReadPlatformService.retrieveOne(5L)).thenReturn(savingsAccountOfClient(7L));
@@ -129,17 +154,12 @@ class SelfServiceSavingsEventNotificationListenerTest {
     txn.setAccountId(5L);
     txn.setAccountNo("000000005");
     txn.setAmount(new BigDecimal("100.00"));
-    LocalDate tenantDayBefore = LocalDate.now(TENANT_ZONE);
     listener.onMessage(bytesMessage(envelope("SavingsDepositBusinessEvent", txn.toByteBuffer())));
-    LocalDate tenantDayAfter = LocalDate.now(TENANT_ZONE);
 
     ArgumentCaptor<SelfServiceNotificationEvent> event =
         ArgumentCaptor.forClass(SelfServiceNotificationEvent.class);
     verify(eventPublisher).publishEvent(event.capture());
-    assertTenantDayBetween(
-        tenantDayBefore,
-        tenantDayAfter,
-        LocalDate.parse((String) event.getValue().getContextData().get("transactionDate")));
+    return event.getValue();
   }
 
   /**
