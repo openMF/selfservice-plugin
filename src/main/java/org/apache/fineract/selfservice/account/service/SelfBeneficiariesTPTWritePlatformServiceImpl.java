@@ -35,6 +35,7 @@ import org.apache.fineract.portfolio.account.PortfolioAccountType;
 import org.apache.fineract.portfolio.loanaccount.domain.Loan;
 import org.apache.fineract.portfolio.loanaccount.domain.LoanRepository;
 import org.apache.fineract.portfolio.loanaccount.domain.LoanRepositoryWrapper;
+import org.apache.fineract.portfolio.loanaccount.domain.LoanStatus;
 import org.apache.fineract.portfolio.savings.domain.SavingsAccount;
 import org.apache.fineract.portfolio.savings.domain.SavingsAccountRepository;
 import org.apache.fineract.portfolio.savings.domain.SavingsAccountRepositoryWrapper;
@@ -120,6 +121,15 @@ public class SelfBeneficiariesTPTWritePlatformServiceImpl
               this.loanRepository
                   .findByExternalId(ExternalIdFactory.produce(accountNumber))
                   .orElse(null);
+          // Same rule as findNonClosedLoanByAccountNumber, so the identifier typed does not matter
+          if (loan != null && !isNonClosedLoan(loan)) {
+            log.warn(
+                "SAME_BANK loan found by externalId but status is closed/invalid: loanId={},"
+                    + " status={}",
+                loan.getId(),
+                loan.getStatus());
+            loan = null;
+          }
         }
         if (loan != null
             && loan.getClientId() != null
@@ -449,6 +459,17 @@ public class SelfBeneficiariesTPTWritePlatformServiceImpl
    * <p>{@link SavingsAccount#getStatus()} returns {@link SavingsAccountStatusType} (enum), not
    * Integer.
    */
+  /** The loan statuses {@code LoanRepositoryWrapper.findNonClosedLoanByAccountNumber} accepts. */
+  private boolean isNonClosedLoan(Loan loan) {
+    LoanStatus status = loan.getStatus();
+    return status != null
+        && (status.isSubmittedAndPendingApproval()
+            || status.isApproved()
+            || status.isActive()
+            || status.isTransferInProgress()
+            || status.isTransferOnHold());
+  }
+
   private boolean isNonClosedSavings(SavingsAccount savings) {
     if (savings == null) {
       return false;
