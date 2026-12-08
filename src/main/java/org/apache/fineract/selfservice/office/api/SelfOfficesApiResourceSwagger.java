@@ -162,6 +162,46 @@ final class SelfOfficesApiResourceSwagger {
     public Collection<GetOfficeServicesResponse> services;
   }
 
+  @Schema(description = "GetNearestOfficesResponse")
+  public static final class GetNearestOfficesResponse {
+
+    @Schema(example = "2")
+    public Long id;
+
+    @Schema(example = "Downtown Branch")
+    public String name;
+
+    @Schema(example = "BR-001")
+    public String externalId;
+
+    @Schema(example = "1")
+    public Long parentId;
+
+    @Schema(example = "Head Office")
+    public String parentName;
+
+    @Schema(example = "1240", description = "Straight-line distance from the given point")
+    public Long distanceMeters;
+
+    @Schema(
+        example = "true",
+        nullable = true,
+        description = "Whether the office is open now; null when it has no weekly schedule")
+    public Boolean openNow;
+
+    @Schema(description = "Included unless fields leaves out address")
+    public GetOfficeAddressResponse address;
+
+    @Schema(description = "Included unless fields leaves out geolocation")
+    public GetOfficeGeolocationResponse geolocation;
+
+    @Schema(description = "Included unless fields leaves out schedule")
+    public SelfOfficeWorkingHoursData schedule;
+
+    @Schema(description = "Included unless fields leaves out services")
+    public Collection<GetOfficeServicesResponse> services;
+  }
+
   @Schema(description = "GetOfficeServicesResponse")
   public static final class GetOfficeServicesResponse {
 
