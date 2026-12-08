@@ -6,30 +6,40 @@
  */
 package org.apache.fineract.selfservice.office.data;
 
-/** Immutable data transfer object representing core office identification fields. */
+import com.fasterxml.jackson.annotation.JsonInclude;
+import java.util.Collection;
+import java.util.List;
+import lombok.AllArgsConstructor;
+
+/** Immutable data transfer object representing a customer-facing office profile. */
+@AllArgsConstructor
+@JsonInclude(JsonInclude.Include.NON_NULL)
 public final class OfficeDetailsData {
 
   private final Long id;
   private final String name;
   private final String externalId;
+  private final String openingDate;
+  private final Long parentId;
+  private final String parentName;
+  private final SelfOfficeAddressData address;
+  private final OfficeGeolocationData geolocation;
+  private final SelfOfficeWorkingHoursData schedule;
+  private final Collection<OfficeServiceData> services;
 
-  private OfficeDetailsData(final Long id, final String name, final String externalId) {
-    this.id = id;
-    this.name = name;
-    this.externalId = externalId;
-  }
-
-  /**
-   * Creates a new instance.
-   *
-   * @param id the office identifier
-   * @param name the office name
-   * @param externalId the external identifier assigned to the office
-   * @return a new {@code OfficeDetailsData}
-   */
   public static OfficeDetailsData instance(
       final Long id, final String name, final String externalId) {
-    return new OfficeDetailsData(id, name, externalId);
+    return new OfficeDetailsData(
+        id,
+        name,
+        externalId,
+        null,
+        null,
+        null,
+        SelfOfficeAddressData.EMPTY,
+        OfficeGeolocationData.EMPTY,
+        new SelfOfficeWorkingHoursData(id, List.of()),
+        List.of());
   }
 
   public Long getId() {
@@ -42,5 +52,33 @@ public final class OfficeDetailsData {
 
   public String getExternalId() {
     return externalId;
+  }
+
+  public String getOpeningDate() {
+    return openingDate;
+  }
+
+  public Long getParentId() {
+    return parentId;
+  }
+
+  public String getParentName() {
+    return parentName;
+  }
+
+  public SelfOfficeAddressData getAddress() {
+    return address;
+  }
+
+  public OfficeGeolocationData getGeolocation() {
+    return geolocation;
+  }
+
+  public SelfOfficeWorkingHoursData getSchedule() {
+    return schedule;
+  }
+
+  public Collection<OfficeServiceData> getServices() {
+    return services;
   }
 }

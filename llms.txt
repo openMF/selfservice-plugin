@@ -21,6 +21,14 @@ This is a plugin that extends Apache Fineract with self-service features. Users 
 - Secure multi-tenant operations
 - RESTful API endpoints
 
+## Self-service office API
+
+- `GET /v1/self/offices` lists offices and resolves state and country codes for included addresses.
+- `GET /v1/self/offices/{officeId}/details` returns core office fields, full address, map coordinates, weekly schedule, and services. The optional `fields` query parameter selects which profile sections to include.
+- `GET /v1/self/offices/{officeId}/schedules` returns local hours in Monday-to-Sunday order using `HH:mm`. A branch without a schedule returns `days: []`.
+- `GET /v1/self/offices/{officeId}/address` returns the full active address. `GET /v1/self/offices/{officeId}/geolocation` uses the office pin first, then coordinates on the active address. The `source` field identifies the origin. An unconfigured address or location returns `{}`.
+- Office profile reads use the existing `READ_OFFICE` permission and office hierarchy checks.
+
 ## Architecture
 
 Built with Spring Boot 3 and Java 21, integrating seamlessly with Apache Fineract 1.15.0-SNAPSHOT.

@@ -103,4 +103,6 @@
   <include file="parts/089-add-totp-config.xml" relativeToChangelogFile="true"/>
   <include file="parts/090-enforce-remittance-audit-uniqueness.xml" relativeToChangelogFile="true"/>
 
+  <include file="parts/091-normalize-office-service-column-lengths.xml" relativeToChangelogFile="true"/>
+
 </databaseChangeLog>

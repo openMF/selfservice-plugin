@@ -6,45 +6,51 @@
  */
 package org.apache.fineract.selfservice.office.data;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+import java.math.BigDecimal;
+import lombok.AllArgsConstructor;
+
 /** Immutable data transfer object representing an office's physical address. */
+@AllArgsConstructor
+@JsonInclude(JsonInclude.Include.NON_NULL)
 public final class SelfOfficeAddressData {
+
+  public static final SelfOfficeAddressData EMPTY = instance(null, null, null, null, null);
 
   private final String streetAndNumber;
   private final String postalCode;
   private final String municipality;
   private final String state;
   private final String country;
+  private final String addressLine1;
+  private final String addressLine2;
+  private final String addressLine3;
+  private final String townVillage;
+  private final String countyDistrict;
+  private final String addressType;
+  private final BigDecimal latitude;
+  private final BigDecimal longitude;
 
-  private SelfOfficeAddressData(
-      final String streetAndNumber,
-      final String postalCode,
-      final String municipality,
-      final String state,
-      final String country) {
-    this.streetAndNumber = streetAndNumber;
-    this.postalCode = postalCode;
-    this.municipality = municipality;
-    this.state = state;
-    this.country = country;
-  }
-
-  /**
-   * Creates a new instance.
-   *
-   * @param streetAndNumber the street name and building number
-   * @param postalCode the postal or ZIP code
-   * @param municipality the city or municipality
-   * @param state the state or province
-   * @param country the country name
-   * @return a new {@code SelfOfficeAddressData}
-   */
   public static SelfOfficeAddressData instance(
-      final String streetAndNumber,
-      final String postalCode,
-      final String municipality,
-      final String state,
-      final String country) {
-    return new SelfOfficeAddressData(streetAndNumber, postalCode, municipality, state, country);
+      String streetAndNumber,
+      String postalCode,
+      String municipality,
+      String state,
+      String country) {
+    return new SelfOfficeAddressData(
+        streetAndNumber,
+        postalCode,
+        municipality,
+        state,
+        country,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null);
   }
 
   public String getStreetAndNumber() {
@@ -65,5 +71,37 @@ public final class SelfOfficeAddressData {
 
   public String getCountry() {
     return country;
+  }
+
+  public String getAddressLine1() {
+    return addressLine1;
+  }
+
+  public String getAddressLine2() {
+    return addressLine2;
+  }
+
+  public String getAddressLine3() {
+    return addressLine3;
+  }
+
+  public String getTownVillage() {
+    return townVillage;
+  }
+
+  public String getCountyDistrict() {
+    return countyDistrict;
+  }
+
+  public String getAddressType() {
+    return addressType;
+  }
+
+  public BigDecimal getLatitude() {
+    return latitude;
+  }
+
+  public BigDecimal getLongitude() {
+    return longitude;
   }
 }
