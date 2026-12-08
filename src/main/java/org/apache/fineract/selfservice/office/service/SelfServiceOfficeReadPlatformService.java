@@ -97,4 +97,7 @@ public interface SelfServiceOfficeReadPlatformService {
    * @return the nearest offices, or an empty list when none match
    */
   List<NearestOfficeData> retrieveNearestOffices(final NearestOfficeSearch search);
+
+  /** Returns the full names available to the current user for the requested offices. */
+  Map<Long, String> retrieveOfficeFullNames(Collection<Long> officeIds);
 }

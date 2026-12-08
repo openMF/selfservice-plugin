@@ -26,6 +26,8 @@ final class SelfOfficesApiResourceSwagger {
     @Schema(example = "Head Office")
     public String name;
 
+    public String fullName;
+
     @Schema(example = "Head Office")
     public String nameDecorated;
 
@@ -147,6 +149,8 @@ final class SelfOfficesApiResourceSwagger {
 
     @Schema(example = "Head Office")
     public String name;
+
+    public String fullName;
 
     @Schema(example = "HO-001")
     public String externalId;

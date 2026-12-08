@@ -18,6 +18,7 @@ public final class OfficeDetailsData {
 
   private final Long id;
   private final String name;
+  private final String fullName;
   private final String externalId;
   private final String openingDate;
   private final Long parentId;
@@ -32,6 +33,7 @@ public final class OfficeDetailsData {
     return new OfficeDetailsData(
         id,
         name,
+        null,
         externalId,
         null,
         null,
@@ -48,6 +50,11 @@ public final class OfficeDetailsData {
 
   public String getName() {
     return name;
+  }
+
+  @JsonInclude(JsonInclude.Include.ALWAYS)
+  public String getFullName() {
+    return fullName;
   }
 
   public String getExternalId() {

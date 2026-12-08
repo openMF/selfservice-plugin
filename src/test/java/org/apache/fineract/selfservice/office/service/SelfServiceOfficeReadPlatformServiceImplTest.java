@@ -272,6 +272,30 @@ class SelfServiceOfficeReadPlatformServiceImplTest {
   }
 
   @Test
+  void retrieveOfficeFullNames_usesTheAuthenticatedOfficeHierarchy() throws Exception {
+    mockAuthenticatedUser();
+    when(jdbcTemplate.execute(any(ConnectionCallback.class))).thenReturn(true);
+    ResultSet row = mock(ResultSet.class);
+    when(row.getLong("office_id")).thenReturn(OFFICE_ID);
+    when(row.getString("full_name")).thenReturn("Oficina de Servicios Administrativos");
+    doAnswer(
+            invocation -> {
+              invocation.<RowCallbackHandler>getArgument(1).processRow(row);
+              return null;
+            })
+        .when(jdbcTemplate)
+        .query(
+            contains("WHERE o.hierarchy LIKE ? AND p.office_id IN (?)"),
+            any(RowCallbackHandler.class),
+            eq(HIERARCHY + "%"),
+            eq(OFFICE_ID));
+
+    assertEquals(
+        Map.of(OFFICE_ID, "Oficina de Servicios Administrativos"),
+        service.retrieveOfficeFullNames(List.of(OFFICE_ID)));
+  }
+
+  @Test
   void officeAddressAvailabilityIsTenantSpecificAndRetriesAfterMissingTable() {
     FineractPlatformTenant migratedTenant = mock(FineractPlatformTenant.class);
     when(migratedTenant.getTenantIdentifier()).thenReturn("migrated");
