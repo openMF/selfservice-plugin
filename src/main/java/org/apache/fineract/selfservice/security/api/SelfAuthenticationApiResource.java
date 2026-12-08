@@ -286,10 +286,9 @@ public class SelfAuthenticationApiResource {
             httpRequest,
             null);
 
+        // returnClientList only hides the list in the response; KYC and country still need it
         Collection<Long> clientList =
-            returnClientList
-                ? clientReadPlatformService.retrieveSelfServiceUserClients(userId)
-                : null;
+            clientReadPlatformService.retrieveSelfServiceUserClients(userId);
         Long clientId = getClientId(clientList);
         String country = officeAddressReadPlatformService.retrieveOfficeCountryByClientId(clientId);
 

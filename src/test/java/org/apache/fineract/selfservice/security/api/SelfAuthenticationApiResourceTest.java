@@ -9,8 +9,11 @@ package org.apache.fineract.selfservice.security.api;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -23,6 +26,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.Base64;
 import java.util.Collections;
+import java.util.List;
 import java.util.Set;
 import org.apache.fineract.infrastructure.core.exception.InvalidJsonException;
 import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidationException;
@@ -193,6 +197,45 @@ class SelfAuthenticationApiResourceTest {
     assertEquals(2, error.getErrors().size());
     assertEquals("username", error.getErrors().get(0).getParameterName());
     assertEquals("password", error.getErrors().get(1).getParameterName());
+  }
+
+  @Test
+  void authenticate_withoutClientList_stillUsesTheClientForKycAndCountry() {
+    String requestBody = "{\"username\":\"admin\", \"password\":\"pass\"}";
+
+    Authentication auth = mock(Authentication.class);
+    when(auth.isAuthenticated()).thenReturn(true);
+
+    AppSelfServiceUser principal = mock(AppSelfServiceUser.class);
+    Office office = mock(Office.class);
+    when(principal.getOffice()).thenReturn(office);
+    when(office.getId()).thenReturn(1L);
+    when(office.getName()).thenReturn("Head Office");
+    when(principal.getId()).thenReturn(100L);
+    when(principal.getRoles()).thenReturn(Set.of(mock(Role.class)));
+    when(auth.getPrincipal()).thenReturn(principal);
+    when(auth.getAuthorities()).thenReturn(Collections.emptyList());
+
+    when(daoAuthenticationProvider.authenticate(any(UsernamePasswordAuthenticationToken.class)))
+        .thenReturn(auth);
+    when(securityContext.doesPasswordHasToBeRenewed(principal)).thenReturn(false);
+    when(toApiJsonSerializer.serialize(any())).thenReturn("{}");
+    lenient()
+        .when(clientReadPlatformService.retrieveSelfServiceUserClients(100L))
+        .thenReturn(List.of(7L));
+    lenient()
+        .when(officeAddressReadPlatformService.retrieveOfficeCountryByClientId(7L))
+        .thenReturn("US");
+
+    resource.authenticate(requestBody, false, httpServletRequest);
+
+    verify(kycFeatureStatusReadService)
+        .getKycFeatureStatusOrOnboardingFallback(eq(7L), anyBoolean(), anyBoolean());
+    ArgumentCaptor<SelfServiceAuthenticatedUserData> captor =
+        ArgumentCaptor.forClass(SelfServiceAuthenticatedUserData.class);
+    verify(toApiJsonSerializer).serialize(captor.capture());
+    assertEquals("US", captor.getValue().getCountry());
+    assertNull(captor.getValue().getClients());
   }
 
   @Test
