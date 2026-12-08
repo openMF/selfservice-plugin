@@ -18,7 +18,7 @@ import org.apache.fineract.selfservice.config.SelfServiceRateLimitProperties;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Implementation of {@link SelfServiceAccessAuditService}.
@@ -34,6 +34,7 @@ public class SelfServiceAccessAuditServiceImpl implements SelfServiceAccessAudit
   private final SelfServiceAccessAuditRepository auditRepository;
   private final SelfServiceRateLimitProperties rateLimitProperties;
   private final TenantDetailsService tenantDetailsService;
+  private final TransactionTemplate transactionTemplate;
 
   // -------------------------------------------------------------------------
   // recordAccess
@@ -118,10 +119,7 @@ public class SelfServiceAccessAuditServiceImpl implements SelfServiceAccessAudit
    */
   @Scheduled(cron = "0 0 2 * * ?")
   public void purgeExpiredAuditRecords() {
-    final int retentionDays = rateLimitProperties.retentionDays(); // isolated lookup
-    final OffsetDateTime cutoff = OffsetDateTime.now().minusDays(retentionDays);
-
-    log.info("Starting access-audit purge (retention={} days, cutoff={})", retentionDays, cutoff);
+    log.info("Starting access-audit purge");
 
     List<FineractPlatformTenant> tenants;
     try {
@@ -134,7 +132,7 @@ public class SelfServiceAccessAuditServiceImpl implements SelfServiceAccessAudit
     for (FineractPlatformTenant tenant : tenants) {
       try {
         ThreadLocalContextUtil.setTenant(tenant);
-        purgeForCurrentTenant(cutoff, retentionDays);
+        purgeCurrentTenant();
       } catch (Exception e) {
         log.error(
             "Failed to purge access-audit records for tenant {}", tenant.getTenantIdentifier(), e);
@@ -147,21 +145,24 @@ public class SelfServiceAccessAuditServiceImpl implements SelfServiceAccessAudit
   }
 
   /**
-   * Performs the actual delete for the tenant currently set in ThreadLocalContextUtil. Runs in its
-   * own transaction.
+   * Deletes the old records of the tenant set in ThreadLocalContextUtil and returns how many were
+   * deleted. The retention days are read here, after the tenant is set, so each tenant's own
+   * setting is used. A @Transactional method called from the same class gets no transaction, so the
+   * delete runs inside the transaction template.
    */
-  @Transactional
-  protected void purgeForCurrentTenant(OffsetDateTime cutoff, int retentionDays) {
-    String tenantId = ThreadLocalContextUtil.getTenant().getTenantIdentifier();
+  int purgeCurrentTenant() {
+    final String tenantId = ThreadLocalContextUtil.getTenant().getTenantIdentifier();
+    final int retentionDays = rateLimitProperties.retentionDays();
+    final OffsetDateTime cutoff = DateUtils.getOffsetDateTimeOfTenant().minusDays(retentionDays);
+
+    final Integer deleted =
+        transactionTemplate.execute(status -> auditRepository.deleteCreatedBefore(cutoff));
+    final int removed = deleted == null ? 0 : deleted;
     log.info(
-        "Purging access audit records older than {} days for tenant {} (cutoff: {})",
+        "Access-audit purge: {} record(s) older than {} days deleted for tenant {}",
+        removed,
         retentionDays,
-        tenantId,
-        cutoff);
-
-    // Repository method returns void
-    auditRepository.deleteByCreatedAtBefore(cutoff);
-
-    log.info("Access-audit purge completed for tenant {}", tenantId);
+        tenantId);
+    return removed;
   }
 }
