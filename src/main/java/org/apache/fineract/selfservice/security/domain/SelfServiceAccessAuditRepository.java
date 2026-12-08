@@ -8,6 +8,7 @@ package org.apache.fineract.selfservice.security.domain;
 
 import java.time.OffsetDateTime;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -73,8 +74,10 @@ public interface SelfServiceAccessAuditRepository
       @Param("since") OffsetDateTime since);
 
   /**
-   * Deletes all audit records older than the specified date. Used by automated purge mechanisms to
-   * enforce retention policies.
+   * Deletes all audit records older than the specified date and returns how many were deleted. Used
+   * by the nightly purge, which must call it inside a transaction.
    */
-  void deleteByCreatedAtBefore(OffsetDateTime dateTime);
+  @Modifying(clearAutomatically = true, flushAutomatically = true)
+  @Query("DELETE FROM SelfServiceAccessAudit a WHERE a.createdAt < :cutoff")
+  int deleteCreatedBefore(@Param("cutoff") OffsetDateTime cutoff);
 }

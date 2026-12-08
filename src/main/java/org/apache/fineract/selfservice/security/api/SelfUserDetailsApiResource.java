@@ -26,6 +26,7 @@ import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.core.MediaType;
 import lombok.RequiredArgsConstructor;
 import org.apache.fineract.infrastructure.security.api.UserDetailsApiResource;
+import org.apache.fineract.infrastructure.security.data.AuthenticatedOauthUserData;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
@@ -57,7 +58,7 @@ public class SelfUserDetailsApiResource {
                         implementation =
                             SelfUserDetailsApiResourceSwagger.GetSelfUserDetailsResponse.class)))
   })
-  public String fetchAuthenticatedUserData() {
+  public AuthenticatedOauthUserData fetchAuthenticatedUserData() {
     return this.userDetailsApiResource.fetchAuthenticatedUserData();
   }
 }

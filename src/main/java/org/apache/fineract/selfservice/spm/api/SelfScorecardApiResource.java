@@ -35,7 +35,9 @@ import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidati
 import org.apache.fineract.selfservice.security.guard.SelfServiceOwnershipGuard;
 import org.apache.fineract.selfservice.security.service.PlatformSelfServiceSecurityContext;
 import org.apache.fineract.spm.api.ScorecardApiResource;
+import org.apache.fineract.spm.api.SpmApiResource;
 import org.apache.fineract.spm.data.ScorecardData;
+import org.apache.fineract.spm.exception.SurveyNotFoundException;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -48,6 +50,7 @@ public class SelfScorecardApiResource {
   private final PlatformSelfServiceSecurityContext context;
   private final ScorecardApiResource scorecardApiResource;
   private final SelfServiceOwnershipGuard selfServiceOwnershipGuard;
+  private final SpmApiResource spmApiResource;
 
   private static final String RESOURCE_NAME = "scorecard";
 
@@ -109,7 +112,19 @@ public class SelfScorecardApiResource {
     }
 
     validateAppSelfServiceUserClientsMapping(scorecardData.getClientId());
+    validateSurveyIsActive(surveyId);
     this.scorecardApiResource.createScorecard(surveyId, scorecardData);
+  }
+
+  // GET /v1/self/surveys lists only active surveys, but Fineract stores a scorecard for any
+  // survey id, including a deactivated or replaced one, so check it against the same list.
+  private void validateSurveyIsActive(final Long surveyId) {
+    final boolean active =
+        this.spmApiResource.fetchAllSurveys(true).stream()
+            .anyMatch(survey -> survey.getId().equals(surveyId));
+    if (!active) {
+      throw new SurveyNotFoundException(surveyId);
+    }
   }
 
   private void validateAppSelfServiceUserClientsMapping(final Long clientId) {

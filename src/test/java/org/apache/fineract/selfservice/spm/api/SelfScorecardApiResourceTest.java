@@ -15,14 +15,19 @@ import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
+import java.util.List;
 import org.apache.fineract.infrastructure.core.exception.InvalidJsonException;
 import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidationException;
 import org.apache.fineract.selfservice.security.exception.SelfServiceAccessDeniedException;
 import org.apache.fineract.selfservice.security.guard.SelfServiceOwnershipGuard;
 import org.apache.fineract.selfservice.security.service.PlatformSelfServiceSecurityContext;
 import org.apache.fineract.spm.api.ScorecardApiResource;
+import org.apache.fineract.spm.api.SpmApiResource;
 import org.apache.fineract.spm.data.ScorecardData;
+import org.apache.fineract.spm.data.SurveyData;
+import org.apache.fineract.spm.exception.SurveyNotFoundException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -36,6 +41,7 @@ class SelfScorecardApiResourceTest {
   @Mock private PlatformSelfServiceSecurityContext context;
   @Mock private ScorecardApiResource scorecardApiResource;
   @Mock private SelfServiceOwnershipGuard selfServiceOwnershipGuard;
+  @Mock private SpmApiResource spmApiResource;
 
   private SelfScorecardApiResource resource;
 
@@ -45,7 +51,12 @@ class SelfScorecardApiResourceTest {
   @BeforeEach
   void setUp() {
     resource =
-        new SelfScorecardApiResource(context, scorecardApiResource, selfServiceOwnershipGuard);
+        new SelfScorecardApiResource(
+            context, scorecardApiResource, selfServiceOwnershipGuard, spmApiResource);
+  }
+
+  private static SurveyData survey(final Long id) {
+    return new SurveyData(id, null, null, "S" + id, "Survey " + id, null, null, null, null);
   }
 
   private static ScorecardData scorecardWithClient(final Long clientId) {
@@ -55,6 +66,7 @@ class SelfScorecardApiResourceTest {
   @Test
   void createScorecard_withClientId_validatesOwnershipBeforeSaving() {
     ScorecardData data = scorecardWithClient(CLIENT_ID);
+    when(spmApiResource.fetchAllSurveys(true)).thenReturn(List.of(survey(SURVEY_ID)));
 
     resource.createScorecard(SURVEY_ID, data);
 
@@ -98,6 +110,19 @@ class SelfScorecardApiResourceTest {
     assertThrows(
         SelfServiceAccessDeniedException.class, () -> resource.createScorecard(SURVEY_ID, data));
 
+    verify(scorecardApiResource, never()).createScorecard(anyLong(), any(ScorecardData.class));
+  }
+
+  @Test
+  void createScorecard_inactiveSurvey_isNotFoundAndNotSaved() {
+    final Long inactiveSurveyId = 2L;
+    ScorecardData data = scorecardWithClient(CLIENT_ID);
+    when(spmApiResource.fetchAllSurveys(true)).thenReturn(List.of(survey(SURVEY_ID)));
+
+    assertThrows(
+        SurveyNotFoundException.class, () -> resource.createScorecard(inactiveSurveyId, data));
+
+    verify(selfServiceOwnershipGuard).validateClientOwnership(CLIENT_ID);
     verify(scorecardApiResource, never()).createScorecard(anyLong(), any(ScorecardData.class));
   }
 }

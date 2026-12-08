@@ -298,6 +298,34 @@ class SelfAccountTransferWritePlatformServiceImplTest {
   }
 
   @Test
+  void prepareAndQuote_rejectALoanAsTheSameBankDestinationBeforeAccountResolution() {
+    AccountTransferPrepareRequest request = prepareRequest(String.valueOf(SAVINGS_ID));
+    request.setToAccountType(1);
+
+    PlatformApiDataValidationException prepare =
+        assertThrows(
+            PlatformApiDataValidationException.class, () -> service.prepareTransfer(request));
+    PlatformApiDataValidationException quote =
+        assertThrows(
+            PlatformApiDataValidationException.class, () -> service.quoteTransfer(request));
+
+    assertEquals("validation.msg.accounttransfer.toAccountType.not.supported", errorCodes(prepare));
+    assertEquals("validation.msg.accounttransfer.toAccountType.not.supported", errorCodes(quote));
+    verifyNoInteractions(
+        savingsAccountAssembler, savingsAccountRepositoryWrapper, loanAssembler, quoteService);
+  }
+
+  @Test
+  void prepareTransfer_stillAcceptsASameBankRequestWithoutADestinationType() throws Exception {
+    SavingsAccount ownSavings = savingsAccount(SAVINGS_ID, ownClient, new BigDecimal("100.00"));
+    numericSourceAccount(SAVINGS_ID, ownSavings);
+    AccountTransferPrepareRequest request = prepareRequest(String.valueOf(SAVINGS_ID));
+    request.setToAccountType(null);
+
+    assertDoesNotThrow(() -> service.prepareTransfer(request));
+  }
+
+  @Test
   void prepareTransfer_reportsEveryInvalidFieldAtOnce() {
     AccountTransferPrepareRequest request = prepareRequest(null);
     request.setToAccount(null);
@@ -663,6 +691,56 @@ class SelfAccountTransferWritePlatformServiceImplTest {
     verify(registration).markConsumed();
     verify(sinpeExternalApiClient).transferToPhone(any());
     verify(applicationEventPublisher).publishEvent(any());
+  }
+
+  @Test
+  void confirmTransfer_sameBankToALoan_isRefusedBeforeTheOtpIsUsedAndNoMoneyMoves() {
+    SavingsAccount ownSavings = savingsAccount(SAVINGS_ID, ownClient, new BigDecimal("100.00"));
+    numericSourceAccount(SAVINGS_ID, ownSavings);
+    AccountTransferConfirmRequest request = confirmRequest("SAME_BANK");
+    request.setToAccount("1");
+    request.setToAccountType(1);
+
+    PlatformApiDataValidationException exception =
+        assertThrows(
+            PlatformApiDataValidationException.class,
+            () -> service.confirmTransfer(request, httpRequest));
+
+    assertEquals(
+        "validation.msg.accounttransfer.toAccountType.not.supported", errorCodes(exception));
+    verifyNoInteractions(
+        loanAssembler,
+        registrationRepository,
+        quoteService,
+        feeCollectionService,
+        accountTransfersWritePlatformService,
+        sameBankTransferAuditRepository,
+        selfServiceAccountTransferRepository,
+        applicationEventPublisher);
+  }
+
+  @Test
+  void confirmTransfer_pinAndSinpeDoNotDependOnTheDestinationAccountType() throws Exception {
+    // PIN and SINPE Movil send the money outside, so toAccountType is not used for them.
+    SelfServiceRegistration registration = ownSourceWithValidOtp();
+    when(sinpeExternalApiClient.transferToPhone(any())).thenReturn("<html>OK</html>");
+    AccountTransferConfirmRequest request = confirmRequest("SINPE_MOVIL");
+    request.setToAccountType(1);
+
+    service.confirmTransfer(request, httpRequest);
+
+    verify(registration).markConsumed();
+    verify(sinpeExternalApiClient).transferToPhone(any());
+
+    AccountTransferPrepareRequest pinRequest = prepareRequest(String.valueOf(SAVINGS_ID));
+    pinRequest.setTransferType("PIN");
+    pinRequest.setToAccountType(1);
+    when(pinExternalTransferService.getAccountInfo("DEST-IBAN"))
+        .thenThrow(new IllegalStateException("pin check reached"));
+
+    assertThrows(RuntimeException.class, () -> service.prepareTransfer(pinRequest));
+
+    verify(pinExternalTransferService).getAccountInfo("DEST-IBAN");
   }
 
   /** The caller owns the source account, the legacy OTP is valid and no fee is charged. */
@@ -1918,6 +1996,26 @@ class SelfAccountTransferWritePlatformServiceImplTest {
     verifyNoInteractions(pinExternalTransferService);
     verify(stepUpGuard, never()).requireIfProtected(any(), any(), any());
     verify(transferApprovalRepository, never()).decide(any(), any(), any(), any(), any());
+  }
+
+  @Test
+  void approveTransfer_sameBankToALoan_isRefusedBeforeTheApprovalOrOtpIsUsed() {
+    approverOtpProtected(true);
+    AccountTransferConfirmRequest request = confirmRequest("SAME_BANK");
+    request.setToAccountType(1);
+    approvalExists(approval(INITIATOR_ID, SelfServiceTransferApproval.Status.PENDING, request));
+    callerIsActiveSignatory(true);
+    initiatorCanStillTransfer();
+
+    PlatformApiDataValidationException ex =
+        assertThrows(
+            PlatformApiDataValidationException.class,
+            () -> service.approveTransfer(APPROVAL_ID, httpRequest));
+
+    assertEquals("validation.msg.accounttransfer.toAccountType.not.supported", errorCodes(ex));
+    verify(stepUpGuard, never()).requireIfProtected(any(), any(), any());
+    verify(transferApprovalRepository, never()).decide(any(), any(), any(), any(), any());
+    verifyNoInteractions(accountTransfersWritePlatformService);
   }
 
   @Test

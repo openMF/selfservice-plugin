@@ -114,6 +114,9 @@ import org.springframework.stereotype.Component;
 @Conditional(SelfServiceModuleIsEnabledCondition.class)
 public class SelfClientsApiResource {
 
+  /** Image entity type for clients, as in Fineract's {@code /{entity}/{entityId}/images} path. */
+  static final String CLIENT_IMAGE_ENTITY_TYPE = "clients";
+
   private static final Pattern RESIZABLE_IMAGE_FORMATS =
       Pattern.compile("^(gif|jpg|jpeg|png)$", Pattern.CASE_INSENSITIVE);
 
@@ -302,8 +305,7 @@ public class SelfClientsApiResource {
     this.context.validateHasReadPermission("CLIENTIMAGE");
     validateImageDimensions(maxWidth, maxHeight);
 
-    final var content =
-        imageReadPlatformService.retrieveImage(ClientApiConstants.clientEntityName, clientId);
+    final var content = imageReadPlatformService.retrieveImage(CLIENT_IMAGE_ENTITY_TYPE, clientId);
 
     final ContentDetectorContext detectorCtx =
         StringUtils.isNotBlank(content.getFileName()) ? detectSafely(content.getFileName()) : null;
@@ -588,7 +590,7 @@ public class SelfClientsApiResource {
         this.imageWritePlatformService.createImage(
             ImageCreateRequest.builder()
                 .entityId(clientId)
-                .entityType(ClientApiConstants.clientEntityName)
+                .entityType(CLIENT_IMAGE_ENTITY_TYPE)
                 .fileName(fileDetails.getFileName())
                 .size(fileSize)
                 .type(filePart.getMediaType().toString())
@@ -621,7 +623,7 @@ public class SelfClientsApiResource {
         this.imageWritePlatformService.createImage(
             ImageCreateRequest.builder()
                 .entityId(clientId)
-                .entityType(ClientApiConstants.clientEntityName)
+                .entityType(CLIENT_IMAGE_ENTITY_TYPE)
                 .fileName(UUID.randomUUID().toString() + ".jpg")
                 .size(size)
                 .type(contentType)
@@ -644,7 +646,7 @@ public class SelfClientsApiResource {
         this.imageWritePlatformService.deleteImage(
             ImageDeleteRequest.builder()
                 .entityId(clientId)
-                .entityType(ClientApiConstants.clientEntityName)
+                .entityType(CLIENT_IMAGE_ENTITY_TYPE)
                 .build());
     recordProfileImage(ActivityType.PROFILE_IMAGE_REMOVED, clientId);
     return deleted;

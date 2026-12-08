@@ -11,12 +11,15 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.math.BigDecimal;
@@ -24,6 +27,8 @@ import java.sql.ResultSet;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import org.apache.fineract.infrastructure.core.domain.FineractPlatformTenant;
+import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
 import org.apache.fineract.organisation.office.domain.Office;
 import org.apache.fineract.organisation.office.exception.OfficeNotFoundException;
 import org.apache.fineract.selfservice.office.data.OfficeDetailsData;
@@ -38,10 +43,10 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.EmptyResultDataAccessException;
+import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowCallbackHandler;
 import org.springframework.jdbc.core.RowMapper;
-import org.springframework.test.util.ReflectionTestUtils;
 
 @ExtendWith(MockitoExtension.class)
 class SelfServiceOfficeReadPlatformServiceImplTest {
@@ -182,7 +187,7 @@ class SelfServiceOfficeReadPlatformServiceImplTest {
   @Test
   void retrieveOfficeAddresses_singleRow_returnsAddressData() throws Exception {
     mockAuthenticatedUser();
-    ReflectionTestUtils.setField(service, "officeAddressTableAvailable", true);
+    when(jdbcTemplate.execute(any(ConnectionCallback.class))).thenReturn(true);
 
     ResultSet resultSet = mock(ResultSet.class);
     when(resultSet.getLong("office_id")).thenReturn(OFFICE_ID);
@@ -203,7 +208,41 @@ class SelfServiceOfficeReadPlatformServiceImplTest {
 
     Map<Long, SelfOfficeAddressData> result = service.retrieveOfficeAddresses(List.of(OFFICE_ID));
 
-    assertNotNull(result.get(OFFICE_ID));
+    assertEquals("NY", result.get(OFFICE_ID).getState());
+    assertEquals("USA", result.get(OFFICE_ID).getCountry());
+  }
+
+  @Test
+  void retrieveOfficeSchedule_outsideHierarchy_throws() {
+    mockOfficeNotInHierarchy();
+
+    assertThrows(OfficeNotFoundException.class, () -> service.retrieveOfficeSchedule(OFFICE_ID));
+  }
+
+  @Test
+  void retrieveOfficeGeolocation_withoutOfficePinUsesActiveAddress() {
+    mockOfficeExistsInHierarchy();
+    when(jdbcTemplate.execute(any(ConnectionCallback.class))).thenReturn(true);
+    when(jdbcTemplate.queryForObject(
+            contains("FROM m_selfservice_office_geolocation"),
+            any(RowMapper.class),
+            eq(OFFICE_ID),
+            anyString()))
+        .thenThrow(new EmptyResultDataAccessException(1));
+    BigDecimal latitude = new BigDecimal("19.43");
+    BigDecimal longitude = new BigDecimal("-99.13");
+    when(jdbcTemplate.queryForObject(
+            contains("FROM m_office_address"), any(RowMapper.class), eq(OFFICE_ID), anyString()))
+        .thenReturn(
+            new SelfOfficeAddressData(
+                null, null, null, null, null, null, null, null, null, null, null, latitude,
+                longitude));
+
+    OfficeGeolocationData result = service.retrieveOfficeGeolocation(OFFICE_ID);
+
+    assertEquals(latitude, result.getLatitude());
+    assertEquals(longitude, result.getLongitude());
+    assertEquals(OfficeGeolocationData.Source.OFFICE_ADDRESS, result.getSource());
   }
 
   @Test
@@ -233,8 +272,51 @@ class SelfServiceOfficeReadPlatformServiceImplTest {
   }
 
   @Test
-  void isOfficeAddressTableAvailable_defaultFalse() {
-    boolean result = service.isOfficeAddressTableAvailable();
-    assertFalse(result);
+  void retrieveOfficeFullNames_usesTheAuthenticatedOfficeHierarchy() throws Exception {
+    mockAuthenticatedUser();
+    when(jdbcTemplate.execute(any(ConnectionCallback.class))).thenReturn(true);
+    ResultSet row = mock(ResultSet.class);
+    when(row.getLong("office_id")).thenReturn(OFFICE_ID);
+    when(row.getString("full_name")).thenReturn("Oficina de Servicios Administrativos");
+    doAnswer(
+            invocation -> {
+              invocation.<RowCallbackHandler>getArgument(1).processRow(row);
+              return null;
+            })
+        .when(jdbcTemplate)
+        .query(
+            contains("WHERE o.hierarchy LIKE ? AND p.office_id IN (?)"),
+            any(RowCallbackHandler.class),
+            eq(HIERARCHY + "%"),
+            eq(OFFICE_ID));
+
+    assertEquals(
+        Map.of(OFFICE_ID, "Oficina de Servicios Administrativos"),
+        service.retrieveOfficeFullNames(List.of(OFFICE_ID)));
+  }
+
+  @Test
+  void officeAddressAvailabilityIsTenantSpecificAndRetriesAfterMissingTable() {
+    FineractPlatformTenant migratedTenant = mock(FineractPlatformTenant.class);
+    when(migratedTenant.getTenantIdentifier()).thenReturn("migrated");
+    FineractPlatformTenant otherTenant = mock(FineractPlatformTenant.class);
+    when(otherTenant.getTenantIdentifier()).thenReturn("other");
+    when(jdbcTemplate.execute(any(ConnectionCallback.class))).thenReturn(false, true, false);
+
+    try {
+      ThreadLocalContextUtil.setTenant(migratedTenant);
+      assertFalse(service.isOfficeAddressTableAvailable());
+      assertTrue(service.isOfficeAddressTableAvailable());
+
+      ThreadLocalContextUtil.setTenant(otherTenant);
+      assertFalse(service.isOfficeAddressTableAvailable());
+
+      ThreadLocalContextUtil.setTenant(migratedTenant);
+      assertTrue(service.isOfficeAddressTableAvailable());
+    } finally {
+      ThreadLocalContextUtil.clearTenant();
+    }
+
+    verify(jdbcTemplate, times(3)).execute(any(ConnectionCallback.class));
   }
 }

@@ -34,8 +34,27 @@ public class SelfServiceRateLimitProperties {
     return getIntProperty("windowMinutes", 15);
   }
 
+  /**
+   * How long access audit records are kept. Each tenant can set its own value in
+   * c_external_service_properties; if it is not set, 5 years is used. Only the nightly purge uses
+   * it, so a failed read or a bad value is not hidden: the purge then skips the tenant instead of
+   * deleting with the default.
+   */
   public int retentionDays() {
-    return getIntProperty("retentionDays", 30);
+    ExternalServiceConfigurationData config =
+        externalServiceConfigurationService.getConfiguration(SERVICE_NAME);
+    String value =
+        config == null || config.getProperties() == null
+            ? null
+            : config.getProperties().get("retentionDays");
+    if (value == null) {
+      return 1825;
+    }
+    int days = Integer.parseInt(value.trim());
+    if (days <= 0) {
+      throw new IllegalStateException("retentionDays must be greater than 0 but was " + days);
+    }
+    return days;
   }
 
   /**
