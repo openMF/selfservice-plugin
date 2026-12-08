@@ -23,11 +23,11 @@
 
   <properties>
     <java.version>25</java.version>
-    <fineract.version>0.0.1748-ae8cc63</fineract.version>
-    <!-- Pin the compatible Fineract build fdf408dd1e for integration tests.
-         Newer builds changed the return type of ThreadLocalContextUtil.getBusinessDates().
-         Update this digest with fineract.version when upgrading Fineract. -->
-    <fineract.it.image>apache/fineract@sha256:70a2fadac8626389939c3df01586e5e69e92cb7e5cb022c7e7de92b9d44ae19e</fineract.it.image>
+    <fineract.version>0.0.1853-424eb22</fineract.version>
+    <!-- Integration tests run the openMF/fineract image built from the same commit as
+         fineract.version (424eb22). openmf/fineract only publishes a moving "latest" tag,
+         so pin its digest. Update this digest with fineract.version when upgrading Fineract. -->
+    <fineract.it.image>openmf/fineract@sha256:d5cb40797b82157628eff6616017484d2e62824a3c3e1d3b70cb1c67a6215fe5</fineract.it.image>
     <mifos.version>1.16.0-SNAPSHOT</mifos.version>
     <eclipselink.version>5.0.1</eclipselink.version>
     <truth.version>1.4.5</truth.version>    

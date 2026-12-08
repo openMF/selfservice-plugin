@@ -15,6 +15,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anySet;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -26,6 +27,7 @@ import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 import org.apache.fineract.infrastructure.core.api.ApiRequestParameterHelper;
+import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidationException;
 import org.apache.fineract.infrastructure.core.serialization.ApiRequestJsonSerializationSettings;
 import org.apache.fineract.infrastructure.core.serialization.DefaultToApiJsonSerializer;
 import org.apache.fineract.infrastructure.core.service.SearchParameters;
@@ -34,6 +36,8 @@ import org.apache.fineract.infrastructure.security.service.SqlValidator;
 import org.apache.fineract.organisation.office.data.OfficeData;
 import org.apache.fineract.organisation.office.exception.OfficeNotFoundException;
 import org.apache.fineract.organisation.office.service.OfficeReadPlatformService;
+import org.apache.fineract.selfservice.office.data.NearestOfficeData;
+import org.apache.fineract.selfservice.office.data.NearestOfficeSearch;
 import org.apache.fineract.selfservice.office.data.OfficeDetailsData;
 import org.apache.fineract.selfservice.office.data.OfficeGeolocationData;
 import org.apache.fineract.selfservice.office.data.OfficeServiceData;
@@ -43,8 +47,10 @@ import org.apache.fineract.useradministration.domain.AppUser;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.mock.env.MockEnvironment;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -58,6 +64,8 @@ class SelfOfficesApiResourceTest {
   @Mock private ApiRequestParameterHelper apiRequestParameterHelper;
   @Mock private SqlValidator sqlValidator;
   @Mock private SelfServiceOfficeReadPlatformService selfServiceOfficeReadPlatformService;
+
+  private final MockEnvironment environment = new MockEnvironment();
 
   private SelfOfficesApiResource resource;
 
@@ -73,7 +81,8 @@ class SelfOfficesApiResourceTest {
             toApiJsonSerializer,
             apiRequestParameterHelper,
             sqlValidator,
-            selfServiceOfficeReadPlatformService);
+            selfServiceOfficeReadPlatformService,
+            environment);
   }
 
   private void mockAuthenticatedUserWithPermission() {
@@ -229,5 +238,75 @@ class SelfOfficesApiResourceTest {
 
     verify(selfServiceOfficeReadPlatformService).retrieveOfficeAddresses(List.of(OFFICE_ID));
     verify(selfServiceOfficeReadPlatformService).retrieveOfficeGeolocations(List.of(OFFICE_ID));
+  }
+
+  private String nearest(String latitude, String longitude, String limit, String fields) {
+    return resource.retrieveNearestOffices(
+        latitude, longitude, limit, null, null, null, null, null, null, null, fields);
+  }
+
+  @Test
+  void retrieveNearestOffices_checksReadPermissionBeforeSearching() {
+    AppUser user = mock(AppUser.class);
+    when(context.authenticatedUser()).thenReturn(user);
+    doThrow(new IllegalStateException("denied")).when(user).validateHasReadPermission("OFFICE");
+
+    assertThrows(IllegalStateException.class, () -> nearest("19.4", "-99.1", null, null));
+    verify(selfServiceOfficeReadPlatformService, never()).retrieveNearestOffices(any());
+  }
+
+  @Test
+  void retrieveNearestOffices_passesValidatedSearchAndWritesOpenNowEvenWhenNull() {
+    mockAuthenticatedUserWithPermission();
+    when(selfServiceOfficeReadPlatformService.retrieveNearestOffices(any()))
+        .thenReturn(
+            List.of(
+                new NearestOfficeData(
+                    2L,
+                    "Downtown",
+                    "BR-001",
+                    1L,
+                    "Head Office",
+                    1240,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null)));
+
+    JsonNode offices = new ObjectMapper().readTree(nearest("19.4", "-99.1", "3", "address"));
+
+    ArgumentCaptor<NearestOfficeSearch> search = ArgumentCaptor.forClass(NearestOfficeSearch.class);
+    verify(selfServiceOfficeReadPlatformService).retrieveNearestOffices(search.capture());
+    assertEquals(19.4, search.getValue().latitude());
+    assertEquals(-99.1, search.getValue().longitude());
+    assertEquals(3, search.getValue().limit());
+    assertTrue(search.getValue().includes(NearestOfficeSearch.Section.ADDRESS));
+    assertFalse(search.getValue().includes(NearestOfficeSearch.Section.SERVICES));
+
+    assertEquals(1, offices.size());
+    assertEquals(1240, offices.get(0).get("distanceMeters").asLong());
+    assertTrue(offices.get(0).has("openNow"));
+    assertTrue(offices.get(0).get("openNow").isNull());
+    assertFalse(offices.get(0).has("address"));
+  }
+
+  @Test
+  void retrieveNearestOffices_limitAboveConfiguredMaximum_isRejected() {
+    mockAuthenticatedUserWithPermission();
+    environment.setProperty(SelfOfficesApiResource.NEAREST_MAX_LIMIT_PROPERTY, "8");
+
+    assertThrows(
+        PlatformApiDataValidationException.class, () -> nearest("19.4", "-99.1", "9", null));
+    verify(selfServiceOfficeReadPlatformService, never()).retrieveNearestOffices(any());
+  }
+
+  @Test
+  void retrieveNearestOffices_limitWithinConfiguredMaximum_isAccepted() {
+    mockAuthenticatedUserWithPermission();
+    environment.setProperty(SelfOfficesApiResource.NEAREST_MAX_LIMIT_PROPERTY, "8");
+    when(selfServiceOfficeReadPlatformService.retrieveNearestOffices(any())).thenReturn(List.of());
+
+    assertEquals("[]", nearest("19.4", "-99.1", "8", null));
   }
 }

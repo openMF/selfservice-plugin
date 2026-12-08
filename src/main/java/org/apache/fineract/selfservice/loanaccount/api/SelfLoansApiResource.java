@@ -39,6 +39,7 @@ import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.UriInfo;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -54,6 +55,7 @@ import org.apache.fineract.portfolio.loanaccount.api.LoanApiConstants;
 import org.apache.fineract.portfolio.loanaccount.api.LoanChargesApiResource;
 import org.apache.fineract.portfolio.loanaccount.api.LoanTransactionsApiResource;
 import org.apache.fineract.portfolio.loanaccount.api.LoansApiResource;
+import org.apache.fineract.portfolio.loanaccount.data.LoanChargeData;
 import org.apache.fineract.portfolio.loanaccount.domain.LoanRepositoryWrapper;
 import org.apache.fineract.portfolio.loanaccount.exception.LoanTemplateTypeRequiredException;
 import org.apache.fineract.portfolio.loanaccount.exception.NotSupportedLoanTemplateTypeException;
@@ -189,13 +191,11 @@ public class SelfLoansApiResource {
   @Operation(
       summary = "List Loan Charges",
       description =
-          "Lists loan Charges\n\n"
-              + "Example Requests:\n"
+          "Lists loan Charges. The fields parameter is not applied; the full charges are"
+              + " returned.\n\n"
+              + "Example Request:\n"
               + "\n"
-              + "self/loans/1/charges\n"
-              + "\n"
-              + "\n"
-              + "self/loans/1/charges?fields=name,amountOrPercentage")
+              + "self/loans/1/charges")
   @ApiResponses({
     @ApiResponse(
         responseCode = "200",
@@ -210,7 +210,7 @@ public class SelfLoansApiResource {
                                     SelfLoansApiResourceSwagger.GetSelfLoansLoanIdChargesResponse
                                         .class))))
   })
-  public String retrieveAllLoanCharges(
+  public Collection<LoanChargeData> retrieveAllLoanCharges(
       @PathParam("loanId") @Parameter(description = "loanId") final Long loanId,
       @Context final UriInfo uriInfo) {
 
@@ -226,13 +226,11 @@ public class SelfLoansApiResource {
   @Operation(
       summary = "Retrieve a Loan Charge",
       description =
-          "Retrieves a Loan Charge\n\n"
-              + "Example Requests:\n"
+          "Retrieves a Loan Charge. The fields parameter is not applied; the full charge is"
+              + " returned.\n\n"
+              + "Example Request:\n"
               + "\n"
-              + "self/loans/1/charges/1\n"
-              + "\n"
-              + "\n"
-              + "self/loans/1/charges/1?fields=name,amountOrPercentage")
+              + "self/loans/1/charges/1")
   @ApiResponses({
     @ApiResponse(
         responseCode = "200",
@@ -244,7 +242,7 @@ public class SelfLoansApiResource {
                         implementation =
                             SelfLoansApiResourceSwagger.GetSelfLoansLoanIdChargesResponse.class)))
   })
-  public String retrieveLoanCharge(
+  public LoanChargeData retrieveLoanCharge(
       @PathParam("loanId") @Parameter(description = "loanId") final Long loanId,
       @PathParam("chargeId") @Parameter(description = "chargeId") final Long loanChargeId,
       @Context final UriInfo uriInfo) {

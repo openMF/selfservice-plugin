@@ -6,21 +6,29 @@
  */
 package org.apache.fineract.selfservice.office.service;
 
+import java.math.BigDecimal;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import lombok.RequiredArgsConstructor;
+import java.util.function.Supplier;
 import org.apache.fineract.infrastructure.core.domain.FineractPlatformTenant;
+import org.apache.fineract.infrastructure.core.service.DateUtils;
 import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
 import org.apache.fineract.organisation.office.exception.OfficeNotFoundException;
+import org.apache.fineract.selfservice.office.data.NearestOfficeData;
+import org.apache.fineract.selfservice.office.data.NearestOfficeSearch;
 import org.apache.fineract.selfservice.office.data.OfficeDetailsData;
 import org.apache.fineract.selfservice.office.data.OfficeGeolocationData;
 import org.apache.fineract.selfservice.office.data.OfficeServiceData;
@@ -39,13 +47,28 @@ import org.springframework.transaction.annotation.Transactional;
  * JDBC-backed implementation of {@link SelfServiceOfficeReadPlatformService} that enforces
  * hierarchy-based security scoping on every query.
  */
-@RequiredArgsConstructor
 @Transactional(readOnly = true)
 public class SelfServiceOfficeReadPlatformServiceImpl
     implements SelfServiceOfficeReadPlatformService {
 
   private final JdbcTemplate jdbcTemplate;
   private final PlatformSelfServiceSecurityContext context;
+  private final Supplier<LocalDateTime> tenantNow;
+
+  public SelfServiceOfficeReadPlatformServiceImpl(
+      final JdbcTemplate jdbcTemplate, final PlatformSelfServiceSecurityContext context) {
+    this(jdbcTemplate, context, DateUtils::getLocalDateTimeOfTenant);
+  }
+
+  /** Lets tests fix the tenant's local time used for opening hours. */
+  SelfServiceOfficeReadPlatformServiceImpl(
+      final JdbcTemplate jdbcTemplate,
+      final PlatformSelfServiceSecurityContext context,
+      final Supplier<LocalDateTime> tenantNow) {
+    this.jdbcTemplate = jdbcTemplate;
+    this.context = context;
+    this.tenantNow = tenantNow;
+  }
 
   private static final String ADDRESS_COLUMNS =
       "a.street, a.postal_code, a.city, sp.code_value AS state_province,"
@@ -62,6 +85,13 @@ public class SelfServiceOfficeReadPlatformServiceImpl
           + " LEFT JOIN m_code_value atype ON oa.address_type_id = atype.id";
 
   private static final DateTimeFormatter OFFICE_TIME_FORMAT = DateTimeFormatter.ofPattern("HH:mm");
+
+  private static final String WORKING_HOURS_TABLE = "m_selfservice_office_working_hours";
+
+  private static final String WEEKDAY_RANK =
+      "CASE wh.weekday WHEN 'MONDAY' THEN 1 WHEN 'TUESDAY' THEN 2 WHEN 'WEDNESDAY' THEN 3"
+          + " WHEN 'THURSDAY' THEN 4 WHEN 'FRIDAY' THEN 5 WHEN 'SATURDAY' THEN 6"
+          + " WHEN 'SUNDAY' THEN 7 END";
 
   // Cache only tables already found so migrations can make a previously absent table available.
   private final Set<String> tenantsWithOfficeAddress = ConcurrentHashMap.newKeySet();
@@ -174,25 +204,27 @@ public class SelfServiceOfficeReadPlatformServiceImpl
   }
 
   private SelfOfficeWorkingHoursData readSchedule(Long officeId, String hierarchy) {
-    if (!isTableAvailable("m_selfservice_office_working_hours", tenantsWithWorkingHours)) {
+    if (!isTableAvailable(WORKING_HOURS_TABLE, tenantsWithWorkingHours)) {
       return new SelfOfficeWorkingHoursData(officeId, List.of());
     }
     final List<SelfOfficeWorkingHoursData.Day> days =
         jdbcTemplate.query(
             "SELECT wh.weekday, wh.enabled, wh.opening_time, wh.closing_time FROM"
                 + " m_selfservice_office_working_hours wh JOIN m_office o ON wh.office_id = o.id"
-                + " WHERE wh.office_id = ? AND o.hierarchy LIKE ? ORDER BY CASE wh.weekday WHEN"
-                + " 'MONDAY' THEN 1 WHEN 'TUESDAY' THEN 2 WHEN 'WEDNESDAY' THEN 3 WHEN 'THURSDAY'"
-                + " THEN 4 WHEN 'FRIDAY' THEN 5 WHEN 'SATURDAY' THEN 6 WHEN 'SUNDAY' THEN 7 END",
-            (rs, rowNum) ->
-                new SelfOfficeWorkingHoursData.Day(
-                    rs.getString("weekday"),
-                    rs.getBoolean("enabled"),
-                    formatTime(rs.getObject("opening_time", LocalTime.class)),
-                    formatTime(rs.getObject("closing_time", LocalTime.class))),
+                + " WHERE wh.office_id = ? AND o.hierarchy LIKE ? ORDER BY "
+                + WEEKDAY_RANK,
+            (rs, rowNum) -> mapDay(rs),
             officeId,
             hierarchy);
     return new SelfOfficeWorkingHoursData(officeId, days);
+  }
+
+  private static SelfOfficeWorkingHoursData.Day mapDay(ResultSet rs) throws SQLException {
+    return new SelfOfficeWorkingHoursData.Day(
+        rs.getString("weekday"),
+        rs.getBoolean("enabled"),
+        formatTime(rs.getObject("opening_time", LocalTime.class)),
+        formatTime(rs.getObject("closing_time", LocalTime.class)));
   }
 
   private static String formatTime(LocalTime time) {
@@ -371,6 +403,195 @@ public class SelfServiceOfficeReadPlatformServiceImpl
             });
     return geolocations;
   }
+
+  /** {@inheritDoc} */
+  @Override
+  public List<NearestOfficeData> retrieveNearestOffices(final NearestOfficeSearch search) {
+    final String hierarchy = getHierarchySearchString();
+    final boolean addressTableAvailable = isOfficeAddressTableAvailable();
+    if (!addressTableAvailable && (search.city() != null || search.state() != null)) {
+      return List.of();
+    }
+
+    final NearestOfficeQuery query =
+        NearestOfficeQuery.build(search, hierarchy, addressTableAvailable);
+    final Double radiusMeters = search.radiusKm() == null ? null : search.radiusKm() * 1000;
+    final List<RankedOffice> ranked =
+        jdbcTemplate
+            .query(query.sql(), (rs, rowNum) -> mapCandidate(rs), query.args().toArray())
+            .stream()
+            .filter(candidate -> candidate != null)
+            .map(
+                candidate ->
+                    new RankedOffice(
+                        candidate,
+                        GeoDistance.meters(
+                            search.latitude(),
+                            search.longitude(),
+                            candidate.latitude().doubleValue(),
+                            candidate.longitude().doubleValue())))
+            .filter(office -> radiusMeters == null || office.distanceMeters() <= radiusMeters)
+            .sorted(
+                Comparator.comparingDouble(RankedOffice::distanceMeters)
+                    .thenComparing(office -> office.candidate().id()))
+            .toList();
+
+    // Opening hours must filter before the limit; otherwise only the results need a schedule.
+    final boolean scheduleTableAvailable =
+        isTableAvailable(WORKING_HOURS_TABLE, tenantsWithWorkingHours);
+    final LocalDateTime now = tenantNow.get();
+    final List<RankedOffice> results;
+    final Map<Long, List<SelfOfficeWorkingHoursData.Day>> schedules;
+    if (search.openNow()) {
+      schedules = scheduleTableAvailable ? readSchedules(officeIds(ranked), hierarchy) : Map.of();
+      results =
+          ranked.stream()
+              .filter(
+                  office ->
+                      Boolean.TRUE.equals(
+                          OfficeOpeningHours.isOpen(schedules.get(office.candidate().id()), now)))
+              .limit(search.limit())
+              .toList();
+    } else {
+      results = ranked.stream().limit(search.limit()).toList();
+      schedules = scheduleTableAvailable ? readSchedules(officeIds(results), hierarchy) : Map.of();
+    }
+
+    final List<Long> resultIds = officeIds(results);
+    final Map<Long, SelfOfficeAddressData> addresses =
+        search.includes(NearestOfficeSearch.Section.ADDRESS)
+            ? retrieveOfficeAddresses(resultIds)
+            : Map.of();
+    final Map<Long, List<OfficeServiceData>> services =
+        search.includes(NearestOfficeSearch.Section.SERVICES)
+            ? readServices(resultIds, hierarchy)
+            : Map.of();
+
+    final List<NearestOfficeData> offices = new ArrayList<>(results.size());
+    for (RankedOffice office : results) {
+      final Candidate candidate = office.candidate();
+      final List<SelfOfficeWorkingHoursData.Day> days =
+          schedules.getOrDefault(candidate.id(), List.of());
+      offices.add(
+          new NearestOfficeData(
+              candidate.id(),
+              candidate.name(),
+              candidate.externalId(),
+              candidate.parentId(),
+              candidate.parentName(),
+              Math.round(office.distanceMeters()),
+              OfficeOpeningHours.isOpen(days, now),
+              search.includes(NearestOfficeSearch.Section.ADDRESS)
+                  ? addresses.getOrDefault(candidate.id(), SelfOfficeAddressData.EMPTY)
+                  : null,
+              search.includes(NearestOfficeSearch.Section.GEOLOCATION)
+                  ? new OfficeGeolocationData(
+                      candidate.latitude(), candidate.longitude(), candidate.source())
+                  : null,
+              search.includes(NearestOfficeSearch.Section.SCHEDULE)
+                  ? new SelfOfficeWorkingHoursData(candidate.id(), days)
+                  : null,
+              search.includes(NearestOfficeSearch.Section.SERVICES)
+                  ? services.getOrDefault(candidate.id(), List.of())
+                  : null));
+    }
+    return offices;
+  }
+
+  /** Maps a candidate row, preferring the office pin over the address coordinates. */
+  private static Candidate mapCandidate(ResultSet rs) throws SQLException {
+    final boolean pinned = rs.getObject("pin_office_id") != null;
+    final BigDecimal latitude = rs.getBigDecimal(pinned ? "pin_latitude" : "address_latitude");
+    final BigDecimal longitude = rs.getBigDecimal(pinned ? "pin_longitude" : "address_longitude");
+    if (latitude == null || longitude == null) {
+      return null;
+    }
+    return new Candidate(
+        rs.getLong("id"),
+        rs.getString("name"),
+        rs.getString("external_id"),
+        rs.getObject("parent_id", Long.class),
+        rs.getString("parent_name"),
+        latitude,
+        longitude,
+        pinned
+            ? OfficeGeolocationData.Source.OFFICE_GEOLOCATION
+            : OfficeGeolocationData.Source.OFFICE_ADDRESS);
+  }
+
+  private Map<Long, List<SelfOfficeWorkingHoursData.Day>> readSchedules(
+      List<Long> officeIds, String hierarchy) {
+    final Map<Long, List<SelfOfficeWorkingHoursData.Day>> schedules = new HashMap<>();
+    if (officeIds.isEmpty()) {
+      return schedules;
+    }
+    jdbcTemplate.query(
+        "SELECT wh.office_id, wh.weekday, wh.enabled, wh.opening_time, wh.closing_time FROM "
+            + WORKING_HOURS_TABLE
+            + " wh JOIN m_office o ON wh.office_id = o.id WHERE o.hierarchy LIKE ?"
+            + " AND wh.office_id IN ("
+            + placeholders(officeIds.size())
+            + ") ORDER BY wh.office_id, "
+            + WEEKDAY_RANK,
+        (RowCallbackHandler)
+            rs ->
+                schedules
+                    .computeIfAbsent(rs.getLong("office_id"), id -> new ArrayList<>())
+                    .add(mapDay(rs)),
+        withHierarchyFirst(hierarchy, officeIds));
+    return schedules;
+  }
+
+  private Map<Long, List<OfficeServiceData>> readServices(List<Long> officeIds, String hierarchy) {
+    final Map<Long, List<OfficeServiceData>> services = new LinkedHashMap<>();
+    if (officeIds.isEmpty()) {
+      return services;
+    }
+    final OfficeServiceRowMapper mapper = new OfficeServiceRowMapper();
+    jdbcTemplate.query(
+        "SELECT s.office_id, s.id, s.service_name, s.service_external_id, s.working_hours"
+            + " FROM m_selfservice_office_service s JOIN m_office o ON s.office_id = o.id"
+            + " WHERE o.hierarchy LIKE ? AND s.office_id IN ("
+            + placeholders(officeIds.size())
+            + ") ORDER BY s.office_id, s.id",
+        (RowCallbackHandler)
+            rs ->
+                services
+                    .computeIfAbsent(rs.getLong("office_id"), id -> new ArrayList<>())
+                    .add(mapper.mapRow(rs, 0)),
+        withHierarchyFirst(hierarchy, officeIds));
+    return services;
+  }
+
+  private static String placeholders(int count) {
+    return String.join(",", Collections.nCopies(count, "?"));
+  }
+
+  private static Object[] withHierarchyFirst(String hierarchy, List<Long> officeIds) {
+    final Object[] args = new Object[officeIds.size() + 1];
+    args[0] = hierarchy;
+    for (int i = 0; i < officeIds.size(); i++) {
+      args[i + 1] = officeIds.get(i);
+    }
+    return args;
+  }
+
+  private static List<Long> officeIds(List<RankedOffice> offices) {
+    return offices.stream().map(office -> office.candidate().id()).toList();
+  }
+
+  /** An office with coordinates that passed the SQL filters. */
+  private record Candidate(
+      long id,
+      String name,
+      String externalId,
+      Long parentId,
+      String parentName,
+      BigDecimal latitude,
+      BigDecimal longitude,
+      OfficeGeolocationData.Source source) {}
+
+  private record RankedOffice(Candidate candidate, double distanceMeters) {}
 
   private static final class OfficeServiceRowMapper implements RowMapper<OfficeServiceData> {
 
