@@ -34,6 +34,7 @@ import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
 import org.apache.fineract.portfolio.products.data.ProductData;
 import org.apache.fineract.portfolio.products.service.ShareProductReadPlatformService;
 import org.apache.fineract.portfolio.shareproducts.data.ShareProductData;
+import org.apache.fineract.selfservice.products.service.SelfShareProductAvailability;
 import org.apache.fineract.selfservice.security.service.PlatformSelfServiceSecurityContext;
 import org.apache.fineract.useradministration.exception.UnAuthenticatedUserException;
 import org.junit.jupiter.api.AfterEach;
@@ -77,7 +78,7 @@ class SelfShareProductsApiResourceTest {
             shareProductReadPlatformService,
             toApiJsonSerializer,
             apiRequestParameterHelper,
-            jdbcTemplate);
+            new SelfShareProductAvailability(jdbcTemplate));
 
     Mockito.lenient().when(uriInfo.getQueryParameters()).thenReturn(new MultivaluedHashMap<>());
 
