@@ -24,10 +24,10 @@
   <properties>
     <java.version>25</java.version>
     <fineract.version>0.0.1748-ae8cc63</fineract.version>
-    <!-- IT container image. Must be compatible with fineract.version above:
-         the plugin's classes (e.g. ChargeReadService) must exist in the image's /app/libs.
-         Bump both together when upgrading Fineract. -->
-    <fineract.it.image>apache/fineract:develop</fineract.it.image>
+    <!-- Pin the compatible Fineract build fdf408dd1e for integration tests.
+         Newer builds changed the return type of ThreadLocalContextUtil.getBusinessDates().
+         Update this digest with fineract.version when upgrading Fineract. -->
+    <fineract.it.image>apache/fineract@sha256:70a2fadac8626389939c3df01586e5e69e92cb7e5cb022c7e7de92b9d44ae19e</fineract.it.image>
     <mifos.version>1.16.0-SNAPSHOT</mifos.version>
     <eclipselink.version>5.0.1</eclipselink.version>
     <truth.version>1.4.5</truth.version>    

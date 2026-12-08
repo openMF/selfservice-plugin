@@ -13,6 +13,7 @@ import org.apache.fineract.selfservice.office.data.OfficeDetailsData;
 import org.apache.fineract.selfservice.office.data.OfficeGeolocationData;
 import org.apache.fineract.selfservice.office.data.OfficeServiceData;
 import org.apache.fineract.selfservice.office.data.SelfOfficeAddressData;
+import org.apache.fineract.selfservice.office.data.SelfOfficeWorkingHoursData;
 
 /**
  * Read-only service for retrieving office information scoped to the authenticated self-service
@@ -21,13 +22,16 @@ import org.apache.fineract.selfservice.office.data.SelfOfficeAddressData;
 public interface SelfServiceOfficeReadPlatformService {
 
   /**
-   * Retrieves the id, name, and external id of the given office.
+   * Retrieves the full profile of the given office.
    *
    * @param officeId the office identifier
    * @return the office details
    * @throws OfficeNotFoundException if the office does not exist within the user's hierarchy
    */
   OfficeDetailsData retrieveOfficeDetails(final Long officeId);
+
+  /** Retrieves the weekly schedule for the office within the user's hierarchy. */
+  SelfOfficeWorkingHoursData retrieveOfficeSchedule(final Long officeId);
 
   /**
    * Retrieves the list of services offered by the given office.

@@ -9,6 +9,8 @@ package org.apache.fineract.selfservice.office.api;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.time.LocalDate;
 import java.util.Collection;
+import org.apache.fineract.selfservice.office.data.OfficeGeolocationData;
+import org.apache.fineract.selfservice.office.data.SelfOfficeWorkingHoursData;
 
 /** Created by sanyam on 14/8/17. */
 final class SelfOfficesApiResourceSwagger {
@@ -148,6 +150,16 @@ final class SelfOfficesApiResourceSwagger {
 
     @Schema(example = "HO-001")
     public String externalId;
+
+    @Schema(type = "string", format = "date", example = "2009-01-01")
+    public String openingDate;
+
+    public Long parentId;
+    public String parentName;
+    public GetOfficeAddressResponse address;
+    public GetOfficeGeolocationResponse geolocation;
+    public SelfOfficeWorkingHoursData schedule;
+    public Collection<GetOfficeServicesResponse> services;
   }
 
   @Schema(description = "GetOfficeServicesResponse")
@@ -174,6 +186,9 @@ final class SelfOfficesApiResourceSwagger {
 
     @Schema(example = "-99.1332080")
     public java.math.BigDecimal longitude;
+
+    @Schema(description = "The source of the coordinates")
+    public OfficeGeolocationData.Source source;
   }
 
   @Schema(description = "GetOfficeAddressResponse")
@@ -193,5 +208,14 @@ final class SelfOfficesApiResourceSwagger {
 
     @Schema(example = "Mexico")
     public String country;
+
+    public String addressLine1;
+    public String addressLine2;
+    public String addressLine3;
+    public String townVillage;
+    public String countyDistrict;
+    public String addressType;
+    public java.math.BigDecimal latitude;
+    public java.math.BigDecimal longitude;
   }
 }

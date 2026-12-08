@@ -1,0 +1,24 @@
+info:
+  name: 09. GET OFFICE SCHEDULE
+  type: http
+  seq: 9
+
+http:
+  method: GET
+  url: http://localhost:8080/fineract-provider/api/v1/self/offices/1/schedules
+  headers:
+    - name: Fineract-Platform-TenantId
+      value: default
+    - name: Authorization
+      value: "{{auth_token}}"
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+
+docs: |
+  Returns the local weekly schedule from Monday to Sunday. Times use HH:mm.
+  An office with no schedule returns an empty days list.

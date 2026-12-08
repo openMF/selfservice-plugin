@@ -6,24 +6,30 @@
  */
 package org.apache.fineract.selfservice.office.service;
 
-import jakarta.annotation.PostConstruct;
-import java.math.BigDecimal;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
+import org.apache.fineract.infrastructure.core.domain.FineractPlatformTenant;
+import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
 import org.apache.fineract.organisation.office.exception.OfficeNotFoundException;
 import org.apache.fineract.selfservice.office.data.OfficeDetailsData;
 import org.apache.fineract.selfservice.office.data.OfficeGeolocationData;
 import org.apache.fineract.selfservice.office.data.OfficeServiceData;
 import org.apache.fineract.selfservice.office.data.SelfOfficeAddressData;
+import org.apache.fineract.selfservice.office.data.SelfOfficeWorkingHoursData;
 import org.apache.fineract.selfservice.security.service.PlatformSelfServiceSecurityContext;
 import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUser;
 import org.springframework.dao.EmptyResultDataAccessException;
+import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowCallbackHandler;
 import org.springframework.jdbc.core.RowMapper;
@@ -33,7 +39,6 @@ import org.springframework.transaction.annotation.Transactional;
  * JDBC-backed implementation of {@link SelfServiceOfficeReadPlatformService} that enforces
  * hierarchy-based security scoping on every query.
  */
-@Slf4j
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
 public class SelfServiceOfficeReadPlatformServiceImpl
@@ -42,31 +47,59 @@ public class SelfServiceOfficeReadPlatformServiceImpl
   private final JdbcTemplate jdbcTemplate;
   private final PlatformSelfServiceSecurityContext context;
 
-  private volatile boolean officeAddressTableAvailable;
+  private static final String ADDRESS_COLUMNS =
+      "a.street, a.postal_code, a.city, sp.code_value AS state_province,"
+          + " cv.code_value AS country_name, a.address_line_1, a.address_line_2,"
+          + " a.address_line_3, a.town_village, a.county_district,"
+          + " atype.code_value AS address_type, a.latitude, a.longitude";
 
-  @PostConstruct
-  void checkTableAvailability() {
-    try {
-      jdbcTemplate.execute(
-          (org.springframework.jdbc.core.ConnectionCallback<Void>)
-              conn -> {
-                try (ResultSet rs =
-                    conn.getMetaData().getTables(null, null, "m_office_address", null)) {
-                  officeAddressTableAvailable = rs.next();
-                }
-                return null;
-              });
-    } catch (Exception e) {
-      log.warn(
-          "Failed to detect m_office_address table availability; address endpoint disabled", e);
-      officeAddressTableAvailable = false;
-    }
-  }
+  private static final String ADDRESS_FROM =
+      " FROM m_office_address oa"
+          + " JOIN m_address a ON oa.address_id = a.id"
+          + " JOIN m_office o ON oa.office_id = o.id"
+          + " LEFT JOIN m_code_value sp ON a.state_province_id = sp.id"
+          + " LEFT JOIN m_code_value cv ON a.country_id = cv.id"
+          + " LEFT JOIN m_code_value atype ON oa.address_type_id = atype.id";
+
+  private static final DateTimeFormatter OFFICE_TIME_FORMAT = DateTimeFormatter.ofPattern("HH:mm");
+
+  // Cache only tables already found so migrations can make a previously absent table available.
+  private final Set<String> tenantsWithOfficeAddress = ConcurrentHashMap.newKeySet();
+  private final Set<String> tenantsWithWorkingHours = ConcurrentHashMap.newKeySet();
 
   /** {@inheritDoc} */
   @Override
   public boolean isOfficeAddressTableAvailable() {
-    return officeAddressTableAvailable;
+    return isTableAvailable("m_office_address", tenantsWithOfficeAddress);
+  }
+
+  private boolean isTableAvailable(String table, Set<String> migratedTenants) {
+    final FineractPlatformTenant tenant = ThreadLocalContextUtil.getTenant();
+    final String tenantId = tenant == null ? null : tenant.getTenantIdentifier();
+    if (tenantId != null && migratedTenants.contains(tenantId)) {
+      return true;
+    }
+
+    final boolean available =
+        Boolean.TRUE.equals(
+            jdbcTemplate.execute(
+                (ConnectionCallback<Boolean>)
+                    conn -> {
+                      try (ResultSet tables =
+                          conn.getMetaData()
+                              .getTables(conn.getCatalog(), conn.getSchema(), table, null)) {
+                        while (tables.next()) {
+                          if (table.equalsIgnoreCase(tables.getString("TABLE_NAME"))) {
+                            return true;
+                          }
+                        }
+                        return false;
+                      }
+                    }));
+    if (available && tenantId != null) {
+      migratedTenants.add(tenantId);
+    }
+    return available;
   }
 
   private String getHierarchySearchString() {
@@ -92,17 +125,78 @@ public class SelfServiceOfficeReadPlatformServiceImpl
   public OfficeDetailsData retrieveOfficeDetails(final Long officeId) {
     this.context.authenticatedSelfServiceUser();
     validateOfficeExistsInHierarchy(officeId);
-    final String hierarchySearchString = getHierarchySearchString();
+    final String hierarchy = getHierarchySearchString();
+    final OfficeDetailsData office;
     try {
-      return this.jdbcTemplate.queryForObject(
-          "SELECT o.id, o.name, o.external_id FROM m_office o"
-              + " WHERE o.id = ? AND o.hierarchy LIKE ?",
-          new OfficeDetailsRowMapper(),
-          officeId,
-          hierarchySearchString);
+      office =
+          this.jdbcTemplate.queryForObject(
+              "SELECT o.id, o.name, o.external_id, o.opening_date, o.parent_id, p.name AS"
+                  + " parent_name FROM m_office o LEFT JOIN m_office p ON p.id = o.parent_id WHERE"
+                  + " o.id = ? AND o.hierarchy LIKE ?",
+              (rs, rowNum) ->
+                  new OfficeDetailsData(
+                      rs.getLong("id"),
+                      rs.getString("name"),
+                      rs.getString("external_id"),
+                      rs.getString("opening_date"),
+                      rs.getObject("parent_id", Long.class),
+                      rs.getString("parent_name"),
+                      null,
+                      null,
+                      null,
+                      null),
+              officeId,
+              hierarchy);
     } catch (final EmptyResultDataAccessException e) {
       throw new OfficeNotFoundException(officeId, e);
     }
+
+    final SelfOfficeAddressData address = readAddress(officeId, hierarchy);
+    final OfficeGeolocationData pin = readOfficeGeolocation(officeId, hierarchy);
+    final OfficeGeolocationData geolocation = pin == null ? addressGeolocation(address) : pin;
+    return new OfficeDetailsData(
+        office.getId(),
+        office.getName(),
+        office.getExternalId(),
+        office.getOpeningDate(),
+        office.getParentId(),
+        office.getParentName(),
+        address == null ? SelfOfficeAddressData.EMPTY : address,
+        geolocation == null ? OfficeGeolocationData.EMPTY : geolocation,
+        readSchedule(officeId, hierarchy),
+        readServices(officeId, hierarchy));
+  }
+
+  @Override
+  public SelfOfficeWorkingHoursData retrieveOfficeSchedule(final Long officeId) {
+    validateOfficeExistsInHierarchy(officeId);
+    return readSchedule(officeId, getHierarchySearchString());
+  }
+
+  private SelfOfficeWorkingHoursData readSchedule(Long officeId, String hierarchy) {
+    if (!isTableAvailable("m_selfservice_office_working_hours", tenantsWithWorkingHours)) {
+      return new SelfOfficeWorkingHoursData(officeId, List.of());
+    }
+    final List<SelfOfficeWorkingHoursData.Day> days =
+        jdbcTemplate.query(
+            "SELECT wh.weekday, wh.enabled, wh.opening_time, wh.closing_time FROM"
+                + " m_selfservice_office_working_hours wh JOIN m_office o ON wh.office_id = o.id"
+                + " WHERE wh.office_id = ? AND o.hierarchy LIKE ? ORDER BY CASE wh.weekday WHEN"
+                + " 'MONDAY' THEN 1 WHEN 'TUESDAY' THEN 2 WHEN 'WEDNESDAY' THEN 3 WHEN 'THURSDAY'"
+                + " THEN 4 WHEN 'FRIDAY' THEN 5 WHEN 'SATURDAY' THEN 6 WHEN 'SUNDAY' THEN 7 END",
+            (rs, rowNum) ->
+                new SelfOfficeWorkingHoursData.Day(
+                    rs.getString("weekday"),
+                    rs.getBoolean("enabled"),
+                    formatTime(rs.getObject("opening_time", LocalTime.class)),
+                    formatTime(rs.getObject("closing_time", LocalTime.class))),
+            officeId,
+            hierarchy);
+    return new SelfOfficeWorkingHoursData(officeId, days);
+  }
+
+  private static String formatTime(LocalTime time) {
+    return time == null ? null : OFFICE_TIME_FORMAT.format(time);
   }
 
   /** {@inheritDoc} */
@@ -110,6 +204,10 @@ public class SelfServiceOfficeReadPlatformServiceImpl
   public Collection<OfficeServiceData> retrieveOfficeServices(final Long officeId) {
     this.context.authenticatedSelfServiceUser();
     validateOfficeExistsInHierarchy(officeId);
+    return readServices(officeId, getHierarchySearchString());
+  }
+
+  private Collection<OfficeServiceData> readServices(Long officeId, String hierarchy) {
     return this.jdbcTemplate.query(
         "SELECT s.id, s.service_name, s.service_external_id, s.working_hours"
             + " FROM m_selfservice_office_service s"
@@ -117,7 +215,7 @@ public class SelfServiceOfficeReadPlatformServiceImpl
             + " WHERE s.office_id = ? AND o.hierarchy LIKE ?",
         new OfficeServiceRowMapper(),
         officeId,
-        getHierarchySearchString());
+        hierarchy);
   }
 
   /** {@inheritDoc} */
@@ -125,6 +223,12 @@ public class SelfServiceOfficeReadPlatformServiceImpl
   public OfficeGeolocationData retrieveOfficeGeolocation(final Long officeId) {
     this.context.authenticatedSelfServiceUser();
     validateOfficeExistsInHierarchy(officeId);
+    final String hierarchy = getHierarchySearchString();
+    final OfficeGeolocationData pin = readOfficeGeolocation(officeId, hierarchy);
+    return pin == null ? addressGeolocation(readAddress(officeId, hierarchy)) : pin;
+  }
+
+  private OfficeGeolocationData readOfficeGeolocation(Long officeId, String hierarchy) {
     try {
       return this.jdbcTemplate.queryForObject(
           "SELECT g.latitude, g.longitude"
@@ -133,33 +237,42 @@ public class SelfServiceOfficeReadPlatformServiceImpl
               + " WHERE g.office_id = ? AND o.hierarchy LIKE ?",
           new OfficeGeolocationRowMapper(),
           officeId,
-          getHierarchySearchString());
+          hierarchy);
     } catch (final EmptyResultDataAccessException e) {
       return null;
     }
   }
 
+  private static OfficeGeolocationData addressGeolocation(SelfOfficeAddressData address) {
+    if (address == null || address.getLatitude() == null || address.getLongitude() == null) {
+      return null;
+    }
+    return new OfficeGeolocationData(
+        address.getLatitude(), address.getLongitude(), OfficeGeolocationData.Source.OFFICE_ADDRESS);
+  }
+
   /** {@inheritDoc} */
   @Override
   public SelfOfficeAddressData retrieveOfficeAddress(final Long officeId) {
-    this.context.authenticatedSelfServiceUser();
     validateOfficeExistsInHierarchy(officeId);
+    return readAddress(officeId, getHierarchySearchString());
+  }
 
-    if (!officeAddressTableAvailable) {
+  private SelfOfficeAddressData readAddress(Long officeId, String hierarchy) {
+    if (!isOfficeAddressTableAvailable()) {
       return null;
     }
 
     try {
       return this.jdbcTemplate.queryForObject(
-          "SELECT a.street, a.postal_code, a.city, a.state_province, cv.code_value AS country_name"
-              + " FROM m_office_address oa"
-              + " JOIN m_address a ON oa.address_id = a.id"
-              + " JOIN m_office o ON oa.office_id = o.id"
-              + " LEFT JOIN m_code_value cv ON a.country_id = cv.id"
-              + " WHERE oa.office_id = ? AND o.hierarchy LIKE ? AND oa.is_active = true",
-          new OfficeAddressRowMapper(),
+          "SELECT "
+              + ADDRESS_COLUMNS
+              + ADDRESS_FROM
+              + " WHERE oa.office_id = ? AND o.hierarchy LIKE ? AND oa.is_active = true"
+              + " ORDER BY oa.id DESC LIMIT 1",
+          SelfServiceOfficeReadPlatformServiceImpl::mapAddress,
           officeId,
-          getHierarchySearchString());
+          hierarchy);
     } catch (final EmptyResultDataAccessException e) {
       return null;
     }
@@ -172,24 +285,22 @@ public class SelfServiceOfficeReadPlatformServiceImpl
 
     final Map<Long, SelfOfficeAddressData> addresses = new HashMap<>();
 
-    if (officeIds == null || officeIds.isEmpty() || !officeAddressTableAvailable) {
+    if (officeIds == null || officeIds.isEmpty() || !isOfficeAddressTableAvailable()) {
       return addresses;
     }
 
     final String placeholders = String.join(",", Collections.nCopies(officeIds.size(), "?"));
 
     final String sql =
-        "SELECT oa.office_id, a.street, a.postal_code, a.city, a.state_province,"
-            + " cv.code_value AS country_name"
-            + " FROM m_office_address oa"
-            + " JOIN m_address a ON oa.address_id = a.id"
-            + " JOIN m_office o ON oa.office_id = o.id"
-            + " LEFT JOIN m_code_value cv ON a.country_id = cv.id"
+        "SELECT oa.office_id, "
+            + ADDRESS_COLUMNS
+            + ADDRESS_FROM
             + " WHERE oa.is_active = true"
             + " AND o.hierarchy LIKE ?"
             + " AND oa.office_id IN ("
             + placeholders
-            + ")";
+            + ")"
+            + " ORDER BY oa.id DESC";
 
     final Object[] args = new Object[officeIds.size() + 1];
     args[0] = getHierarchySearchString();
@@ -202,15 +313,7 @@ public class SelfServiceOfficeReadPlatformServiceImpl
     jdbcTemplate.query(
         sql,
         (RowCallbackHandler)
-            rs ->
-                addresses.put(
-                    rs.getLong("office_id"),
-                    SelfOfficeAddressData.instance(
-                        rs.getString("street"),
-                        rs.getString("postal_code"),
-                        rs.getString("city"),
-                        rs.getString("state_province"),
-                        rs.getString("country_name"))),
+            rs -> addresses.putIfAbsent(rs.getLong("office_id"), mapAddress(rs, 0)),
         args);
 
     return addresses;
@@ -256,18 +359,17 @@ public class SelfServiceOfficeReadPlatformServiceImpl
                         rs.getBigDecimal("latitude"), rs.getBigDecimal("longitude"))),
         args);
 
+    final List<Long> missingPins =
+        officeIds.stream().filter(officeId -> !geolocations.containsKey(officeId)).toList();
+    retrieveOfficeAddresses(missingPins)
+        .forEach(
+            (officeId, address) -> {
+              final OfficeGeolocationData fallback = addressGeolocation(address);
+              if (fallback != null) {
+                geolocations.put(officeId, fallback);
+              }
+            });
     return geolocations;
-  }
-
-  private static final class OfficeDetailsRowMapper implements RowMapper<OfficeDetailsData> {
-
-    @Override
-    public OfficeDetailsData mapRow(final ResultSet rs, final int rowNum) throws SQLException {
-      final Long id = rs.getLong("id");
-      final String name = rs.getString("name");
-      final String externalId = rs.getString("external_id");
-      return OfficeDetailsData.instance(id, name, externalId);
-    }
   }
 
   private static final class OfficeServiceRowMapper implements RowMapper<OfficeServiceData> {
@@ -287,22 +389,25 @@ public class SelfServiceOfficeReadPlatformServiceImpl
 
     @Override
     public OfficeGeolocationData mapRow(final ResultSet rs, final int rowNum) throws SQLException {
-      final BigDecimal latitude = rs.getBigDecimal("latitude");
-      final BigDecimal longitude = rs.getBigDecimal("longitude");
-      return OfficeGeolocationData.instance(latitude, longitude);
+      return OfficeGeolocationData.instance(
+          rs.getBigDecimal("latitude"), rs.getBigDecimal("longitude"));
     }
   }
 
-  private static final class OfficeAddressRowMapper implements RowMapper<SelfOfficeAddressData> {
-
-    @Override
-    public SelfOfficeAddressData mapRow(final ResultSet rs, final int rowNum) throws SQLException {
-      final String street = rs.getString("street");
-      final String postalCode = rs.getString("postal_code");
-      final String city = rs.getString("city");
-      final String stateProvince = rs.getString("state_province");
-      final String countryName = rs.getString("country_name");
-      return SelfOfficeAddressData.instance(street, postalCode, city, stateProvince, countryName);
-    }
+  private static SelfOfficeAddressData mapAddress(ResultSet rs, int rowNum) throws SQLException {
+    return new SelfOfficeAddressData(
+        rs.getString("street"),
+        rs.getString("postal_code"),
+        rs.getString("city"),
+        rs.getString("state_province"),
+        rs.getString("country_name"),
+        rs.getString("address_line_1"),
+        rs.getString("address_line_2"),
+        rs.getString("address_line_3"),
+        rs.getString("town_village"),
+        rs.getString("county_district"),
+        rs.getString("address_type"),
+        rs.getBigDecimal("latitude"),
+        rs.getBigDecimal("longitude"));
   }
 }

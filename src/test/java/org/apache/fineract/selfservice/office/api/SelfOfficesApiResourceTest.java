@@ -6,6 +6,8 @@
  */
 package org.apache.fineract.selfservice.office.api;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -43,6 +45,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 @ExtendWith(MockitoExtension.class)
 class SelfOfficesApiResourceTest {
@@ -78,29 +82,47 @@ class SelfOfficesApiResourceTest {
   }
 
   @Test
-  void retrieveOfficeDetails_validId_returnsData() {
+  void retrieveOfficeDetails_validId_returnsProfileWithEmptySections() {
     mockAuthenticatedUserWithPermission();
     OfficeDetailsData data = OfficeDetailsData.instance(OFFICE_ID, "Head Office", "HO-001");
     when(selfServiceOfficeReadPlatformService.retrieveOfficeDetails(OFFICE_ID)).thenReturn(data);
-    when(toApiJsonSerializer.serializeResult(data)).thenReturn("{}");
 
-    String result = resource.retrieveOfficeDetails(OFFICE_ID);
+    JsonNode profile = new ObjectMapper().readTree(resource.retrieveOfficeDetails(OFFICE_ID, null));
 
-    assertNotNull(result);
-    verify(selfServiceOfficeReadPlatformService).retrieveOfficeDetails(OFFICE_ID);
+    assertEquals("Head Office", profile.get("name").asString());
+    assertTrue(profile.get("address").isEmpty());
+    assertTrue(profile.get("geolocation").isEmpty());
+    assertTrue(profile.get("schedule").get("days").isEmpty());
+    assertTrue(profile.get("services").isEmpty());
+  }
+
+  @Test
+  void retrieveOfficeDetails_fields_filtersProfileSections() {
+    mockAuthenticatedUserWithPermission();
+    OfficeDetailsData data = OfficeDetailsData.instance(OFFICE_ID, "Head Office", "HO-001");
+    when(selfServiceOfficeReadPlatformService.retrieveOfficeDetails(OFFICE_ID)).thenReturn(data);
+
+    JsonNode profile =
+        new ObjectMapper().readTree(resource.retrieveOfficeDetails(OFFICE_ID, "address, schedule"));
+
+    assertTrue(profile.has("id"));
+    assertTrue(profile.has("address"));
+    assertTrue(profile.has("schedule"));
+    assertFalse(profile.has("services"));
+    assertFalse(profile.has("geolocation"));
   }
 
   @Test
   void retrieveOfficeDetails_invalidId_throws() {
     mockAuthenticatedUserWithPermission();
-    assertThrows(OfficeNotFoundException.class, () -> resource.retrieveOfficeDetails(-1L));
+    assertThrows(OfficeNotFoundException.class, () -> resource.retrieveOfficeDetails(-1L, null));
     verify(selfServiceOfficeReadPlatformService, never()).retrieveOfficeDetails(any());
   }
 
   @Test
   void retrieveOfficeDetails_nullId_throws() {
     mockAuthenticatedUserWithPermission();
-    assertThrows(OfficeNotFoundException.class, () -> resource.retrieveOfficeDetails(null));
+    assertThrows(OfficeNotFoundException.class, () -> resource.retrieveOfficeDetails(null, null));
   }
 
   @Test

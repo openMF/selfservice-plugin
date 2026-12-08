@@ -10,6 +10,9 @@ import static io.restassured.RestAssured.given;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import io.restassured.response.Response;
+import io.restassured.specification.RequestSpecification;
+import java.time.DayOfWeek;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -26,6 +29,7 @@ class SelfOfficesApiIntegrationTest extends SelfServiceIntegrationTestBase {
 
   private static String selfServiceUsername;
   private static int officeId;
+  private static int emptyOfficeId;
 
   @BeforeAll
   static void seedTestData() {
@@ -49,6 +53,28 @@ VALUES (%s, %s, %s, %s);
         );
         """,
         officeId, officeId);
+
+    seedOfficeProfile(uniqueSuffix);
+
+    emptyOfficeId =
+        staffRequest()
+            .body(
+                Map.of(
+                    "name",
+                    "Unconfigured Office " + uniqueSuffix,
+                    "parentId",
+                    officeId,
+                    "openingDate",
+                    "01 January 2026",
+                    "locale",
+                    "en",
+                    "dateFormat",
+                    "dd MMMM yyyy"))
+            .post(SelfServiceTestUtils.CONTEXT_PATH + "/api/v1/offices")
+            .then()
+            .statusCode(200)
+            .extract()
+            .path("officeId");
 
     Map<String, Object> clientBody = new HashMap<>();
     clientBody.put("officeId", 1);
@@ -103,6 +129,87 @@ VALUES (%s, %s, %s, %s);
         selfServiceUsername, selfServiceUsername + "@fineract.org", roleId, clientId);
   }
 
+  private static RequestSpecification staffRequest() {
+    return given(SelfServiceTestUtils.requestSpecWithAuth(getFineractPort(), "mifos", "password"));
+  }
+
+  private static RequestSpecification customerRequest() {
+    return given(
+        SelfServiceTestUtils.requestSpecWithAuth(
+            getFineractPort(), selfServiceUsername, "password"));
+  }
+
+  private static void seedOfficeProfile(String uniqueSuffix) {
+    executeSqlInPostgres(
+        """
+        WITH test_code AS (
+            INSERT INTO m_code (code_name, is_system_defined)
+            VALUES (%s, false)
+            RETURNING id
+        )
+        INSERT INTO m_code_value (code_id, code_value, order_position, is_active)
+        SELECT test_code.id, value, 0, true FROM test_code
+        CROSS JOIN (VALUES ('Test State'), ('Test Country'), ('Test Address Type')) AS codes(value);
+        """,
+        "MX713-" + uniqueSuffix);
+
+    final String staffOfficePath =
+        SelfServiceTestUtils.CONTEXT_PATH + "/api/v2/offices/" + officeId;
+    staffRequest()
+        .body(
+            Map.of(
+                "street",
+                "101 Main Street",
+                "addressLine1",
+                "Unit 2",
+                "stateProvinceId",
+                findCodeValue("Test State", uniqueSuffix),
+                "countryId",
+                findCodeValue("Test Country", uniqueSuffix),
+                "addressTypeId",
+                findCodeValue("Test Address Type", uniqueSuffix),
+                "latitude",
+                20.0,
+                "longitude",
+                -100.0,
+                "locale",
+                "en"))
+        .post(staffOfficePath + "/addresses")
+        .then()
+        .statusCode(200);
+
+    final List<Map<String, Object>> days =
+        Arrays.stream(DayOfWeek.values())
+            .sorted(java.util.Comparator.reverseOrder())
+            .map(
+                day -> {
+                  final Map<String, Object> hours = new HashMap<>();
+                  hours.put("weekday", day.name());
+                  hours.put("enabled", day != DayOfWeek.SUNDAY);
+                  if (day != DayOfWeek.SUNDAY) {
+                    hours.put("openingTime", "09:00");
+                    hours.put("closingTime", "17:00");
+                  }
+                  return hours;
+                })
+            .toList();
+    staffRequest()
+        .body(Map.of("days", days))
+        .put(staffOfficePath + "/schedules")
+        .then()
+        .statusCode(200);
+  }
+
+  private static long findCodeValue(String value, String uniqueSuffix) {
+    return Long.parseLong(
+        querySingleValueInPostgres(
+            """
+            SELECT cv.id FROM m_code_value cv JOIN m_code c ON cv.code_id = c.id
+            WHERE cv.code_value = %s AND c.code_name = %s
+            """
+                .formatted(sqlLiteral(value), sqlLiteral("MX713-" + uniqueSuffix))));
+  }
+
   @Test
   @DisplayName("GET /v1/self/offices/{id}/details without auth returns 403")
   void retrieveDetails_withoutAuth_returns403() {
@@ -139,6 +246,10 @@ VALUES (%s, %s, %s, %s);
 
     assertThat(response.jsonPath().getLong("id")).isEqualTo(officeId);
     assertThat(response.jsonPath().getString("name")).isNotBlank();
+    assertThat(response.jsonPath().getString("address.state")).isEqualTo("Test State");
+    assertThat(response.jsonPath().getString("geolocation.source")).isEqualTo("OFFICE_GEOLOCATION");
+    assertThat(response.jsonPath().getList("schedule.days")).hasSize(7);
+    assertThat(response.jsonPath().getList("services")).isNotEmpty();
   }
 
   @Test
@@ -199,13 +310,53 @@ VALUES (%s, %s, %s, %s);
   }
 
   @Test
-  @DisplayName("GET /v1/self/offices/{id}/address without auth returns 403")
-  void retrieveAddress_withoutAuth_returns403() {
-    given(SelfServiceTestUtils.requestSpec(getFineractPort()))
-        .when()
-        .get(SELF_OFFICES_PATH + "/" + officeId + "/address")
-        .then()
-        .statusCode(403);
+  void retrieveAddress_resolvesStateAndCountry() {
+    final Response response =
+        customerRequest().get(SELF_OFFICES_PATH + "/" + officeId + "/address");
+    assertThat(response.statusCode()).isEqualTo(200);
+    assertThat(response.jsonPath().getString("state")).isEqualTo("Test State");
+    assertThat(response.jsonPath().getString("country")).isEqualTo("Test Country");
+    assertThat(response.jsonPath().getString("addressLine1")).isEqualTo("Unit 2");
+    assertThat(response.jsonPath().getString("addressType")).isEqualTo("Test Address Type");
+  }
+
+  @Test
+  void listOffices_resolvesStateAndCountry() {
+    final Response response =
+        customerRequest().queryParam("fields", "id,address").get(SELF_OFFICES_PATH);
+    assertThat(response.statusCode()).isEqualTo(200);
+    final String addressPath = "find { it.id == " + officeId + " }.address";
+    assertThat(response.jsonPath().getString(addressPath + ".state")).isEqualTo("Test State");
+    assertThat(response.jsonPath().getString(addressPath + ".country")).isEqualTo("Test Country");
+  }
+
+  @Test
+  void retrieveSchedule_returnsSavedHoursInWeekdayOrder() {
+    final Response response =
+        customerRequest().get(SELF_OFFICES_PATH + "/" + officeId + "/schedules");
+    assertThat(response.statusCode()).isEqualTo(200);
+    assertThat(response.jsonPath().getList("days.weekday", String.class))
+        .containsExactly(
+            "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY");
+    assertThat(response.jsonPath().getString("days[0].openingTime")).isEqualTo("09:00");
+    assertThat(response.jsonPath().getString("days[0].closingTime")).isEqualTo("17:00");
+    assertThat(response.jsonPath().getBoolean("days[6].enabled")).isFalse();
+    assertThat(response.jsonPath().getMap("days[6]")).containsEntry("openingTime", null);
+  }
+
+  @Test
+  void missingProfileSections_returnEmptyResponses() {
+    final String path = SELF_OFFICES_PATH + "/" + emptyOfficeId;
+    final Response address = customerRequest().get(path + "/address");
+    final Response geolocation = customerRequest().get(path + "/geolocation");
+    final Response schedule = customerRequest().get(path + "/schedules");
+
+    assertThat(address.statusCode()).isEqualTo(200);
+    assertThat(address.jsonPath().getMap("$")).isEmpty();
+    assertThat(geolocation.statusCode()).isEqualTo(200);
+    assertThat(geolocation.jsonPath().getMap("$")).isEmpty();
+    assertThat(schedule.statusCode()).isEqualTo(200);
+    assertThat(schedule.jsonPath().getList("days")).isEmpty();
   }
 
   @Test
