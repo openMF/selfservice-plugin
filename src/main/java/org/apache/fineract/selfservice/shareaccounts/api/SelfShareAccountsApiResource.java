@@ -24,6 +24,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.GET;
+import jakarta.ws.rs.NotFoundException;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
@@ -35,6 +36,7 @@ import jakarta.ws.rs.core.UriInfo;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.apache.fineract.infrastructure.core.api.ApiRequestParameterHelper;
 import org.apache.fineract.infrastructure.core.data.CommandProcessingResult;
@@ -51,6 +53,8 @@ import org.apache.fineract.portfolio.products.data.ProductData;
 import org.apache.fineract.portfolio.products.service.ShareProductReadPlatformService;
 import org.apache.fineract.portfolio.shareaccounts.data.ShareAccountData;
 import org.apache.fineract.portfolio.shareaccounts.service.ShareAccountReadPlatformService;
+import org.apache.fineract.portfolio.shareproducts.data.ShareProductData;
+import org.apache.fineract.selfservice.products.service.SelfShareProductAvailability;
 import org.apache.fineract.selfservice.security.guard.SelfServiceOwnershipGuard;
 import org.apache.fineract.selfservice.security.service.PlatformSelfServiceSecurityContext;
 import org.apache.fineract.selfservice.shareaccounts.data.SelfShareAccountsDataValidator;
@@ -71,6 +75,7 @@ public class SelfShareAccountsApiResource {
   private final SelfShareAccountsDataValidator selfShareAccountsDataValidator;
   private final ShareProductReadPlatformService shareProductReadPlatformService;
   private final ChargeReadService chargeReadPlatformService;
+  private final SelfShareProductAvailability shareProductAvailability;
 
   @GET
   @Path("template")
@@ -118,12 +123,20 @@ public class SelfShareAccountsApiResource {
 
     validateAppuserClientsMapping(clientId);
 
+    // Offer only the share products the self-service catalogue lists (see
+    // SelfShareProductsApiResource): not closed and already started on the business date.
     Collection<ProductData> productOptions = new ArrayList<ProductData>();
     if (productId != null) {
+      requireActiveProduct(productId);
       final boolean includeTemplate = true;
       productOptions.add(shareProductReadPlatformService.retrieveOne(productId, includeTemplate));
     } else {
-      productOptions = shareProductReadPlatformService.retrieveAllForLookup();
+      final Set<Long> activeIds = shareProductAvailability.retrieveActiveShareProductIds();
+      for (final ProductData product : shareProductReadPlatformService.retrieveAllForLookup()) {
+        if (activeIds.contains(((ShareProductData) product).getId())) {
+          productOptions.add(product);
+        }
+      }
     }
 
     String clientName = null;
@@ -187,6 +200,7 @@ public class SelfShareAccountsApiResource {
             ? (Long) attr.get(ShareAccountApiConstants.savingsaccountid_paramname)
             : apiRequestBodyAsJson.getSavingsAccountId();
     validateAppuserSavingsAccountMapping(savingsAccountId);
+    requireActiveProduct(apiRequestBodyAsJson.getProductId());
     String accountType = ShareAccountApiConstants.shareEntityType;
     return accountsApiResource.createAccount(accountType, apiRequestBodyAsJson);
   }
@@ -211,6 +225,13 @@ public class SelfShareAccountsApiResource {
 
   private void validateAppuserShareAccountMapping(final Long accountId) {
     this.selfServiceOwnershipGuard.validateShareOwnership(accountId);
+  }
+
+  private void requireActiveProduct(final Long productId) {
+    // A missing productId is left to Fineract, which reports it as a validation error.
+    if (productId != null && !shareProductAvailability.isActive(productId)) {
+      throw new NotFoundException("Share product not found or inactive");
+    }
   }
 
   private void validateAppuserClientsMapping(final Long clientId) {
