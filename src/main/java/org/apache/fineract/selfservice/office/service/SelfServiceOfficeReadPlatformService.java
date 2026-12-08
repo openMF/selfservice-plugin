@@ -7,8 +7,11 @@
 package org.apache.fineract.selfservice.office.service;
 
 import java.util.Collection;
+import java.util.List;
 import java.util.Map;
 import org.apache.fineract.organisation.office.exception.OfficeNotFoundException;
+import org.apache.fineract.selfservice.office.data.NearestOfficeData;
+import org.apache.fineract.selfservice.office.data.NearestOfficeSearch;
 import org.apache.fineract.selfservice.office.data.OfficeDetailsData;
 import org.apache.fineract.selfservice.office.data.OfficeGeolocationData;
 import org.apache.fineract.selfservice.office.data.OfficeServiceData;
@@ -83,4 +86,18 @@ public interface SelfServiceOfficeReadPlatformService {
    * @return geolocations keyed by office identifier
    */
   Map<Long, OfficeGeolocationData> retrieveOfficeGeolocations(final Collection<Long> officeIds);
+
+  /**
+   * Finds the offices nearest to a point within the authenticated user's hierarchy.
+   *
+   * <p>Offices without coordinates are skipped. Results are ordered by distance, then by office id,
+   * and hold at most {@code search.limit()} offices that passed every filter.
+   *
+   * @param search the validated search
+   * @return the nearest offices, or an empty list when none match
+   */
+  List<NearestOfficeData> retrieveNearestOffices(final NearestOfficeSearch search);
+
+  /** Returns the full names available to the current user for the requested offices. */
+  Map<Long, String> retrieveOfficeFullNames(Collection<Long> officeIds);
 }
