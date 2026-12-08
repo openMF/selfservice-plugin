@@ -166,7 +166,9 @@ public class SelfOfficesApiResource {
     final boolean includeGeolocation =
         requestedFields == null || requestedFields.contains("geolocation");
 
-    if (!includeAddress && !includeGeolocation) {
+    final boolean includeFullName = requestedFields == null || requestedFields.contains("fullName");
+
+    if (!includeAddress && !includeGeolocation && !includeFullName) {
       return serializedOffices;
     }
 
@@ -192,6 +194,11 @@ public class SelfOfficesApiResource {
               ? selfServiceOfficeReadPlatformService.retrieveOfficeGeolocations(officeIds)
               : Map.of();
 
+      final Map<Long, String> fullNames =
+          includeFullName
+              ? selfServiceOfficeReadPlatformService.retrieveOfficeFullNames(officeIds)
+              : Map.of();
+
       int index = 0;
 
       for (OfficeData office : offices) {
@@ -203,6 +210,10 @@ public class SelfOfficesApiResource {
 
         if (!(officeNode instanceof ObjectNode officeJson)) {
           continue;
+        }
+
+        if (includeFullName) {
+          officeJson.put("fullName", fullNames.get(office.getId()));
         }
 
         if (includeAddress) {
@@ -410,7 +421,19 @@ public class SelfOfficesApiResource {
           readPlatformService.retrieveAllowedParents(officeId);
       office = OfficeData.appendedTemplate(office, allowedParents);
     }
-    return toApiJsonSerializer.serialize(settings, office, RESPONSE_DATA_PARAMETERS);
+    final String serializedOffice =
+        toApiJsonSerializer.serialize(settings, office, RESPONSE_DATA_PARAMETERS);
+    final String fields = uriInfo.getQueryParameters().getFirst("fields");
+    if (fields != null
+        && !fields.isBlank()
+        && Arrays.stream(fields.split(",")).map(String::strip).noneMatch("fullName"::equals)) {
+      return serializedOffice;
+    }
+    if (OBJECT_MAPPER.readTree(serializedOffice) instanceof ObjectNode officeJson) {
+      officeJson.put("fullName", retrieveFullName(officeId));
+      return OBJECT_MAPPER.writeValueAsString(officeJson);
+    }
+    return serializedOffice;
   }
 
   /** Retrieves a single office by its external identifier. */
@@ -442,7 +465,15 @@ public class SelfOfficesApiResource {
           readPlatformService.retrieveAllowedParents(office.getId());
       office = OfficeData.appendedTemplate(office, allowedParents);
     }
-    return officeSwaggerMapper.toGetOfficesResponse(office);
+    final var response = officeSwaggerMapper.toGetOfficesResponse(office);
+    response.fullName = retrieveFullName(office.getId());
+    return response;
+  }
+
+  private String retrieveFullName(final Long officeId) {
+    return selfServiceOfficeReadPlatformService
+        .retrieveOfficeFullNames(List.of(officeId))
+        .get(officeId);
   }
 
   /** Retrieves the customer-facing profile of a specific office. */

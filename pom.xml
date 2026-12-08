@@ -182,6 +182,11 @@
             <artifactId>testcontainers</artifactId>
             <scope>test</scope>
         </dependency>
+        <dependency>
+            <groupId>org.mariadb.jdbc</groupId>
+            <artifactId>mariadb-java-client</artifactId>
+            <scope>test</scope>
+        </dependency>
       <!-- Test: REST Assured for HTTP-level integration testing -->
       <!-- REST Assured is no longer managed by Spring Boot 4 -->
       <dependency>

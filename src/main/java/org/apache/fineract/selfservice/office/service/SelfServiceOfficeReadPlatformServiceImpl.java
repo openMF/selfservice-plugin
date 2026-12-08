@@ -95,6 +95,7 @@ public class SelfServiceOfficeReadPlatformServiceImpl
 
   // Cache only tables already found so migrations can make a previously absent table available.
   private final Set<String> tenantsWithOfficeAddress = ConcurrentHashMap.newKeySet();
+  private final Set<String> tenantsWithOfficeProfiles = ConcurrentHashMap.newKeySet();
   private final Set<String> tenantsWithWorkingHours = ConcurrentHashMap.newKeySet();
 
   /** {@inheritDoc} */
@@ -167,6 +168,7 @@ public class SelfServiceOfficeReadPlatformServiceImpl
                   new OfficeDetailsData(
                       rs.getLong("id"),
                       rs.getString("name"),
+                      null,
                       rs.getString("external_id"),
                       rs.getString("opening_date"),
                       rs.getObject("parent_id", Long.class),
@@ -187,6 +189,7 @@ public class SelfServiceOfficeReadPlatformServiceImpl
     return new OfficeDetailsData(
         office.getId(),
         office.getName(),
+        retrieveOfficeFullNames(List.of(officeId)).get(officeId),
         office.getExternalId(),
         office.getOpeningDate(),
         office.getParentId(),
@@ -195,6 +198,29 @@ public class SelfServiceOfficeReadPlatformServiceImpl
         geolocation == null ? OfficeGeolocationData.EMPTY : geolocation,
         readSchedule(officeId, hierarchy),
         readServices(officeId, hierarchy));
+  }
+
+  @Override
+  public Map<Long, String> retrieveOfficeFullNames(final Collection<Long> officeIds) {
+    final Map<Long, String> fullNames = new HashMap<>();
+    if (officeIds.isEmpty()
+        || !isTableAvailable("m_selfservice_office_profile", tenantsWithOfficeProfiles)) {
+      return fullNames;
+    }
+    final String placeholders = String.join(",", Collections.nCopies(officeIds.size(), "?"));
+    final List<Object> args = new ArrayList<>();
+    args.add(getHierarchySearchString());
+    args.addAll(officeIds);
+    jdbcTemplate.query(
+        "SELECT p.office_id, p.full_name FROM m_selfservice_office_profile p"
+            + " JOIN m_office o ON o.id = p.office_id"
+            + " WHERE o.hierarchy LIKE ? AND p.office_id IN ("
+            + placeholders
+            + ")",
+        (RowCallbackHandler)
+            rs -> fullNames.put(rs.getLong("office_id"), rs.getString("full_name")),
+        args.toArray());
+    return fullNames;
   }
 
   @Override
