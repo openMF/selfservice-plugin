@@ -41,6 +41,7 @@ public interface SelfOfficeSwaggerMapper {
   /** Maps a core {@link OfficeData} to the GET office response model. */
   @Mapping(target = "address", ignore = true)
   @Mapping(target = "geolocation", ignore = true)
+  @Mapping(target = "fullName", ignore = true)
   SelfOfficesApiResourceSwagger.GetOfficesResponse toGetOfficesResponse(OfficeData officeData);
 
   /** Maps an {@link OfficeDetailsData} to the GET office details response model. */

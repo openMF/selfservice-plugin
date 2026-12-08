@@ -6,9 +6,12 @@
  */
 package org.apache.fineract.selfservice.shareaccounts.api;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
@@ -17,6 +20,9 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import jakarta.ws.rs.NotFoundException;
+import java.util.List;
+import java.util.Set;
 import org.apache.fineract.infrastructure.core.api.ApiRequestParameterHelper;
 import org.apache.fineract.infrastructure.core.data.CommandProcessingResult;
 import org.apache.fineract.infrastructure.core.exception.InvalidJsonException;
@@ -35,6 +41,8 @@ import org.apache.fineract.portfolio.charge.service.ChargeReadService;
 import org.apache.fineract.portfolio.products.service.ShareProductReadPlatformService;
 import org.apache.fineract.portfolio.savings.exception.SavingsAccountNotFoundException;
 import org.apache.fineract.portfolio.shareaccounts.service.ShareAccountReadPlatformService;
+import org.apache.fineract.portfolio.shareproducts.data.ShareProductData;
+import org.apache.fineract.selfservice.products.service.SelfShareProductAvailability;
 import org.apache.fineract.selfservice.security.exception.SelfServiceAccessDeniedException;
 import org.apache.fineract.selfservice.security.guard.SelfServiceOwnershipGuard;
 import org.apache.fineract.selfservice.security.service.PlatformSelfServiceSecurityContext;
@@ -57,6 +65,7 @@ class SelfShareAccountsApiResourceTest {
   @Mock private SelfServiceOwnershipGuard selfServiceOwnershipGuard;
   @Mock private ShareProductReadPlatformService shareProductReadPlatformService;
   @Mock private ChargeReadService chargeReadPlatformService;
+  @Mock private SelfShareProductAvailability shareProductAvailability;
 
   private SelfShareAccountsApiResource resource;
 
@@ -78,7 +87,8 @@ class SelfShareAccountsApiResourceTest {
             selfServiceOwnershipGuard,
             new SelfShareAccountsDataValidator(new FromJsonHelper()),
             shareProductReadPlatformService,
-            chargeReadPlatformService);
+            chargeReadPlatformService,
+            shareProductAvailability);
   }
 
   private static AccountRequest validRequest() {
@@ -98,6 +108,7 @@ class SelfShareAccountsApiResourceTest {
   void createAccount_validRequest_isPassedToFineract() {
     final AccountRequest request = validRequest();
     final CommandProcessingResult expected = mock(CommandProcessingResult.class);
+    when(shareProductAvailability.isActive(1L)).thenReturn(true);
     when(accountsApiResource.createAccount(ShareAccountApiConstants.shareEntityType, request))
         .thenReturn(expected);
 
@@ -196,5 +207,40 @@ class SelfShareAccountsApiResourceTest {
     verify(selfServiceOwnershipGuard).validateClientOwnership(CLIENT_ID);
     verify(selfServiceOwnershipGuard).validateSavingsOwnership(null);
     verify(accountsApiResource, never()).createAccount(anyString(), any());
+  }
+
+  @Test
+  void createAccount_inactiveProduct_isRefusedAndNeverCreatesAccount() {
+    final AccountRequest request = validRequest();
+    when(shareProductAvailability.isActive(1L)).thenReturn(false);
+
+    assertThrows(NotFoundException.class, () -> resource.createAccount(request));
+
+    verify(accountsApiResource, never()).createAccount(anyString(), any());
+  }
+
+  @Test
+  void template_listsOnlyActiveShareProducts() {
+    when(shareProductReadPlatformService.retrieveAllForLookup())
+        .thenReturn(
+            List.of(
+                ShareProductData.lookup(1L, "Open Shares"),
+                ShareProductData.lookup(2L, "Closed Shares")));
+    when(shareProductAvailability.retrieveActiveShareProductIds()).thenReturn(Set.of(1L));
+
+    final String json = resource.template(CLIENT_ID, null, null);
+
+    verify(selfServiceOwnershipGuard).validateClientOwnership(CLIENT_ID);
+    assertTrue(json.contains("Open Shares"), json);
+    assertFalse(json.contains("Closed Shares"), json);
+  }
+
+  @Test
+  void template_inactiveProductId_isNotFound() {
+    when(shareProductAvailability.isActive(2L)).thenReturn(false);
+
+    assertThrows(NotFoundException.class, () -> resource.template(CLIENT_ID, 2L, null));
+
+    verify(shareProductReadPlatformService, never()).retrieveOne(anyLong(), anyBoolean());
   }
 }

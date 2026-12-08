@@ -28,21 +28,18 @@ import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.UriInfo;
-import java.sql.Date;
 import java.util.List;
 import java.util.Set;
-import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.apache.fineract.infrastructure.core.api.ApiRequestParameterHelper;
 import org.apache.fineract.infrastructure.core.serialization.ApiRequestJsonSerializationSettings;
 import org.apache.fineract.infrastructure.core.serialization.DefaultToApiJsonSerializer;
-import org.apache.fineract.infrastructure.core.service.DateUtils;
 import org.apache.fineract.infrastructure.core.service.Page;
 import org.apache.fineract.portfolio.products.data.ProductData;
 import org.apache.fineract.portfolio.products.service.ShareProductReadPlatformService;
 import org.apache.fineract.portfolio.shareproducts.data.ShareProductData;
+import org.apache.fineract.selfservice.products.service.SelfShareProductAvailability;
 import org.apache.fineract.selfservice.security.service.PlatformSelfServiceSecurityContext;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
 @Path("/v1/self/products/share")
@@ -55,22 +52,7 @@ public class SelfShareProductsApiResource {
   private final ShareProductReadPlatformService shareProductReadPlatformService;
   private final DefaultToApiJsonSerializer<ProductData> toApiJsonSerializer;
   private final ApiRequestParameterHelper apiRequestParameterHelper;
-  private final JdbcTemplate jdbcTemplate;
-
-  private Set<Long> retrieveActiveShareProductIds() {
-    final Date businessDate = Date.valueOf(DateUtils.getBusinessLocalDate());
-
-    return jdbcTemplate
-        .queryForList(
-            "SELECT id FROM m_share_product "
-                + "WHERE (start_date IS NULL OR start_date <= ?) "
-                + "AND (end_date IS NULL OR end_date >= ?)",
-            Long.class,
-            businessDate,
-            businessDate)
-        .stream()
-        .collect(Collectors.toSet());
-  }
+  private final SelfShareProductAvailability shareProductAvailability;
 
   private Long getProductId(final ProductData product) {
     return ((ShareProductData) product).getId();
@@ -93,7 +75,7 @@ public class SelfShareProductsApiResource {
 
     this.context.authenticatedSelfServiceUser();
 
-    if (!retrieveActiveShareProductIds().contains(productId)) {
+    if (!shareProductAvailability.isActive(productId)) {
       throw new NotFoundException("Share product not found or inactive");
     }
 
@@ -126,7 +108,7 @@ public class SelfShareProductsApiResource {
     final ApiRequestJsonSerializationSettings settings =
         this.apiRequestParameterHelper.process(uriInfo.getQueryParameters());
 
-    final Set<Long> activeIds = retrieveActiveShareProductIds();
+    final Set<Long> activeIds = shareProductAvailability.retrieveActiveShareProductIds();
 
     final Page<ProductData> allProducts =
         this.shareProductReadPlatformService.retrieveAllProducts(null, null);

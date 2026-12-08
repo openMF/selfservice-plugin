@@ -330,7 +330,8 @@ public class SelfAccountTransferWritePlatformServiceImpl
         validateSourceAccountOwnership(
             user, request.getFromAccount(), request.getFromAccountType());
 
-    // Checked before the OTP, so a transfer over a limit doesn't use it up
+    // Checked before the OTP, so a refused transfer doesn't use it up
+    validateDestinationIsSavings(request);
     checkLimitsOfConfirmedTransfer(request, user, sourceSavingsAccount);
 
     Client sourceClient = sourceSavingsAccount.getClient();
@@ -620,6 +621,7 @@ public class SelfAccountTransferWritePlatformServiceImpl
     SelfServiceTransferApproval approval = requireDecidableBy(approvalId, approver);
     requireApproverOtpAvailable();
     ApprovedTransfer transfer = resolveApprovedTransfer(approval.getId());
+    validateDestinationIsSavings(transfer.request());
     AccountTransferQuoteResponse confirmedFee =
         confirmConvertedFee(transfer.request(), transfer.source().getClient());
     validateSufficientFunds(
@@ -3142,6 +3144,7 @@ public class SelfAccountTransferWritePlatformServiceImpl
     if (!errors.isEmpty()) {
       throw new PlatformApiDataValidationException(errors);
     }
+    validateDestinationIsSavings(request);
   }
 
   /**
@@ -3155,6 +3158,28 @@ public class SelfAccountTransferWritePlatformServiceImpl
     if (!errors.isEmpty()) {
       throw new PlatformApiDataValidationException(errors);
     }
+    validateDestinationIsSavings(request);
+  }
+
+  /**
+   * SAME_BANK, and every other transfer that is not PIN or SINPE Movil, always credits a savings
+   * account. A loan as the destination would credit the savings account with the same id, which can
+   * belong to another client, so any type other than savings is refused.
+   */
+  private static void validateDestinationIsSavings(final AccountTransferPrepareRequest request) {
+    if ("PIN".equalsIgnoreCase(request.getTransferType())
+        || "SINPE_MOVIL".equalsIgnoreCase(request.getTransferType())
+        || request.getToAccountType() == null
+        || PortfolioAccountType.SAVINGS.getValue().equals(request.getToAccountType())) {
+      return;
+    }
+    final List<ApiParameterError> errors = new ArrayList<>();
+    new DataValidatorBuilder(errors)
+        .resource("accounttransfer")
+        .parameter("toAccountType")
+        .value(request.getToAccountType())
+        .failWithCode("not.supported", "Only a savings account can receive this transfer.");
+    throw new PlatformApiDataValidationException(errors);
   }
 
   // Uses signum() instead of DataValidatorBuilder.positiveAmount(), which converts the amount to a
