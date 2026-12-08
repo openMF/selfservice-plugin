@@ -7,11 +7,15 @@
 package org.apache.fineract.selfservice.notification.listener;
 
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -78,9 +82,10 @@ class SelfServiceSavingsEventNotificationListenerTest {
     TimeZone.setDefault(TimeZone.getTimeZone(SERVER_TIMEZONE));
     ReflectionTestUtils.setField(listener, "systemUsername", "mifos");
 
-    when(tenantDetailsService.loadTenantById("default"))
+    lenient()
+        .when(tenantDetailsService.loadTenantById("default"))
         .thenReturn(new FineractPlatformTenant(1L, "default", "Default", TENANT_TIMEZONE, null));
-    when(appUserRepository.findById(1L)).thenReturn(Optional.of(mock(AppUser.class)));
+    lenient().when(appUserRepository.findById(1L)).thenReturn(Optional.of(mock(AppUser.class)));
   }
 
   @AfterEach
@@ -118,6 +123,30 @@ class SelfServiceSavingsEventNotificationListenerTest {
 
   @Test
   void onMessage_usesTheTenantsDay_whenTheTransactionHasNoDate() throws Exception {
+    LocalDate tenantDayBefore = LocalDate.now(TENANT_ZONE);
+    SelfServiceNotificationEvent publishedEvent = publishSampleDepositEvent();
+    LocalDate tenantDayAfter = LocalDate.now(TENANT_ZONE);
+
+    assertTenantDayBetween(
+        tenantDayBefore,
+        tenantDayAfter,
+        LocalDate.parse((String) publishedEvent.getContextData().get("transactionDate")));
+  }
+
+  @Test
+  void triggerNotification_passesValidBusinessDatesToEvent() throws Exception {
+    LocalDate tenantDayBefore = LocalDate.now(TENANT_ZONE);
+    SelfServiceNotificationEvent publishedEvent = publishSampleDepositEvent();
+    LocalDate tenantDayAfter = LocalDate.now(TENANT_ZONE);
+
+    assertNotNull(publishedEvent.getBusinessDates());
+    assertTenantDayBetween(
+        tenantDayBefore,
+        tenantDayAfter,
+        publishedEvent.getBusinessDates().get(BusinessDateType.BUSINESS_DATE));
+  }
+
+  private SelfServiceNotificationEvent publishSampleDepositEvent() throws Exception {
     when(jdbcTemplate.queryForObject(anyString(), eq(Long.class), any(Object[].class)))
         .thenReturn(1L);
     when(savingsAccountReadPlatformService.retrieveOne(5L)).thenReturn(savingsAccountOfClient(7L));
@@ -129,17 +158,42 @@ class SelfServiceSavingsEventNotificationListenerTest {
     txn.setAccountId(5L);
     txn.setAccountNo("000000005");
     txn.setAmount(new BigDecimal("100.00"));
-    LocalDate tenantDayBefore = LocalDate.now(TENANT_ZONE);
     listener.onMessage(bytesMessage(envelope("SavingsDepositBusinessEvent", txn.toByteBuffer())));
-    LocalDate tenantDayAfter = LocalDate.now(TENANT_ZONE);
 
     ArgumentCaptor<SelfServiceNotificationEvent> event =
         ArgumentCaptor.forClass(SelfServiceNotificationEvent.class);
     verify(eventPublisher).publishEvent(event.capture());
-    assertTenantDayBetween(
-        tenantDayBefore,
-        tenantDayAfter,
-        LocalDate.parse((String) event.getValue().getContextData().get("transactionDate")));
+    return event.getValue();
+  }
+
+  @Test
+  void onMessage_unknownTenant_isNotProcessedInTheDefaultTenant() throws Exception {
+    when(tenantDetailsService.loadTenantById("bank-b"))
+        .thenThrow(new IllegalStateException("tenant bank-b could not be loaded"));
+    // What the default tenant would answer if the event were wrongly processed there: its own
+    // savings account 5, owned by a different customer.
+    lenient()
+        .when(jdbcTemplate.queryForObject(anyString(), eq(Long.class), any(Object[].class)))
+        .thenReturn(1L);
+    lenient()
+        .when(savingsAccountReadPlatformService.retrieveOne(5L))
+        .thenReturn(savingsAccountOfClient(7L));
+    lenient()
+        .when(clientReadPlatformService.retrieveOne(7L))
+        .thenReturn(ClientData.lookup(7L, "Ana Mora", null, null));
+
+    SavingsAccountTransactionDataV1 txn = new SavingsAccountTransactionDataV1();
+    txn.setId(10L);
+    txn.setAccountId(5L);
+    txn.setAccountNo("000000005");
+    txn.setAmount(new BigDecimal("100.00"));
+    listener.onMessage(
+        bytesMessage(envelope("SavingsDepositBusinessEvent", txn.toByteBuffer(), "bank-b")));
+
+    // Savings account 5 of bank-b must not be looked up in, or notified from, another tenant.
+    verify(tenantDetailsService, never()).loadTenantById("default");
+    verify(savingsAccountReadPlatformService, never()).retrieveOne(anyLong());
+    verify(eventPublisher, never()).publishEvent(any());
   }
 
   /**
@@ -177,6 +231,10 @@ class SelfServiceSavingsEventNotificationListenerTest {
   }
 
   private static MessageV1 envelope(String type, ByteBuffer data) {
+    return envelope(type, data, "default");
+  }
+
+  private static MessageV1 envelope(String type, ByteBuffer data, String tenantId) {
     MessageV1 message = new MessageV1();
     message.setId(1L);
     message.setSource("test");
@@ -184,7 +242,7 @@ class SelfServiceSavingsEventNotificationListenerTest {
     message.setCategory("SAVINGS");
     message.setCreatedAt("2026-11-06T00:00:00");
     message.setBusinessDate("2026-11-06");
-    message.setTenantId("default");
+    message.setTenantId(tenantId);
     message.setIdempotencyKey("key-1");
     message.setDataschema("test");
     message.setData(data);

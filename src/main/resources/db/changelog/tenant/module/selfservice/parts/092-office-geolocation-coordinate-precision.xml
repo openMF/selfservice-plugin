@@ -1,0 +1,131 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+ Copyright since 2026 Mifos Initiative
+
+ This Source Code Form is subject to the terms of the Mozilla Public
+ License, v. 2.0. If a copy of the MPL was not distributed with this
+ file, You can obtain one at http://mozilla.org/MPL/2.0/.
+-->
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog https://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+  <!-- Leave existing precision and constraints intact when widening legacy geolocation columns. -->
+  <changeSet author="fineract" id="selfservice-092-geolocation-coordinate-schema-contract" runAlways="true">
+    <preConditions onFail="HALT" onError="HALT"
+                   onFailMessage="MX-714: both m_selfservice_office_geolocation coordinates must be fixed DECIMAL columns that can be widened without losing integer or fractional digits, or already support at least 3 integer and 13 fractional digits. MySQL/MariaDB columns needing widening must retain the NOT NULL contract. Review incompatible schemas before upgrading; no columns were intentionally skipped.">
+      <columnExists tableName="m_selfservice_office_geolocation" columnName="latitude"/>
+      <columnExists tableName="m_selfservice_office_geolocation" columnName="longitude"/>
+      <or>
+        <and>
+          <dbms type="postgresql"/>
+          <sqlCheck expectedResult="2"><![CDATA[
+            SELECT COUNT(*) FROM information_schema.columns
+            WHERE table_schema = current_schema() AND table_name = 'm_selfservice_office_geolocation'
+              AND column_name IN ('latitude', 'longitude') AND data_type = 'numeric'
+              AND domain_name IS NULL AND is_generated = 'NEVER' AND is_nullable = 'NO'
+              AND ((numeric_scale BETWEEN 0 AND 13 AND numeric_precision - numeric_scale BETWEEN 0 AND 3)
+                OR (numeric_scale >= 13 AND numeric_precision - numeric_scale >= 3))
+          ]]></sqlCheck>
+        </and>
+        <and>
+          <dbms type="mysql,mariadb"/>
+          <sqlCheck expectedResult="2"><![CDATA[
+            SELECT COUNT(*) FROM information_schema.columns
+            WHERE table_schema = DATABASE() AND table_name = 'm_selfservice_office_geolocation'
+              AND column_name IN ('latitude', 'longitude') AND data_type = 'decimal'
+              AND column_type NOT LIKE '%unsigned%' AND extra NOT LIKE '%GENERATED%' AND is_nullable = 'NO'
+              AND ((numeric_scale >= 13 AND numeric_precision - numeric_scale >= 3)
+                OR (numeric_scale BETWEEN 0 AND 13 AND numeric_precision - numeric_scale BETWEEN 0 AND 3
+                  AND is_nullable = 'NO' AND (column_default IS NULL OR UPPER(column_default) = 'NULL')
+                  AND extra = '' AND column_comment = '' AND column_type NOT LIKE '%unsigned%'))
+          ]]></sqlCheck>
+        </and>
+      </or>
+    </preConditions>
+    <sql>SELECT 1;</sql>
+  </changeSet>
+
+  <changeSet author="fineract" id="selfservice-092-geolocation-latitude-precision">
+    <!-- Only an already-sufficient column can be marked ran; the preceding guard halts otherwise. -->
+    <preConditions onFail="MARK_RAN" onError="HALT">
+      <not>
+        <or>
+          <and>
+            <dbms type="postgresql"/>
+            <sqlCheck expectedResult="1"><![CDATA[
+              SELECT COUNT(*) FROM information_schema.columns
+              WHERE table_schema = current_schema() AND table_name = 'm_selfservice_office_geolocation' AND column_name = 'latitude'
+                AND numeric_scale >= 13 AND numeric_precision - numeric_scale >= 3
+            ]]></sqlCheck>
+          </and>
+          <and>
+            <dbms type="mysql,mariadb"/>
+            <sqlCheck expectedResult="1"><![CDATA[
+              SELECT COUNT(*) FROM information_schema.columns
+              WHERE table_schema = DATABASE() AND table_name = 'm_selfservice_office_geolocation' AND column_name = 'latitude'
+                AND numeric_scale >= 13 AND numeric_precision - numeric_scale >= 3
+            ]]></sqlCheck>
+          </and>
+        </or>
+      </not>
+    </preConditions>
+    <modifyDataType tableName="m_selfservice_office_geolocation" columnName="latitude" newDataType="DECIMAL(16,13)"/>
+    <!-- MySQL MODIFY otherwise drops NOT NULL. -->
+    <modifySql dbms="mysql,mariadb"><append value=" NOT NULL"/></modifySql>
+  </changeSet>
+
+  <changeSet author="fineract" id="selfservice-092-geolocation-longitude-precision">
+    <preConditions onFail="MARK_RAN" onError="HALT">
+      <not>
+        <or>
+          <and>
+            <dbms type="postgresql"/>
+            <sqlCheck expectedResult="1"><![CDATA[
+              SELECT COUNT(*) FROM information_schema.columns
+              WHERE table_schema = current_schema() AND table_name = 'm_selfservice_office_geolocation' AND column_name = 'longitude'
+                AND numeric_scale >= 13 AND numeric_precision - numeric_scale >= 3
+            ]]></sqlCheck>
+          </and>
+          <and>
+            <dbms type="mysql,mariadb"/>
+            <sqlCheck expectedResult="1"><![CDATA[
+              SELECT COUNT(*) FROM information_schema.columns
+              WHERE table_schema = DATABASE() AND table_name = 'm_selfservice_office_geolocation' AND column_name = 'longitude'
+                AND numeric_scale >= 13 AND numeric_precision - numeric_scale >= 3
+            ]]></sqlCheck>
+          </and>
+        </or>
+      </not>
+    </preConditions>
+    <modifyDataType tableName="m_selfservice_office_geolocation" columnName="longitude" newDataType="DECIMAL(16,13)"/>
+    <modifySql dbms="mysql,mariadb"><append value=" NOT NULL"/></modifySql>
+  </changeSet>
+
+  <!-- Detect schema/history drift too: an applied changeset must never hide insufficient storage. -->
+  <changeSet author="fineract" id="selfservice-092-geolocation-coordinate-storage-ready" runAlways="true">
+    <preConditions onFail="HALT" onError="HALT"
+                   onFailMessage="MX-714: m_selfservice_office_geolocation coordinate storage still lacks 3 integer and 13 fractional digits. Check schema/migration history before allowing coordinate writes.">
+      <or>
+        <and>
+          <dbms type="postgresql"/>
+          <sqlCheck expectedResult="2"><![CDATA[
+            SELECT COUNT(*) FROM information_schema.columns
+            WHERE table_schema = current_schema() AND table_name = 'm_selfservice_office_geolocation'
+              AND column_name IN ('latitude', 'longitude')
+              AND numeric_scale >= 13 AND numeric_precision - numeric_scale >= 3
+          ]]></sqlCheck>
+        </and>
+        <and>
+          <dbms type="mysql,mariadb"/>
+          <sqlCheck expectedResult="2"><![CDATA[
+            SELECT COUNT(*) FROM information_schema.columns
+            WHERE table_schema = DATABASE() AND table_name = 'm_selfservice_office_geolocation'
+              AND column_name IN ('latitude', 'longitude')
+              AND numeric_scale >= 13 AND numeric_precision - numeric_scale >= 3
+          ]]></sqlCheck>
+        </and>
+      </or>
+    </preConditions>
+    <sql>SELECT 1;</sql>
+  </changeSet>
+</databaseChangeLog>
