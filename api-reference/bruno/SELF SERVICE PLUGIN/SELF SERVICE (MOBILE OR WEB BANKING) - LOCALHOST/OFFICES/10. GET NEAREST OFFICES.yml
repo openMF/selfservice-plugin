@@ -1,0 +1,35 @@
+info:
+  name: 10. GET NEAREST OFFICES
+  type: http
+  seq: 10
+
+http:
+  method: GET
+  url: http://localhost:8080/fineract-provider/api/v1/self/offices/nearest?latitude=19.4326077&longitude=-99.1332080&limit=5
+  headers:
+    - name: Fineract-Platform-TenantId
+      value: default
+    - name: Authorization
+      value: "{{auth_token}}"
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+
+docs: |
+  Returns the offices nearest to latitude/longitude, closest first, with distanceMeters.
+  Offices without a pin or address coordinates are skipped.
+
+  Optional filters:
+  - limit: 1 to the configured maximum (default 5)
+  - radiusKm: only offices within this distance
+  - services: service external IDs or names, comma-separated or repeated; all must match
+  - openNow=true: only offices open now in the tenant's time zone
+  - name (partial), externalId (exact), city, state
+  - fields: address, geolocation, schedule, services (all by default)
+
+  openNow is null in the response when an office has no weekly schedule.
+  Example: ...&radiusKm=10&services=cash,withdrawal&openNow=true&fields=address,schedule
