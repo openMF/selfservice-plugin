@@ -22,8 +22,11 @@ import java.util.Optional;
 import org.apache.fineract.infrastructure.core.api.JsonCommand;
 import org.apache.fineract.infrastructure.core.data.CommandProcessingResult;
 import org.apache.fineract.infrastructure.core.serialization.FromJsonHelper;
+import org.apache.fineract.organisation.office.domain.Office;
+import org.apache.fineract.portfolio.loanaccount.domain.Loan;
 import org.apache.fineract.portfolio.loanaccount.domain.LoanRepository;
 import org.apache.fineract.portfolio.loanaccount.domain.LoanRepositoryWrapper;
+import org.apache.fineract.portfolio.loanaccount.domain.LoanStatus;
 import org.apache.fineract.portfolio.savings.domain.SavingsAccountRepository;
 import org.apache.fineract.portfolio.savings.domain.SavingsAccountRepositoryWrapper;
 import org.apache.fineract.selfservice.account.data.SelfBeneficiariesTPTDataValidator;
@@ -50,6 +53,8 @@ class SelfBeneficiariesTPTWritePlatformServiceImplTest {
       mock(PlatformSelfServiceSecurityContext.class);
   private final SelfBeneficiariesTPTRepository repository =
       mock(SelfBeneficiariesTPTRepository.class);
+  private final LoanRepositoryWrapper loanRepositoryWrapper = mock(LoanRepositoryWrapper.class);
+  private final LoanRepository loanRepository = mock(LoanRepository.class);
   private SelfBeneficiariesTPTWritePlatformServiceImpl service;
 
   @BeforeEach
@@ -62,9 +67,9 @@ class SelfBeneficiariesTPTWritePlatformServiceImplTest {
             context,
             repository,
             new SelfBeneficiariesTPTDataValidator(new FromJsonHelper()),
-            mock(LoanRepositoryWrapper.class),
+            loanRepositoryWrapper,
             mock(SavingsAccountRepositoryWrapper.class),
-            mock(LoanRepository.class),
+            loanRepository,
             mock(SavingsAccountRepository.class));
   }
 
@@ -126,6 +131,42 @@ class SelfBeneficiariesTPTWritePlatformServiceImplTest {
         InvalidAccountInformationException.class,
         () -> service.add(command(external("SINPE", "\"holder\":\"Ana Mora\""))));
     verify(repository, never()).saveAndFlush(any());
+  }
+
+  private static final String SAME_BANK_LOAN =
+      "{\"locale\":\"en\",\"name\":\"Ana\",\"paymentType\":\"SAME_BANK\",\"currency\":\"CRC\","
+          + "\"accountType\":1,\"transferLimit\":1000,\"accountNumber\":\"EXT-123\","
+          + "\"officeName\":\"Head Office\"}";
+
+  private void loanFoundOnlyByExternalId(final LoanStatus status) {
+    Loan loan = mock(Loan.class);
+    Office office = mock(Office.class);
+    when(office.getName()).thenReturn("Head Office");
+    when(loan.getOffice()).thenReturn(office);
+    when(loan.getClientId()).thenReturn(9L);
+    when(loan.getId()).thenReturn(11L);
+    when(loan.getOfficeId()).thenReturn(1L);
+    when(loan.getStatus()).thenReturn(status);
+    when(loanRepositoryWrapper.findNonClosedLoanByAccountNumber("EXT-123")).thenReturn(null);
+    when(loanRepository.findByExternalId(any())).thenReturn(Optional.of(loan));
+  }
+
+  @Test
+  void aClosedLoanFoundByItsExternalIdIsRejected() {
+    loanFoundOnlyByExternalId(LoanStatus.CLOSED_OBLIGATIONS_MET);
+
+    assertThrows(
+        InvalidAccountInformationException.class, () -> service.add(command(SAME_BANK_LOAN)));
+    verify(repository, never()).saveAndFlush(any());
+  }
+
+  @Test
+  void anActiveLoanFoundByItsExternalIdIsStillAccepted() {
+    loanFoundOnlyByExternalId(LoanStatus.ACTIVE);
+
+    service.add(command(SAME_BANK_LOAN));
+
+    assertEquals(11L, saved().getAccountId());
   }
 
   private SelfBeneficiariesTPT existing(final boolean active) {

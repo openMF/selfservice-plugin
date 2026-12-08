@@ -9,7 +9,7 @@ The **Mifos Self Service Plugin** is a Spring Boot plugin that extends Apache Fi
 ### Architecture
 
 - **Framework**: Spring Boot 4.1.1 with Java 25
-- **Integration**: Apache Fineract 0.0.1706-5309ee1
+- **Integration**: Apache Fineract 0.0.1853-424eb22 (openMF/fineract build)
 - **Security**: Spring Security with Basic Auth and OAuth2 support
 - **Database**: PostgreSQL/MySQL with JPA/EclipseLink
 - **API**: RESTful endpoints under `/v1/self`
@@ -163,8 +163,11 @@ The plugin compiles against `${fineract.version}` and runs inside a Testcontaine
 Fineract image (`${fineract.it.image}`). These must be compatible because the
 plugin's classes must exist in the image's `/app/libs`.
 
-- `fineract.version` is currently `0.0.1706-5309ee1`
-- `fineract.it.image` is currently `apache/fineract:develop`
+- `fineract.version` is currently `0.0.1853-424eb22`, a build of openMF/fineract commit
+  `424eb22` published to `mifos.jfrog.io`
+- `fineract.it.image` is currently `openmf/fineract` pinned by digest to the image built from
+  that same commit. `openmf/fineract` only publishes a moving `latest` tag, so find the digest
+  from the "Publish Fineract to Mifos Docker Hub" workflow run for the commit
 
 When bumping `fineract.version`, verify that every Fineract class the plugin
 imports (e.g. `ChargeReadService`, `ShareAccountApiConstants`,
@@ -176,6 +179,14 @@ versions.
 `ChargeReadPlatformService` was renamed to `ChargeReadService` between
 `0.0.1704-246e08a` and `0.0.1706-5309ee1`. Do not reintroduce
 `ChargeReadPlatformService` references — they will not resolve at runtime.
+
+Between `0.0.1748-ae8cc63` and `0.0.1853-424eb22`:
+- `ClientApiConstants.clientEntityName` was removed; client images use the entity type
+  `"clients"` (`SelfClientsApiResource.CLIENT_IMAGE_ENTITY_TYPE`).
+- `LoanChargesApiResource.retrieveAllLoanCharges`/`retrieveLoanCharge` return
+  `LoanChargeData` and `UserDetailsApiResource.fetchAuthenticatedUserData` returns
+  `AuthenticatedOauthUserData` instead of JSON strings, so the self-service wrappers return
+  those types too.
 
 ## Debugging Tips
 
