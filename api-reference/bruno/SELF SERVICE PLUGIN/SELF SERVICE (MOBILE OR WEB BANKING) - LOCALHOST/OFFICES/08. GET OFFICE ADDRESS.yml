@@ -18,3 +18,6 @@ settings:
   timeout: 0
   followRedirects: true
   maxRedirects: 5
+
+docs: |
+  Returns the physical address with the state and country resolved from their saved codes. Unconfigured addresses return {}.

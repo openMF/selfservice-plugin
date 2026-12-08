@@ -8,6 +8,7 @@ package org.apache.fineract.selfservice.loanaccount.api;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
@@ -19,6 +20,7 @@ import static org.mockito.Mockito.when;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.ws.rs.core.UriInfo;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import org.apache.fineract.infrastructure.core.data.CommandProcessingResult;
@@ -29,6 +31,7 @@ import org.apache.fineract.portfolio.loanaccount.api.LoanApiConstants;
 import org.apache.fineract.portfolio.loanaccount.api.LoanChargesApiResource;
 import org.apache.fineract.portfolio.loanaccount.api.LoanTransactionsApiResource;
 import org.apache.fineract.portfolio.loanaccount.api.LoansApiResource;
+import org.apache.fineract.portfolio.loanaccount.data.LoanChargeData;
 import org.apache.fineract.portfolio.loanaccount.domain.Loan;
 import org.apache.fineract.portfolio.loanaccount.domain.LoanRepositoryWrapper;
 import org.apache.fineract.portfolio.loanaccount.exception.LoanNotFoundException;
@@ -178,11 +181,12 @@ class SelfLoansApiResourceTest {
   @Test
   void retrieveAllLoanCharges_mappedLoan_returnsData() {
     mockLoanMapped();
-    when(loanChargesApiResource.retrieveAllLoanCharges(LOAN_ID, uriInfo)).thenReturn("[]");
+    final List<LoanChargeData> charges = List.of(mock(LoanChargeData.class));
+    when(loanChargesApiResource.retrieveAllLoanCharges(LOAN_ID, uriInfo)).thenReturn(charges);
 
-    String result = resource.retrieveAllLoanCharges(LOAN_ID, uriInfo);
+    Collection<LoanChargeData> result = resource.retrieveAllLoanCharges(LOAN_ID, uriInfo);
 
-    assertNotNull(result);
+    assertSame(charges, result);
     verify(loanChargesApiResource).retrieveAllLoanCharges(LOAN_ID, uriInfo);
   }
 
@@ -199,11 +203,12 @@ class SelfLoansApiResourceTest {
   @Test
   void retrieveLoanCharge_mappedLoan_returnsData() {
     mockLoanMapped();
-    when(loanChargesApiResource.retrieveLoanCharge(LOAN_ID, 50L, uriInfo)).thenReturn("{}");
+    final LoanChargeData charge = mock(LoanChargeData.class);
+    when(loanChargesApiResource.retrieveLoanCharge(LOAN_ID, 50L, uriInfo)).thenReturn(charge);
 
-    String result = resource.retrieveLoanCharge(LOAN_ID, 50L, uriInfo);
+    LoanChargeData result = resource.retrieveLoanCharge(LOAN_ID, 50L, uriInfo);
 
-    assertNotNull(result);
+    assertSame(charge, result);
     verify(loanChargesApiResource).retrieveLoanCharge(LOAN_ID, 50L, uriInfo);
   }
 

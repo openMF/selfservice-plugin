@@ -40,11 +40,15 @@ import org.apache.fineract.infrastructure.security.service.SqlValidator;
 import org.apache.fineract.organisation.office.data.OfficeData;
 import org.apache.fineract.organisation.office.exception.OfficeNotFoundException;
 import org.apache.fineract.organisation.office.service.OfficeReadPlatformService;
+import org.apache.fineract.selfservice.office.data.NearestOfficeData;
+import org.apache.fineract.selfservice.office.data.NearestOfficeSearch;
 import org.apache.fineract.selfservice.office.data.OfficeDetailsData;
 import org.apache.fineract.selfservice.office.data.OfficeGeolocationData;
 import org.apache.fineract.selfservice.office.data.OfficeServiceData;
 import org.apache.fineract.selfservice.office.data.SelfOfficeAddressData;
+import org.apache.fineract.selfservice.office.data.SelfOfficeWorkingHoursData;
 import org.apache.fineract.selfservice.office.service.SelfServiceOfficeReadPlatformService;
+import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -87,6 +91,9 @@ public class SelfOfficesApiResource {
 
   private static final String RESOURCE_NAME_FOR_PERMISSIONS = "OFFICE";
 
+  /** The largest {@code limit} accepted by {@code /nearest}; defaults to 5. */
+  static final String NEAREST_MAX_LIMIT_PROPERTY = "fineract.selfservice.offices.nearest.max-limit";
+
   private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
   private final SelfOfficeSwaggerMapper officeSwaggerMapper;
@@ -96,6 +103,7 @@ public class SelfOfficesApiResource {
   private final ApiRequestParameterHelper apiRequestParameterHelper;
   private final SqlValidator sqlValidator;
   private final SelfServiceOfficeReadPlatformService selfServiceOfficeReadPlatformService;
+  private final Environment environment;
 
   /**
    * Lists all offices visible to the authenticated self-service user, including address and
@@ -158,7 +166,9 @@ public class SelfOfficesApiResource {
     final boolean includeGeolocation =
         requestedFields == null || requestedFields.contains("geolocation");
 
-    if (!includeAddress && !includeGeolocation) {
+    final boolean includeFullName = requestedFields == null || requestedFields.contains("fullName");
+
+    if (!includeAddress && !includeGeolocation && !includeFullName) {
       return serializedOffices;
     }
 
@@ -184,6 +194,11 @@ public class SelfOfficesApiResource {
               ? selfServiceOfficeReadPlatformService.retrieveOfficeGeolocations(officeIds)
               : Map.of();
 
+      final Map<Long, String> fullNames =
+          includeFullName
+              ? selfServiceOfficeReadPlatformService.retrieveOfficeFullNames(officeIds)
+              : Map.of();
+
       int index = 0;
 
       for (OfficeData office : offices) {
@@ -195,6 +210,10 @@ public class SelfOfficesApiResource {
 
         if (!(officeNode instanceof ObjectNode officeJson)) {
           continue;
+        }
+
+        if (includeFullName) {
+          officeJson.put("fullName", fullNames.get(office.getId()));
         }
 
         if (includeAddress) {
@@ -224,6 +243,109 @@ public class SelfOfficesApiResource {
       throw new IllegalStateException(
           "Failed to enrich office list with address and geolocation data", exception);
     }
+  }
+
+  /**
+   * Finds the offices nearest to a point, ordered by distance, within the authenticated user's
+   * office hierarchy.
+   */
+  @GET
+  @Path("nearest")
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Find Nearest Offices",
+      description =
+          "Returns the offices nearest to the given coordinates, closest first, with the"
+              + " straight-line distance in meters. Offices without coordinates are skipped."
+              + " Coordinates come from the office pin, or else from its active address.\n\n"
+              + "Filters combine: services must all be offered; openNow uses the office's weekly"
+              + " schedule in the tenant's time zone and drops offices without one. openNow is"
+              + " null in the response when an office has no schedule. fields selects the"
+              + " optional sections (address, geolocation, schedule, services); all are"
+              + " included by default.\n\n"
+              + "Example Requests:\n\n"
+              + "self/offices/nearest?latitude=19.4326&longitude=-99.1332\n\n"
+              + "self/offices/nearest?latitude=19.4326&longitude=-99.1332&limit=3&radiusKm=10"
+              + "&services=cash,withdrawal&openNow=true\n\n"
+              + "self/offices/nearest?latitude=19.4326&longitude=-99.1332&name=centro"
+              + "&fields=address")
+  @ApiResponse(
+      responseCode = "200",
+      description = "OK",
+      content =
+          @Content(
+              array =
+                  @ArraySchema(
+                      schema =
+                          @Schema(
+                              implementation =
+                                  SelfOfficesApiResourceSwagger.GetNearestOfficesResponse.class))))
+  @ApiResponse(responseCode = "400", description = "A parameter is missing or invalid")
+  public String retrieveNearestOffices(
+      @QueryParam("latitude")
+          @Parameter(description = "Latitude in decimal degrees, -90 to 90", required = true)
+          final String latitude,
+      @QueryParam("longitude")
+          @Parameter(description = "Longitude in decimal degrees, -180 to 180", required = true)
+          final String longitude,
+      @QueryParam("limit")
+          @Parameter(
+              description =
+                  "Maximum number of offices to return. Defaults to 5, which is also the"
+                      + " default maximum ("
+                      + NEAREST_MAX_LIMIT_PROPERTY
+                      + ").")
+          final String limit,
+      @QueryParam("radiusKm")
+          @Parameter(description = "Only return offices within this many kilometers")
+          final String radiusKm,
+      @QueryParam("services")
+          @Parameter(
+              description =
+                  "Service external IDs or names, comma-separated or repeated, case-insensitive."
+                      + " An office must offer all of them. At most 10.")
+          final List<String> services,
+      @QueryParam("openNow") @Parameter(description = "true to return only offices open now")
+          final String openNow,
+      @QueryParam("name") @Parameter(description = "Part of the office name, case-insensitive")
+          final String name,
+      @QueryParam("externalId") @Parameter(description = "The office external ID, exact match")
+          final String externalId,
+      @QueryParam("city")
+          @Parameter(description = "The address city (municipality), case-insensitive")
+          final String city,
+      @QueryParam("state")
+          @Parameter(description = "The address state or province, case-insensitive")
+          final String state,
+      @QueryParam("fields")
+          @Parameter(
+              description = "Comma-separated sections: address, geolocation, schedule, services")
+          final String fields) {
+    context.authenticatedUser().validateHasReadPermission(RESOURCE_NAME_FOR_PERMISSIONS);
+    final NearestOfficeSearch search =
+        NearestOfficeSearch.parse(
+            latitude,
+            longitude,
+            limit,
+            radiusKm,
+            services,
+            openNow,
+            name,
+            externalId,
+            city,
+            state,
+            fields,
+            nearestMaxLimit());
+    final List<NearestOfficeData> offices =
+        selfServiceOfficeReadPlatformService.retrieveNearestOffices(search);
+    return OBJECT_MAPPER.writeValueAsString(offices);
+  }
+
+  private int nearestMaxLimit() {
+    final Integer configured =
+        environment.getProperty(
+            NEAREST_MAX_LIMIT_PROPERTY, Integer.class, NearestOfficeSearch.DEFAULT_LIMIT);
+    return configured == null ? NearestOfficeSearch.DEFAULT_LIMIT : configured;
   }
 
   /**
@@ -299,7 +421,19 @@ public class SelfOfficesApiResource {
           readPlatformService.retrieveAllowedParents(officeId);
       office = OfficeData.appendedTemplate(office, allowedParents);
     }
-    return toApiJsonSerializer.serialize(settings, office, RESPONSE_DATA_PARAMETERS);
+    final String serializedOffice =
+        toApiJsonSerializer.serialize(settings, office, RESPONSE_DATA_PARAMETERS);
+    final String fields = uriInfo.getQueryParameters().getFirst("fields");
+    if (fields != null
+        && !fields.isBlank()
+        && Arrays.stream(fields.split(",")).map(String::strip).noneMatch("fullName"::equals)) {
+      return serializedOffice;
+    }
+    if (OBJECT_MAPPER.readTree(serializedOffice) instanceof ObjectNode officeJson) {
+      officeJson.put("fullName", retrieveFullName(officeId));
+      return OBJECT_MAPPER.writeValueAsString(officeJson);
+    }
+    return serializedOffice;
   }
 
   /** Retrieves a single office by its external identifier. */
@@ -331,19 +465,26 @@ public class SelfOfficesApiResource {
           readPlatformService.retrieveAllowedParents(office.getId());
       office = OfficeData.appendedTemplate(office, allowedParents);
     }
-    return officeSwaggerMapper.toGetOfficesResponse(office);
+    final var response = officeSwaggerMapper.toGetOfficesResponse(office);
+    response.fullName = retrieveFullName(office.getId());
+    return response;
   }
 
-  /** Retrieves the id, name, and external id of a specific office. */
+  private String retrieveFullName(final Long officeId) {
+    return selfServiceOfficeReadPlatformService
+        .retrieveOfficeFullNames(List.of(officeId))
+        .get(officeId);
+  }
+
+  /** Retrieves the customer-facing profile of a specific office. */
   @GET
   @Path("{officeId}/details")
   @Produces({MediaType.APPLICATION_JSON})
   @Operation(
       summary = "Retrieve Office Details",
       description =
-          "Returns the office id, name, and external id.\n\n"
-              + "Example Request:\n\n"
-              + "self/offices/1/details")
+          "Returns the office details, address, geolocation, weekly schedule, and services. "
+              + "Use fields to select profile sections; core details are always included.")
   @ApiResponse(
       responseCode = "200",
       description = "OK",
@@ -354,14 +495,46 @@ public class SelfOfficesApiResource {
                       implementation =
                           SelfOfficesApiResourceSwagger.GetOfficeDetailsResponse.class)))
   public String retrieveOfficeDetails(
-      @PathParam("officeId") @Parameter(description = "officeId") final Long officeId) {
-    context.authenticatedUser().validateHasReadPermission(RESOURCE_NAME_FOR_PERMISSIONS);
-    if (officeId == null || officeId <= 0) {
-      throw new OfficeNotFoundException(officeId);
-    }
+      @PathParam("officeId") @Parameter(description = "officeId") final Long officeId,
+      @QueryParam("fields")
+          @Parameter(description = "Comma-separated address, geolocation, schedule, and services")
+          final String fields) {
+    validateReadOfficeRequest(officeId);
     final OfficeDetailsData data =
         selfServiceOfficeReadPlatformService.retrieveOfficeDetails(officeId);
-    return toApiJsonSerializer.serializeResult(data);
+    if (fields == null || fields.isBlank()) {
+      return OBJECT_MAPPER.writeValueAsString(data);
+    }
+
+    final Set<String> requestedFields =
+        new HashSet<>(Arrays.stream(fields.split(",")).map(String::strip).toList());
+    final ObjectNode profile = OBJECT_MAPPER.valueToTree(data);
+    for (String section : List.of("address", "geolocation", "schedule", "services")) {
+      if (!requestedFields.contains(section)) {
+        profile.remove(section);
+      }
+    }
+    return OBJECT_MAPPER.writeValueAsString(profile);
+  }
+
+  /** Retrieves a specific office's opening and closing times for the week. */
+  @GET
+  @Path("{officeId}/schedules")
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Retrieve Office Schedule",
+      description =
+          "Returns local working hours ordered from Monday to Sunday, with an empty list when"
+              + " unconfigured.")
+  @ApiResponse(
+      responseCode = "200",
+      description = "OK",
+      content = @Content(schema = @Schema(implementation = SelfOfficeWorkingHoursData.class)))
+  public String retrieveOfficeSchedule(
+      @PathParam("officeId") @Parameter(description = "officeId") final Long officeId) {
+    validateReadOfficeRequest(officeId);
+    return OBJECT_MAPPER.writeValueAsString(
+        selfServiceOfficeReadPlatformService.retrieveOfficeSchedule(officeId));
   }
 
   /** Retrieves the list of services offered by a specific office. */
@@ -387,10 +560,7 @@ public class SelfOfficesApiResource {
                                   SelfOfficesApiResourceSwagger.GetOfficeServicesResponse.class))))
   public String retrieveOfficeServices(
       @PathParam("officeId") @Parameter(description = "officeId") final Long officeId) {
-    context.authenticatedUser().validateHasReadPermission(RESOURCE_NAME_FOR_PERMISSIONS);
-    if (officeId == null || officeId <= 0) {
-      throw new OfficeNotFoundException(officeId);
-    }
+    validateReadOfficeRequest(officeId);
     final Collection<OfficeServiceData> data =
         selfServiceOfficeReadPlatformService.retrieveOfficeServices(officeId);
     return toApiJsonSerializer.serializeResult(data);
@@ -403,7 +573,7 @@ public class SelfOfficesApiResource {
   @Operation(
       summary = "Retrieve Office Geolocation",
       description =
-          "Returns the latitude and longitude of the office.\n\n"
+          "Returns the office coordinates and their source, or an empty object if unconfigured.\n\n"
               + "Example Request:\n\n"
               + "self/offices/1/geolocation")
   @ApiResponse(
@@ -417,13 +587,10 @@ public class SelfOfficesApiResource {
                           SelfOfficesApiResourceSwagger.GetOfficeGeolocationResponse.class)))
   public String retrieveOfficeGeolocation(
       @PathParam("officeId") @Parameter(description = "officeId") final Long officeId) {
-    context.authenticatedUser().validateHasReadPermission(RESOURCE_NAME_FOR_PERMISSIONS);
-    if (officeId == null || officeId <= 0) {
-      throw new OfficeNotFoundException(officeId);
-    }
+    validateReadOfficeRequest(officeId);
     final OfficeGeolocationData data =
         selfServiceOfficeReadPlatformService.retrieveOfficeGeolocation(officeId);
-    return toApiJsonSerializer.serializeResult(data);
+    return data == null ? "{}" : toApiJsonSerializer.serializeResult(data);
   }
 
   /** Retrieves the physical address of a specific office. */
@@ -433,7 +600,7 @@ public class SelfOfficesApiResource {
   @Operation(
       summary = "Retrieve Office Address",
       description =
-          "Returns the street, postal code, municipality, state, and country of the office.\n\n"
+          "Returns the full physical address of the office, or an empty object if unconfigured.\n\n"
               + "Example Request:\n\n"
               + "self/offices/1/address")
   @ApiResponse(
@@ -447,12 +614,16 @@ public class SelfOfficesApiResource {
                           SelfOfficesApiResourceSwagger.GetOfficeAddressResponse.class)))
   public String retrieveOfficeAddress(
       @PathParam("officeId") @Parameter(description = "officeId") final Long officeId) {
+    validateReadOfficeRequest(officeId);
+    final SelfOfficeAddressData data =
+        selfServiceOfficeReadPlatformService.retrieveOfficeAddress(officeId);
+    return data == null ? "{}" : toApiJsonSerializer.serializeResult(data);
+  }
+
+  private void validateReadOfficeRequest(Long officeId) {
     context.authenticatedUser().validateHasReadPermission(RESOURCE_NAME_FOR_PERMISSIONS);
     if (officeId == null || officeId <= 0) {
       throw new OfficeNotFoundException(officeId);
     }
-    final SelfOfficeAddressData data =
-        selfServiceOfficeReadPlatformService.retrieveOfficeAddress(officeId);
-    return toApiJsonSerializer.serializeResult(data);
   }
 }
