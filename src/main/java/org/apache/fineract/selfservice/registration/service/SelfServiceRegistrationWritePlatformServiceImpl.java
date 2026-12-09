@@ -1376,13 +1376,8 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
     }
     sanitizedJson.addProperty(SelfServiceApiConstants.officeIdParamName, officeId);
 
-    // isStaff defaults to false (self-service customers are never staff)
-    boolean isStaff = false;
-    if (originalJson.has(SelfServiceApiConstants.isStaffParamName)
-        && !originalJson.get(SelfServiceApiConstants.isStaffParamName).isJsonNull()) {
-      isStaff = originalJson.get(SelfServiceApiConstants.isStaffParamName).getAsBoolean();
-    }
-    sanitizedJson.addProperty(SelfServiceApiConstants.isStaffParamName, isStaff);
+    // Self-service customers are never staff, so a value sent by the caller is ignored
+    sanitizedJson.addProperty(SelfServiceApiConstants.isStaffParamName, false);
 
     String clientDateFormat =
         stringValueOrDefault(originalJson, SelfServiceApiConstants.dateFormatParamName, null);
