@@ -53,6 +53,7 @@ import org.apache.fineract.portfolio.client.exception.ClientNotFoundException;
 import org.apache.fineract.portfolio.client.service.ClientWritePlatformService;
 import org.apache.fineract.selfservice.api.data.TransactionDateRequest;
 import org.apache.fineract.selfservice.notification.SelfServiceNotificationEvent;
+import org.apache.fineract.selfservice.notification.util.BusinessDatesContext;
 import org.apache.fineract.selfservice.registration.SelfServiceApiConstants;
 import org.apache.fineract.selfservice.registration.domain.SelfServiceRegistration;
 import org.apache.fineract.selfservice.registration.domain.SelfServiceRegistrationRepository;
@@ -802,7 +803,7 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
     final HashMap<BusinessDateType, LocalDate> businessDatesSnapshot;
     HashMap<BusinessDateType, LocalDate> tempDates = null;
     try {
-      HashMap<BusinessDateType, LocalDate> dates = ThreadLocalContextUtil.getBusinessDates();
+      Map<BusinessDateType, LocalDate> dates = BusinessDatesContext.get();
       tempDates = dates != null ? new HashMap<>(dates) : null;
     } catch (IllegalArgumentException e) {
     }
@@ -868,7 +869,7 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
     final HashMap<BusinessDateType, LocalDate> businessDatesSnapshot;
     HashMap<BusinessDateType, LocalDate> tempDates = null;
     try {
-      HashMap<BusinessDateType, LocalDate> dates = ThreadLocalContextUtil.getBusinessDates();
+      Map<BusinessDateType, LocalDate> dates = BusinessDatesContext.get();
       tempDates = dates != null ? new HashMap<>(dates) : null;
     } catch (IllegalArgumentException e) {
     }
@@ -923,7 +924,7 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
     final HashMap<BusinessDateType, LocalDate> businessDatesSnapshot;
     HashMap<BusinessDateType, LocalDate> tempDates = null;
     try {
-      HashMap<BusinessDateType, LocalDate> dates = ThreadLocalContextUtil.getBusinessDates();
+      Map<BusinessDateType, LocalDate> dates = BusinessDatesContext.get();
       tempDates = dates != null ? new HashMap<>(dates) : null;
     } catch (IllegalArgumentException e) {
     }

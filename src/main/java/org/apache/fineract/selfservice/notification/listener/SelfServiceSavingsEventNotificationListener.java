@@ -34,6 +34,7 @@ import org.apache.fineract.portfolio.savings.service.SavingsAccountReadPlatformS
 import org.apache.fineract.selfservice.account.data.PucAddAccountRequest;
 import org.apache.fineract.selfservice.account.service.PucExternalApiClient;
 import org.apache.fineract.selfservice.notification.SelfServiceNotificationEvent;
+import org.apache.fineract.selfservice.notification.util.BusinessDatesContext;
 import org.apache.fineract.useradministration.domain.AppUser;
 import org.apache.fineract.useradministration.domain.AppUserRepository;
 import org.springframework.beans.factory.annotation.Value;
@@ -163,11 +164,11 @@ public class SelfServiceSavingsEventNotificationListener {
       }
 
       ThreadLocalContextUtil.setTenant(tenant);
-      // ThreadLocalContextUtil.setBusinessDates expects a concrete HashMap
+      // BusinessDatesContext.set works with both HashMap- and Map-based Fineract signatures
       HashMap<BusinessDateType, LocalDate> businessDates = new HashMap<>();
       // The tenant is set just above, so this is the tenant's day, not the server's
       businessDates.put(BusinessDateType.BUSINESS_DATE, DateUtils.getLocalDateOfTenant());
-      ThreadLocalContextUtil.setBusinessDates(businessDates);
+      BusinessDatesContext.set(businessDates);
 
       // JMS threads have no HTTP security context. Core services (e.g. ClientReadPlatformService)
       // call authenticatedUser() / officeHierarchy(). Install system user for this thread.
@@ -500,7 +501,7 @@ public class SelfServiceSavingsEventNotificationListener {
 
     HashMap<BusinessDateType, LocalDate> businessDates = null;
     try {
-      HashMap<BusinessDateType, LocalDate> dates = ThreadLocalContextUtil.getBusinessDates();
+      Map<BusinessDateType, LocalDate> dates = BusinessDatesContext.get();
       businessDates = dates != null ? new HashMap<>(dates) : null;
     } catch (Exception ignored) {
       // ignore

@@ -32,6 +32,7 @@ import org.apache.fineract.selfservice.external.client.ExternalNotificationSyste
 import org.apache.fineract.selfservice.notification.NotificationCooldownCache;
 import org.apache.fineract.selfservice.notification.SelfServiceNotificationEvent;
 import org.apache.fineract.selfservice.notification.SelfServiceTemplateService;
+import org.apache.fineract.selfservice.notification.util.BusinessDatesContext;
 import org.springframework.context.event.EventListener;
 import org.springframework.core.env.Environment;
 import org.springframework.scheduling.annotation.Async;
@@ -462,7 +463,7 @@ public class SelfServiceNotificationService {
       }
     }
     if (event.getBusinessDates() != null) {
-      ThreadLocalContextUtil.setBusinessDates(event.getBusinessDates());
+      BusinessDatesContext.set(event.getBusinessDates());
     }
   }
 }
