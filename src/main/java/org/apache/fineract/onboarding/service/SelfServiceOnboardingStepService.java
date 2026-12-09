@@ -128,6 +128,7 @@ public class SelfServiceOnboardingStepService {
       return;
     }
     initializeSteps(appUserId);
+    syncMissingSteps(appUserId);
     SelfServiceOnboardingStepDef target =
         stepDefRepository.findByStepCode(upToStepCode.trim().toUpperCase(Locale.ROOT)).orElse(null);
     if (target == null) {
@@ -156,6 +157,8 @@ public class SelfServiceOnboardingStepService {
       throw validationError("stepCode", "stepCode is required");
     }
     initializeSteps(appUserId);
+    // Rows for newly added active steps must exist before the returned progress is counted
+    syncMissingSteps(appUserId);
 
     String code = request.getStepCode().trim().toUpperCase(Locale.ROOT);
     SelfServiceOnboardingStepDef def =
@@ -246,7 +249,10 @@ public class SelfServiceOnboardingStepService {
     }
   }
 
-  private OnboardingProgressData buildProgress(List<SelfServiceOnboardingStep> steps) {
+  private OnboardingProgressData buildProgress(List<SelfServiceOnboardingStep> allSteps) {
+    // A step whose definition was switched off can no longer be updated, so it must not count
+    List<SelfServiceOnboardingStep> steps =
+        allSteps.stream().filter(s -> s.getStepDef().isActive()).toList();
     int total = steps.size();
     int completed =
         (int)
@@ -256,15 +262,16 @@ public class SelfServiceOnboardingStepService {
                         s.getStatus() == OnboardingStepStatus.COMPLETED
                             || s.getStatus() == OnboardingStepStatus.SKIPPED)
                 .count();
-    int percent = total == 0 ? 0 : (int) Math.round((completed * 100.0) / total);
+    // With rows but no active step left there is nothing more to do; no rows at all is not started
     boolean complete =
-        total > 0
+        !allSteps.isEmpty()
             && steps.stream()
                 .filter(s -> s.getStepDef().isRequired())
                 .allMatch(
                     s ->
                         s.getStatus() == OnboardingStepStatus.COMPLETED
                             || s.getStatus() == OnboardingStepStatus.SKIPPED);
+    int percent = total == 0 ? (complete ? 100 : 0) : (int) Math.round((completed * 100.0) / total);
 
     OnboardingStepData current =
         steps.stream()

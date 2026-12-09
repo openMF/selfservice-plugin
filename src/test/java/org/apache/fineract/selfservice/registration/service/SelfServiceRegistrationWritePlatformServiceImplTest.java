@@ -7,6 +7,7 @@
 package org.apache.fineract.selfservice.registration.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -29,8 +30,10 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Optional;
 import org.apache.fineract.command.core.CommandDispatcher;
 import org.apache.fineract.infrastructure.businessdate.domain.BusinessDateType;
+import org.apache.fineract.infrastructure.core.api.JsonCommand;
 import org.apache.fineract.infrastructure.core.data.ApiParameterError;
 import org.apache.fineract.infrastructure.core.domain.FineractPlatformTenant;
 import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidationException;
@@ -57,6 +60,7 @@ import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceU
 import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUserRepository;
 import org.apache.fineract.selfservice.useradministration.domain.SelfServiceUserDomainService;
 import org.apache.fineract.selfservice.useradministration.service.AppSelfServiceUserReadPlatformService;
+import org.apache.fineract.useradministration.domain.AppUser;
 import org.apache.fineract.useradministration.domain.AppUserRepository;
 import org.apache.fineract.useradministration.domain.PasswordValidationPolicy;
 import org.apache.fineract.useradministration.domain.PasswordValidationPolicyRepository;
@@ -66,12 +70,15 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.core.env.Environment;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @ExtendWith(MockitoExtension.class)
 @SuppressWarnings("unchecked")
@@ -567,6 +574,50 @@ class SelfServiceRegistrationWritePlatformServiceImplTest {
             () -> service.selfEnroll("{}", httpServletRequest));
     assertOnlyPasswordError(ex);
     verify(clientWritePlatformService, never()).createClient(any());
+  }
+
+  @Test
+  void selfEnroll_neverCreatesAStaffClient() {
+    when(fromApiJsonHelper.extractStringNamed(eq(SelfServiceApiConstants.usernameParamName), any()))
+        .thenReturn("jdoe");
+    when(fromApiJsonHelper.extractStringNamed(eq(SelfServiceApiConstants.passwordParamName), any()))
+        .thenReturn("Strong#Abc123");
+    when(fromApiJsonHelper.extractStringNamed(
+            eq(SelfServiceApiConstants.authenticationModeParamName), any()))
+        .thenReturn("email");
+    when(fromApiJsonHelper.extractStringNamed(eq(SelfServiceApiConstants.emailParamName), any()))
+        .thenReturn("john@test.com");
+    PasswordValidationPolicy policy = mock(PasswordValidationPolicy.class);
+    when(policy.getRegex()).thenReturn(".*");
+    when(passwordValidationPolicyRepository.findActivePasswordValidationPolicy())
+        .thenReturn(policy);
+    when(jdbcTemplate.queryForObject(anyString(), eq(Long.class), any())).thenReturn(1L);
+    when(appUserRepository.findById(1L)).thenReturn(Optional.of(mock(AppUser.class)));
+    ArgumentCaptor<JsonCommand> command = ArgumentCaptor.forClass(JsonCommand.class);
+    when(clientWritePlatformService.createClient(command.capture()))
+        .thenThrow(new IllegalStateException("stop after createClient"));
+
+    TransactionSynchronizationManager.initSynchronization();
+    try {
+      assertThrows(
+          IllegalStateException.class,
+          () ->
+              service.selfEnroll(
+                  "{\"legalFormId\":1,\"officeId\":1,\"firstname\":\"John\","
+                      + "\"lastname\":\"Doe\",\"isStaff\":true}",
+                  httpServletRequest));
+    } finally {
+      TransactionSynchronizationManager.clearSynchronization();
+      SecurityContextHolder.clearContext();
+    }
+
+    assertFalse(
+        command
+            .getValue()
+            .parsedJson()
+            .getAsJsonObject()
+            .get(SelfServiceApiConstants.isStaffParamName)
+            .getAsBoolean());
   }
 
   @Test
