@@ -7,6 +7,10 @@
 package org.apache.fineract.onboarding.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -16,6 +20,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import org.apache.fineract.infrastructure.core.util.TransactionDateUtil;
+import org.apache.fineract.onboarding.domain.OnboardingProgressData;
 import org.apache.fineract.onboarding.domain.OnboardingStepStatus;
 import org.apache.fineract.onboarding.domain.SelfServiceOnboardingStep;
 import org.apache.fineract.onboarding.domain.SelfServiceOnboardingStepDef;
@@ -104,5 +109,120 @@ class SelfServiceOnboardingStepServiceTest {
 
     assertEquals(OnboardingStepStatus.COMPLETED, step.getStatus());
     verify(stepRepository).saveAll(List.of(step));
+  }
+
+  @Test
+  void progressLeavesOutAStepWhoseDefinitionIsInactive() {
+    SelfServiceOnboardingStep done =
+        SelfServiceOnboardingStep.builder()
+            .appUserId(APP_USER_ID)
+            .stepDef(
+                SelfServiceOnboardingStepDef.builder()
+                    .stepCode("PERSONAL_DATA")
+                    .stepOrder(1)
+                    .required(true)
+                    .active(true)
+                    .build())
+            .status(OnboardingStepStatus.COMPLETED)
+            .build();
+    SelfServiceOnboardingStep switchedOff =
+        SelfServiceOnboardingStep.builder()
+            .appUserId(APP_USER_ID)
+            .stepDef(
+                SelfServiceOnboardingStepDef.builder()
+                    .stepCode("APOLO_VALIDATION")
+                    .stepOrder(2)
+                    .required(true)
+                    .active(false)
+                    .build())
+            .status(OnboardingStepStatus.PENDING)
+            .build();
+    when(stepRepository.findByAppUserIdOrdered(APP_USER_ID)).thenReturn(List.of(done, switchedOff));
+
+    OnboardingProgressData progress = service.getProgress(APP_USER_ID);
+
+    assertTrue(progress.isOnboardingComplete());
+    assertEquals(1, progress.getTotalSteps());
+    assertEquals(100, progress.getProgressPercent());
+    assertNull(progress.getCurrentStep());
+    assertEquals(1, progress.getSteps().size());
+  }
+
+  @Test
+  void progressStaysCompleteWhenEveryDefinitionIsInactive() {
+    SelfServiceOnboardingStep done =
+        SelfServiceOnboardingStep.builder()
+            .appUserId(APP_USER_ID)
+            .stepDef(
+                SelfServiceOnboardingStepDef.builder()
+                    .stepCode("PERSONAL_DATA")
+                    .stepOrder(1)
+                    .required(true)
+                    .active(false)
+                    .build())
+            .status(OnboardingStepStatus.COMPLETED)
+            .build();
+    when(stepRepository.findByAppUserIdOrdered(APP_USER_ID)).thenReturn(List.of(done));
+
+    OnboardingProgressData progress = service.getProgress(APP_USER_ID);
+
+    assertTrue(progress.isOnboardingComplete());
+    assertEquals(0, progress.getTotalSteps());
+    assertEquals(100, progress.getProgressPercent());
+  }
+
+  @Test
+  void progressWithNoStepsIsNotComplete() {
+    when(stepRepository.findByAppUserIdOrdered(APP_USER_ID)).thenReturn(List.of());
+
+    OnboardingProgressData progress = service.getProgress(APP_USER_ID);
+
+    assertFalse(progress.isOnboardingComplete());
+    assertEquals(0, progress.getProgressPercent());
+  }
+
+  @Test
+  void updateStepAddsRowsForNewActiveStepsBeforeCountingProgress() {
+    SelfServiceOnboardingStepDef existingDef =
+        SelfServiceOnboardingStepDef.builder()
+            .id(1L)
+            .stepCode(STEP_CODE)
+            .stepOrder(6)
+            .required(true)
+            .active(true)
+            .build();
+    SelfServiceOnboardingStepDef newDef =
+        SelfServiceOnboardingStepDef.builder()
+            .id(2L)
+            .stepCode("APOLO_VALIDATION")
+            .stepOrder(7)
+            .required(true)
+            .active(true)
+            .build();
+    SelfServiceOnboardingStep existing =
+        SelfServiceOnboardingStep.builder()
+            .appUserId(APP_USER_ID)
+            .stepDef(existingDef)
+            .status(OnboardingStepStatus.PENDING)
+            .build();
+    when(stepRepository.findByAppUserIdOrdered(APP_USER_ID)).thenReturn(List.of(existing));
+    when(stepDefRepository.findByActiveTrueOrderByStepOrderAsc())
+        .thenReturn(List.of(existingDef, newDef));
+    when(stepDefRepository.findByStepCodeAndActiveTrue(STEP_CODE))
+        .thenReturn(Optional.of(existingDef));
+    when(stepRepository.findByAppUserIdAndStepCode(APP_USER_ID, STEP_CODE))
+        .thenReturn(Optional.of(existing));
+    UpdateOnboardingStepRequest request = new UpdateOnboardingStepRequest();
+    request.setStepCode(STEP_CODE);
+
+    service.updateStep(APP_USER_ID, request);
+
+    verify(stepRepository)
+        .saveAll(
+            argThat(
+                (List<SelfServiceOnboardingStep> rows) ->
+                    rows.size() == 1
+                        && rows.get(0).getStepDef() == newDef
+                        && rows.get(0).getStatus() == OnboardingStepStatus.PENDING));
   }
 }
