@@ -63,7 +63,7 @@ import org.springframework.security.core.userdetails.User;
     uniqueConstraints =
         @UniqueConstraint(
             columnNames = {"username"},
-            name = "username_org"))
+            name = "uk_ss_user_username"))
 public class AppSelfServiceUser extends AbstractPersistableCustom<Long>
     implements PlatformUser, PlatformSelfServiceUser {
 

@@ -21,6 +21,10 @@ import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.Locale;
 import java.util.Properties;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -519,5 +523,103 @@ public class SelfServiceEnrollmentIntegrationTest extends SelfServiceIntegration
         0L,
         queryCount("select count(*) from request_audit_table where username = ?", secondUsername),
         "No registration request may be created for a non-active client");
+  }
+
+  /**
+   * Two registrations with the same username can both be made while none of them is confirmed. Only
+   * the first confirm may create the user, so the username is never used twice.
+   */
+  @Test
+  @DisplayName("Second confirm with the same username returns 409 and creates no second user")
+  void testSecondConfirmWithSameUsernameReturnsConflict() {
+    String username = "sameuser_" + numericId();
+    for (String accountNumber : new String[] {createActiveClient(), createActiveClient()}) {
+      given(SelfServiceTestUtils.requestSpec(getFineractPort()))
+          .body(registrationPayload(username, accountNumber))
+          .when()
+          .post(SelfServiceTestUtils.SELF_REGISTRATION_PATH)
+          .then()
+          .statusCode(200);
+    }
+    String firstToken = queryRegistrationToken(username, 0);
+    String secondToken = queryRegistrationToken(username, 1);
+
+    confirmRegistration(firstToken).then().statusCode(200);
+    confirmRegistration(secondToken)
+        .then()
+        .statusCode(409)
+        .body("userMessageGlobalisationCode", equalTo("error.msg.user.duplicate.username"));
+
+    assertEquals(
+        1L,
+        queryCount("select count(*) from m_appselfservice_user where username = ?", username),
+        "Only one user may have this username");
+  }
+
+  /** The database itself must stop a second user with the same username. */
+  @Test
+  @DisplayName("Username has a unique constraint in the database")
+  void testUsernameHasUniqueConstraint() {
+    // Checks the table, the column and that it is unique, not only the name
+    assertEquals(
+        "CREATE UNIQUE INDEX uk_ss_user_username ON public.m_appselfservice_user"
+            + " USING btree (username)",
+        querySingleValue(
+            "select pg_get_indexdef(oid) from pg_class where relname = ?", "uk_ss_user_username"));
+  }
+
+  /** Creates an active client "Test User" without a self-service user and returns its account. */
+  private String createActiveClient() {
+    String today =
+        LocalDate.now(ZoneId.of("UTC"))
+            .format(DateTimeFormatter.ofPattern("dd MMMM yyyy", Locale.ENGLISH));
+    Integer clientId =
+        given(SelfServiceTestUtils.requestSpecWithAuth(getFineractPort(), "mifos", "password"))
+            .body(
+                """
+                {
+                  "officeId": 1,
+                  "legalFormId": 1,
+                  "firstname": "Test",
+                  "lastname": "User",
+                  "active": true,
+                  "activationDate": "%s",
+                  "dateFormat": "dd MMMM yyyy",
+                  "locale": "en_GB"
+                }
+                """
+                    .formatted(today))
+            .when()
+            .post(SelfServiceTestUtils.CONTEXT_PATH + "/api/v1/clients")
+            .then()
+            .statusCode(200)
+            .extract()
+            .path("clientId");
+    return querySingleValue(
+        "select account_no from m_client where id = cast(? as bigint)", String.valueOf(clientId));
+  }
+
+  /** Returns the token of the registration with this username, in the order they were made. */
+  private String queryRegistrationToken(String username, int position) {
+    return querySingleValue(
+        "SELECT external_authorization_token FROM request_audit_table WHERE username = ?"
+            + " AND request_type = 'REGISTRATION' ORDER BY id LIMIT 1 OFFSET "
+            + position,
+        username);
+  }
+
+  /** Confirms a registration token and returns the response. */
+  private Response confirmRegistration(String token) {
+    return given(SelfServiceTestUtils.requestSpec(getFineractPort()))
+        .body(
+            """
+            { "externalAuthenticationToken": "%s" }
+            """
+                .formatted(token))
+        .when()
+        .post(SelfServiceTestUtils.SELF_REGISTRATION_PATH + "/user")
+        .then()
+        .extract()
+        .response();
   }
 }

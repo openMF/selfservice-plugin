@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+ Copyright since 2026 Mifos Initiative
+ This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+-->
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+                   http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+
+    <changeSet author="fineract" id="ss-0093-1">
+        <preConditions onFail="CONTINUE">
+            <not>
+                <indexExists tableName="m_appselfservice_user" indexName="uk_ss_user_username"/>
+            </not>
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM (
+                    SELECT username
+                    FROM m_appselfservice_user
+                    GROUP BY username
+                    HAVING COUNT(*) &gt; 1
+                ) duplicates
+            </sqlCheck>
+        </preConditions>
+        <comment>Two self service users must never have the same username. If old duplicates exist, this change is skipped and tried again on the next start, so the rule is added once they are cleaned. The name username_org is already used by m_appuser in Fineract core.</comment>
+        <addUniqueConstraint tableName="m_appselfservice_user" columnNames="username" constraintName="uk_ss_user_username"/>
+    </changeSet>
+
+</databaseChangeLog>
