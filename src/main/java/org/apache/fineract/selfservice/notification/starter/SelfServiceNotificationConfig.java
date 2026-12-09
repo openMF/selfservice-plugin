@@ -10,6 +10,7 @@ import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.util.HashMap;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -20,6 +21,7 @@ import org.apache.fineract.infrastructure.core.domain.FineractPlatformTenant;
 import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
 import org.apache.fineract.selfservice.notification.NotificationContext;
 import org.apache.fineract.selfservice.notification.NotificationCooldownCache;
+import org.apache.fineract.selfservice.notification.util.BusinessDatesContext;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -76,7 +78,7 @@ public class SelfServiceNotificationConfig {
                 ThreadLocalContextUtil.setTenant(tenant);
               }
               if (businessDates != null) {
-                ThreadLocalContextUtil.setBusinessDates(new HashMap<>(businessDates));
+                BusinessDatesContext.set(new HashMap<>(businessDates));
               }
               runnable.run();
             } finally {
@@ -99,8 +101,7 @@ public class SelfServiceNotificationConfig {
 
   private HashMap<BusinessDateType, LocalDate> currentBusinessDates() {
     try {
-      HashMap<BusinessDateType, LocalDate> businessDates =
-          ThreadLocalContextUtil.getBusinessDates();
+      Map<BusinessDateType, LocalDate> businessDates = BusinessDatesContext.get();
       return businessDates == null ? null : new HashMap<>(businessDates);
     } catch (IllegalArgumentException ex) {
       return null;

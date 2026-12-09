@@ -14,6 +14,7 @@ import lombok.Getter;
 import org.apache.fineract.infrastructure.businessdate.domain.BusinessDateType;
 import org.apache.fineract.infrastructure.core.domain.FineractPlatformTenant;
 import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
+import org.apache.fineract.selfservice.notification.util.BusinessDatesContext;
 import org.springframework.context.ApplicationEvent;
 
 /**
@@ -254,7 +255,7 @@ public class SelfServiceNotificationEvent extends ApplicationEvent {
 
     HashMap<BusinessDateType, LocalDate> businessDatesSnapshot = null;
     try {
-      HashMap<BusinessDateType, LocalDate> dates = ThreadLocalContextUtil.getBusinessDates();
+      Map<BusinessDateType, LocalDate> dates = BusinessDatesContext.get();
       businessDatesSnapshot = dates != null ? new HashMap<>(dates) : null;
     } catch (IllegalArgumentException ignored) {
     }
@@ -300,7 +301,7 @@ public class SelfServiceNotificationEvent extends ApplicationEvent {
 
     HashMap<BusinessDateType, LocalDate> businessDatesSnapshot = null;
     try {
-      HashMap<BusinessDateType, LocalDate> dates = ThreadLocalContextUtil.getBusinessDates();
+      Map<BusinessDateType, LocalDate> dates = BusinessDatesContext.get();
       businessDatesSnapshot = dates != null ? new HashMap<>(dates) : null;
     } catch (IllegalArgumentException ignored) {
     }
