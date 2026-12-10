@@ -500,14 +500,7 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
   @Override
   public SelfServiceRegistration selfEnroll(
       String apiRequestBodyAsJson, HttpServletRequest httpRequest) {
-    try {
-      JsonObject prettyJson = JsonParser.parseString(apiRequestBodyAsJson).getAsJsonObject();
-      log.info(
-          ">>> Self-Enrollment Payload (Pretty):\n{}",
-          new GsonBuilder().setPrettyPrinting().create().toJson(prettyJson));
-    } catch (Exception e) {
-      log.info(">>> Self-Enrollment RAW Payload: {}", apiRequestBodyAsJson);
-    }
+    // The request body is not logged: it holds the password and the person's details
     Gson gson = new Gson();
     final Type typeOfMap = new TypeToken<Map<String, Object>>() {}.getType();
     final List<ApiParameterError> dataValidationErrors = new ArrayList<>();
