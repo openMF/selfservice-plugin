@@ -585,6 +585,8 @@ class SelfServiceRegistrationWritePlatformServiceImplTest {
   @ParameterizedTest
   @ValueSource(strings = {"null", "\"abc\"", "{}", "3", "2.5", "4294967297"})
   void selfEnroll_rejectsAnInvalidLegalFormIdWithA400(String legalFormId) {
+    // an existing username must not turn the legalFormId 400 into a 409
+    lenient().when(appUserReadPlatformService.isUsernameExist("jdoe")).thenReturn(true);
     when(fromApiJsonHelper.extractStringNamed(eq(SelfServiceApiConstants.usernameParamName), any()))
         .thenReturn("jdoe");
     when(fromApiJsonHelper.extractStringNamed(eq(SelfServiceApiConstants.passwordParamName), any()))

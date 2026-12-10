@@ -588,9 +588,14 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
       throw new PlatformApiDataValidationException(dataValidationErrors);
     }
 
+    JsonObject originalJson = JsonParser.parseString(apiRequestBodyAsJson).getAsJsonObject();
+    // a bad legalFormId must be a 400 even when the username already exists (409)
+    if (originalJson.has(SelfServiceApiConstants.legalFormIdParamName)) {
+      legalFormIdFrom(originalJson.get(SelfServiceApiConstants.legalFormIdParamName));
+    }
+
     validateForDuplicateUsernameForEnrollment(username);
 
-    JsonObject originalJson = JsonParser.parseString(apiRequestBodyAsJson).getAsJsonObject();
     // CRITICAL: normalize + force tenant dates (override any client-submitted submittedOnDate /
     // activationDate). Supports both Person (legalFormId=1) and Entity (legalFormId=2).
     JsonObject sanitizedJson = normalizeSelfEnrollmentClientPayload(originalJson);
