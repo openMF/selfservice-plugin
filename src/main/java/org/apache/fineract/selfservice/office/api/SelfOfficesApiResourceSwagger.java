@@ -6,6 +6,7 @@
  */
 package org.apache.fineract.selfservice.office.api;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.time.LocalDate;
 import java.util.Collection;
@@ -39,6 +40,10 @@ final class SelfOfficesApiResourceSwagger {
 
     @Schema(example = ".")
     public String hierarchy;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    @Schema(example = "Head Office")
+    public String parentName;
 
     @Schema(example = "dd MMMM yyyy")
     public String dateFormat;
