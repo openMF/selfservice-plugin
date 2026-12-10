@@ -583,7 +583,7 @@ class SelfServiceRegistrationWritePlatformServiceImplTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"null", "\"abc\"", "{}", "3"})
+  @ValueSource(strings = {"null", "\"abc\"", "{}", "3", "2.5", "4294967297"})
   void selfEnroll_rejectsAnInvalidLegalFormIdWithA400(String legalFormId) {
     when(fromApiJsonHelper.extractStringNamed(eq(SelfServiceApiConstants.usernameParamName), any()))
         .thenReturn("jdoe");

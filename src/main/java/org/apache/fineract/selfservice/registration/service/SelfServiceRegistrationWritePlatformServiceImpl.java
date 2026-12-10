@@ -1231,12 +1231,13 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
   private static int legalFormIdFrom(JsonElement value) {
     try {
       if (value.isJsonPrimitive()) {
-        final int legalFormId = value.getAsInt();
+        // intValueExact so 2.5 or 4294967297 is refused instead of truncated to a valid id
+        final int legalFormId = value.getAsBigDecimal().intValueExact();
         if (legalFormId == LEGAL_FORM_PERSON || legalFormId == LEGAL_FORM_ENTITY) {
           return legalFormId;
         }
       }
-    } catch (NumberFormatException e) {
+    } catch (NumberFormatException | ArithmeticException e) {
       // falls through to the validation error
     }
     throw new PlatformApiDataValidationException(
