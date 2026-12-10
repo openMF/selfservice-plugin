@@ -29,7 +29,9 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
+import org.apache.fineract.infrastructure.core.annotation.PartialResponseParameters;
 import org.apache.fineract.infrastructure.core.api.ApiRequestParameterHelper;
 import org.apache.fineract.infrastructure.core.serialization.ApiRequestJsonSerializationSettings;
 import org.apache.fineract.infrastructure.core.serialization.DefaultToApiJsonSerializer;
@@ -452,6 +454,21 @@ public class SelfOfficesApiResource {
               + "\n"
               + "\n"
               + "offices/external-id/asd123?fields=id,name,parentName")
+  @PartialResponseParameters({
+    "id",
+    "name",
+    "fullName",
+    "nameDecorated",
+    "externalId",
+    "openingDate",
+    "hierarchy",
+    "parentName",
+    "dateFormat",
+    "locale",
+    "address",
+    "geolocation",
+    "allowedParents"
+  })
   public SelfOfficesApiResourceSwagger.GetOfficesResponse retrieveOfficeByExternalId(
       @PathParam("externalId") @Parameter(description = "externalId") final String externalId,
       @Context final UriInfo uriInfo) {
@@ -466,7 +483,17 @@ public class SelfOfficesApiResource {
       office = OfficeData.appendedTemplate(office, allowedParents);
     }
     final var response = officeSwaggerMapper.toGetOfficesResponse(office);
-    response.fullName = retrieveFullName(office.getId());
+    final Set<String> requestedFields =
+        settings.getParametersForPartialResponse().stream()
+            .map(String::trim)
+            .filter(field -> !field.isEmpty())
+            .collect(Collectors.toSet());
+    if (requestedFields.isEmpty() || requestedFields.contains("fullName")) {
+      response.fullName = retrieveFullName(office.getId());
+    }
+    if (requestedFields.contains("parentName")) {
+      response.parentName = office.getParentName();
+    }
     return response;
   }
 

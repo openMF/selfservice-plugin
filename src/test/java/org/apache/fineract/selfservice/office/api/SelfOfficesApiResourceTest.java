@@ -9,6 +9,7 @@ package org.apache.fineract.selfservice.office.api;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -284,18 +285,64 @@ class SelfOfficesApiResourceTest {
   }
 
   @Test
-  void retrieveOfficeByExternalId_includesFullName() {
+  void retrieveOfficeByExternalId_withoutFields_preservesDefaultResponse() {
     mockAuthenticatedUserWithPermission();
-    UriInfo uriInfo = officeQuery(null);
-    OfficeData office = mock(OfficeData.class);
+    OfficeData office = mockOfficeByExternalId();
     when(office.getId()).thenReturn(OFFICE_ID);
-    when(readPlatformService.retrieveOfficeWithExternalId(any())).thenReturn(office);
-    when(officeSwaggerMapper.toGetOfficesResponse(office))
-        .thenReturn(new SelfOfficesApiResourceSwagger.GetOfficesResponse());
     when(selfServiceOfficeReadPlatformService.retrieveOfficeFullNames(List.of(OFFICE_ID)))
         .thenReturn(Map.of(OFFICE_ID, FULL_NAME));
 
-    assertEquals(FULL_NAME, resource.retrieveOfficeByExternalId("HO-001", uriInfo).fullName);
+    var response = resource.retrieveOfficeByExternalId("HO-001", officeQuery(null));
+
+    assertEquals(OFFICE_ID, response.id);
+    assertEquals("District Office", response.name);
+    assertEquals(FULL_NAME, response.fullName);
+    assertNull(response.parentName);
+  }
+
+  @Test
+  void retrieveOfficeByExternalId_withoutFullName_skipsFullNameLookup() {
+    mockAuthenticatedUserWithPermission();
+    mockOfficeByExternalId();
+
+    var response = resource.retrieveOfficeByExternalId("HO-001", officeQuery("id"));
+
+    assertNull(response.fullName);
+    verify(selfServiceOfficeReadPlatformService, never()).retrieveOfficeFullNames(any());
+  }
+
+  @Test
+  void retrieveOfficeByExternalId_withFullName_populatesRequestedFullName() {
+    mockAuthenticatedUserWithPermission();
+    OfficeData office = mockOfficeByExternalId();
+    when(office.getId()).thenReturn(OFFICE_ID);
+    when(selfServiceOfficeReadPlatformService.retrieveOfficeFullNames(List.of(OFFICE_ID)))
+        .thenReturn(Map.of(OFFICE_ID, FULL_NAME));
+
+    var response = resource.retrieveOfficeByExternalId("HO-001", officeQuery("id, fullName "));
+
+    assertEquals(FULL_NAME, response.fullName);
+  }
+
+  @Test
+  void retrieveOfficeByExternalId_returnsDocumentedParentNameWhenRequested() {
+    mockAuthenticatedUserWithPermission();
+    OfficeData office = mockOfficeByExternalId();
+    when(office.getParentName()).thenReturn("Head Office");
+
+    var response = resource.retrieveOfficeByExternalId("HO-001", officeQuery("id,name,parentName"));
+
+    assertEquals("Head Office", response.parentName);
+  }
+
+  private OfficeData mockOfficeByExternalId() {
+    OfficeData office = mock(OfficeData.class);
+    when(readPlatformService.retrieveOfficeWithExternalId(any())).thenReturn(office);
+    var response = new SelfOfficesApiResourceSwagger.GetOfficesResponse();
+    response.id = OFFICE_ID;
+    response.name = "District Office";
+    when(officeSwaggerMapper.toGetOfficesResponse(office)).thenReturn(response);
+    return office;
   }
 
   private UriInfo officeQuery(String fields) {
@@ -305,8 +352,7 @@ class SelfOfficesApiResourceTest {
       parameters.putSingle("fields", fields);
     }
     when(uriInfo.getQueryParameters()).thenReturn(parameters);
-    when(apiRequestParameterHelper.process(parameters))
-        .thenReturn(mock(ApiRequestJsonSerializationSettings.class));
+    when(apiRequestParameterHelper.process(parameters)).thenCallRealMethod();
     return uriInfo;
   }
 

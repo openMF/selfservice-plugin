@@ -495,6 +495,22 @@ VALUES (%s, %s, %s, %s);
   }
 
   @Test
+  void retrieveOfficeByExternalId_returnsOnlyRequestedFields() {
+    final String officePath = SELF_OFFICES_PATH + "/external-id/MX712-A-" + nearestSuffix;
+    final Response response = customerRequest().queryParam("fields", "id").get(officePath);
+
+    assertThat(response.statusCode()).isEqualTo(200);
+    assertThat(response.jsonPath().getMap("$")).isEqualTo(Map.of("id", nearestA));
+
+    final Response defaultResponse = customerRequest().get(officePath);
+    assertThat(defaultResponse.statusCode()).isEqualTo(200);
+    assertThat(defaultResponse.jsonPath().getMap("$"))
+        .containsEntry("id", nearestA)
+        .containsEntry("name", "Nearest A " + nearestSuffix)
+        .doesNotContainKey("parentName");
+  }
+
+  @Test
   void retrieveSchedule_returnsSavedHoursInWeekdayOrder() {
     final Response response =
         customerRequest().get(SELF_OFFICES_PATH + "/" + officeId + "/schedules");
