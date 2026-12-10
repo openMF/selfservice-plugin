@@ -158,10 +158,8 @@ public class SelfOfficesApiResource {
     final String serializedOffices =
         toApiJsonSerializer.serialize(settings, offices, RESPONSE_DATA_PARAMETERS);
 
-    final String fields = uriInfo.getQueryParameters().getFirst("fields");
-
     final Set<String> requestedFields =
-        fields == null || fields.isBlank() ? null : new HashSet<>(Arrays.asList(fields.split(",")));
+        settings.isPartialResponseRequired() ? settings.getParametersForPartialResponse() : null;
 
     final boolean includeAddress = requestedFields == null || requestedFields.contains("address");
 
