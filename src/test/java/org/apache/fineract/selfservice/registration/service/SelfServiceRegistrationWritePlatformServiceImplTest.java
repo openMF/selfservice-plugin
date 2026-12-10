@@ -24,6 +24,9 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import jakarta.servlet.http.HttpServletRequest;
 import java.sql.SQLException;
 import java.time.LocalDate;
@@ -73,6 +76,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.core.env.Environment;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -574,6 +578,45 @@ class SelfServiceRegistrationWritePlatformServiceImplTest {
             () -> service.selfEnroll("{}", httpServletRequest));
     assertOnlyPasswordError(ex);
     verify(clientWritePlatformService, never()).createClient(any());
+  }
+
+  @Test
+  void selfEnroll_doesNotLogThePassword() {
+    Logger logger =
+        (Logger) LoggerFactory.getLogger(SelfServiceRegistrationWritePlatformServiceImpl.class);
+    ListAppender<ILoggingEvent> logs = new ListAppender<>();
+    logs.start();
+    logger.addAppender(logs);
+    when(fromApiJsonHelper.extractStringNamed(eq(SelfServiceApiConstants.usernameParamName), any()))
+        .thenReturn("jdoe");
+    // a blank password stops the request at validation, after the point where the body was logged
+    when(fromApiJsonHelper.extractStringNamed(eq(SelfServiceApiConstants.passwordParamName), any()))
+        .thenReturn(null);
+    when(fromApiJsonHelper.extractStringNamed(
+            eq(SelfServiceApiConstants.authenticationModeParamName), any()))
+        .thenReturn("email");
+    when(fromApiJsonHelper.extractStringNamed(eq(SelfServiceApiConstants.emailParamName), any()))
+        .thenReturn("john@test.com");
+    when(fromApiJsonHelper.extractStringNamed(
+            eq(SelfServiceApiConstants.mobileNumberParamName), any()))
+        .thenReturn(null);
+    PasswordValidationPolicy policy = mock(PasswordValidationPolicy.class);
+    when(policy.getRegex()).thenReturn(".*");
+    when(passwordValidationPolicyRepository.findActivePasswordValidationPolicy())
+        .thenReturn(policy);
+
+    try {
+      assertThrows(
+          PlatformApiDataValidationException.class,
+          () ->
+              service.selfEnroll(
+                  "{\"username\":\"jdoe\",\"password\":\"Secret#Pass99\"}", httpServletRequest));
+    } finally {
+      logger.detachAppender(logs);
+    }
+
+    assertTrue(
+        logs.list.stream().noneMatch(e -> e.getFormattedMessage().contains("Secret#Pass99")));
   }
 
   @Test
