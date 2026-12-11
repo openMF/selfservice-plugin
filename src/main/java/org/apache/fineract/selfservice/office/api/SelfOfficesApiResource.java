@@ -30,10 +30,15 @@ import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.UriInfo;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.apache.fineract.infrastructure.core.api.ApiRequestParameterHelper;
 import org.apache.fineract.infrastructure.core.serialization.ApiRequestJsonSerializationSettings;
@@ -49,6 +54,8 @@ import org.apache.fineract.selfservice.office.data.OfficeDetailsData;
 import org.apache.fineract.selfservice.office.data.OfficeGeolocationData;
 import org.apache.fineract.selfservice.office.data.OfficeServiceData;
 import org.apache.fineract.selfservice.office.data.SelfOfficeAddressData;
+import org.apache.fineract.selfservice.office.data.SelfOfficeData;
+import org.apache.fineract.selfservice.office.data.SelfOfficeWorkingHoursData;
 import org.apache.fineract.selfservice.office.service.SelfServiceOfficeReadPlatformService;
 import org.springframework.stereotype.Component;
 
@@ -80,14 +87,18 @@ public class SelfOfficesApiResource {
               "hierarchy",
               "parentId",
               "parentName",
-              "allowedParents"));
+              "allowedParents",
+              "address",
+              "geolocation",
+              "schedule",
+              "services"));
 
   private static final String RESOURCE_NAME_FOR_PERMISSIONS = "OFFICE";
 
   private final SelfOfficeSwaggerMapper officeSwaggerMapper;
   private final PlatformSecurityContext context;
   private final OfficeReadPlatformService readPlatformService;
-  private final DefaultToApiJsonSerializer<OfficeData> toApiJsonSerializer;
+  private final DefaultToApiJsonSerializer<Object> toApiJsonSerializer;
   private final ApiRequestParameterHelper apiRequestParameterHelper;
   private final SqlValidator sqlValidator;
   private final SelfServiceOfficeReadPlatformService selfServiceOfficeReadPlatformService;
@@ -99,10 +110,10 @@ public class SelfOfficesApiResource {
       description =
           "Example Requests:\n"
               + "\n"
-              + "offices\n"
+              + "self/offices\n"
               + "\n"
               + "\n"
-              + "offices?fields=id,name,openingDate")
+              + "self/offices?fields=id,name,openingDate,address,geolocation,schedule,services")
   @ApiResponse(
       responseCode = "200",
       description = "OK",
@@ -140,7 +151,49 @@ public class SelfOfficesApiResource {
         readPlatformService.retrieveAllOffices(onlyManualEntries, searchParameters);
     final ApiRequestJsonSerializationSettings settings =
         apiRequestParameterHelper.process(uriInfo.getQueryParameters());
-    return toApiJsonSerializer.serialize(settings, offices, RESPONSE_DATA_PARAMETERS);
+
+    final boolean partial = settings.isPartialResponseRequired();
+    final Set<String> responseParams =
+        settings.getParametersForPartialResponse() != null
+            ? settings.getParametersForPartialResponse()
+            : Set.of();
+    final boolean includeAddress = !partial || responseParams.contains("address");
+    final boolean includeGeolocation = partial && responseParams.contains("geolocation");
+    final boolean includeSchedule = partial && responseParams.contains("schedule");
+    final boolean includeServices = partial && responseParams.contains("services");
+
+    final List<Long> officeIds =
+        offices.stream().map(OfficeData::getId).filter(Objects::nonNull).toList();
+    final Map<Long, SelfOfficeAddressData> addresses =
+        includeAddress
+            ? selfServiceOfficeReadPlatformService.retrieveOfficeAddresses(officeIds)
+            : Map.of();
+    final Map<Long, OfficeGeolocationData> geolocations =
+        includeGeolocation
+            ? selfServiceOfficeReadPlatformService.retrieveOfficeGeolocations(officeIds)
+            : Map.of();
+    final Map<Long, SelfOfficeWorkingHoursData> schedules =
+        includeSchedule
+            ? selfServiceOfficeReadPlatformService.retrieveOfficeSchedules(officeIds)
+            : Map.of();
+    final Map<Long, Collection<OfficeServiceData>> services =
+        includeServices
+            ? selfServiceOfficeReadPlatformService.retrieveOfficeServices(officeIds)
+            : Map.of();
+
+    final Collection<Object> enriched =
+        offices.stream()
+            .map(
+                office ->
+                    (Object)
+                        SelfOfficeData.fromOfficeData(
+                            office,
+                            addresses.get(office.getId()),
+                            geolocations.get(office.getId()),
+                            schedules.get(office.getId()),
+                            services.get(office.getId())))
+            .toList();
+    return toApiJsonSerializer.serialize(settings, enriched, RESPONSE_DATA_PARAMETERS);
   }
 
   @GET
@@ -268,9 +321,11 @@ public class SelfOfficesApiResource {
   @Path("{officeId}/details")
   @Produces({MediaType.APPLICATION_JSON})
   @Operation(
-      summary = "Retrieve Office Details",
+      summary = "Retrieve Consolidated Office Profile",
       description =
-          "Returns the office id, name, and external id.\n\nExample Request:\n\nself/offices/1/details")
+          "Returns the office core details along with address, geolocation, weekly schedule, and"
+              + " services. Optionally filter sections using the fields query parameter"
+              + " (address,geolocation,schedule,services).\n\nExample Requests:\n\nself/offices/1/details\n\nself/offices/1/details?fields=address,schedule")
   @ApiResponse(
       responseCode = "200",
       description = "OK",
@@ -281,21 +336,30 @@ public class SelfOfficesApiResource {
                       implementation =
                           SelfOfficesApiResourceSwagger.GetOfficeDetailsResponse.class)))
   /**
-   * Retrieves the id, name, and external id of a specific office.
+   * Retrieves the consolidated profile of a specific office, optionally filtered to requested
+   * sections.
    *
    * @param officeId the office identifier
-   * @return JSON representation of the office details
+   * @param fields optional comma-separated list of sections ({@code address}, {@code geolocation},
+   *     {@code schedule}, {@code services})
+   * @return JSON representation of the consolidated office profile
    * @throws OfficeNotFoundException if the office does not exist or is outside the user's hierarchy
    */
   public String retrieveOfficeDetails(
-      @PathParam("officeId") @Parameter(description = "officeId") final Long officeId) {
+      @PathParam("officeId") @Parameter(description = "officeId") final Long officeId,
+      @QueryParam("fields")
+          @Parameter(
+              description =
+                  "Optional comma-separated sections: address,geolocation,schedule,services")
+          final String fields) {
     context.authenticatedUser().validateHasReadPermission(RESOURCE_NAME_FOR_PERMISSIONS);
     if (officeId == null || officeId <= 0) {
       throw new OfficeNotFoundException(officeId);
     }
+    final Set<String> requestedSections = parseRequestedSections(fields);
     final OfficeDetailsData data =
-        selfServiceOfficeReadPlatformService.retrieveOfficeDetails(officeId);
-    return toApiJsonSerializer.serializeResult(data);
+        selfServiceOfficeReadPlatformService.retrieveOfficeDetails(officeId, requestedSections);
+    return toApiJsonSerializer.serialize(data);
   }
 
   @GET
@@ -340,7 +404,9 @@ public class SelfOfficesApiResource {
   @Operation(
       summary = "Retrieve Office Geolocation",
       description =
-          "Returns the latitude and longitude of the office.\n\nExample Request:\n\nself/offices/1/geolocation")
+          "Returns the latitude, longitude, and source of the office coordinates. Falls back to"
+              + " active address coordinates if no explicit geolocation is configured. Returns an"
+              + " empty JSON object {} when unconfigured.\n\nExample Request:\n\nself/offices/1/geolocation")
   @ApiResponse(
       responseCode = "200",
       description = "OK",
@@ -351,10 +417,10 @@ public class SelfOfficesApiResource {
                       implementation =
                           SelfOfficesApiResourceSwagger.GetOfficeGeolocationResponse.class)))
   /**
-   * Retrieves the latitude and longitude of a specific office.
+   * Retrieves the latitude, longitude, and source of a specific office.
    *
    * @param officeId the office identifier
-   * @return JSON representation of the geolocation, or {@code null} if no geolocation is recorded
+   * @return JSON representation of the geolocation, or {@code {}} if no geolocation is recorded
    * @throws OfficeNotFoundException if the office does not exist or is outside the user's hierarchy
    */
   public String retrieveOfficeGeolocation(
@@ -365,7 +431,7 @@ public class SelfOfficesApiResource {
     }
     final OfficeGeolocationData data =
         selfServiceOfficeReadPlatformService.retrieveOfficeGeolocation(officeId);
-    return toApiJsonSerializer.serializeResult(data);
+    return toApiJsonSerializer.serialize(data != null ? data : OfficeGeolocationData.empty());
   }
 
   @GET
@@ -374,7 +440,9 @@ public class SelfOfficesApiResource {
   @Operation(
       summary = "Retrieve Office Address",
       description =
-          "Returns the street, postal code, municipality, state, and country of the office.\n\nExample Request:\n\nself/offices/1/address")
+          "Returns the physical address of the office including street, address lines, town/village,"
+              + " municipality, county/district, state, country, postal code, address type, and"
+              + " coordinates. Returns an empty JSON object {} when unconfigured.\n\nExample Request:\n\nself/offices/1/address")
   @ApiResponse(
       responseCode = "200",
       description = "OK",
@@ -388,7 +456,7 @@ public class SelfOfficesApiResource {
    * Retrieves the physical address of a specific office.
    *
    * @param officeId the office identifier
-   * @return JSON representation of the address, or {@code null} if unavailable
+   * @return JSON representation of the address, or {@code {}} if unavailable
    * @throws OfficeNotFoundException if the office does not exist or is outside the user's hierarchy
    */
   public String retrieveOfficeAddress(
@@ -399,6 +467,54 @@ public class SelfOfficesApiResource {
     }
     final SelfOfficeAddressData data =
         selfServiceOfficeReadPlatformService.retrieveOfficeAddress(officeId);
+    return toApiJsonSerializer.serialize(data != null ? data : SelfOfficeAddressData.empty());
+  }
+
+  @GET
+  @Path("{officeId}/schedules")
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Retrieve Office Weekly Schedule",
+      description =
+          "Returns the 7-day weekly working hours schedule of the office ordered Monday to Sunday."
+              + " Times are formatted as ISO HH:mm in the tenant's local time. Returns days: []"
+              + " when no schedule is configured.\n\nExample Request:\n\nself/offices/1/schedules")
+  @ApiResponse(
+      responseCode = "200",
+      description = "OK",
+      content =
+          @Content(
+              schema =
+                  @Schema(
+                      implementation =
+                          SelfOfficesApiResourceSwagger.GetOfficeWorkingHoursResponse.class)))
+  /**
+   * Retrieves the weekly working hours schedule of a specific office.
+   *
+   * @param officeId the office identifier
+   * @return JSON representation of the office weekly schedule
+   * @throws OfficeNotFoundException if the office does not exist or is outside the user's hierarchy
+   */
+  public String retrieveOfficeSchedules(
+      @PathParam("officeId") @Parameter(description = "officeId") final Long officeId) {
+    context.authenticatedUser().validateHasReadPermission(RESOURCE_NAME_FOR_PERMISSIONS);
+    if (officeId == null || officeId <= 0) {
+      throw new OfficeNotFoundException(officeId);
+    }
+    final SelfOfficeWorkingHoursData data =
+        selfServiceOfficeReadPlatformService.retrieveOfficeSchedule(officeId);
     return toApiJsonSerializer.serializeResult(data);
+  }
+
+  private static Set<String> parseRequestedSections(final String fields) {
+    if (fields == null || fields.isBlank()) {
+      return null;
+    }
+    final Set<String> sections =
+        Arrays.stream(fields.split(","))
+            .map(s -> s.trim().toLowerCase(Locale.ROOT))
+            .filter(s -> !s.isEmpty())
+            .collect(Collectors.toSet());
+    return sections.isEmpty() ? null : sections;
   }
 }

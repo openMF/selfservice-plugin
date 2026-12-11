@@ -18,8 +18,20 @@ This is a plugin that extends Apache Fineract with self-service features. Users 
 - Self-service user registration and authentication
 - Savings and loan account management
 - Product browsing and discovery
+- Office profiles and branch details (`/v1/self/offices`)
 - Secure multi-tenant operations
 - RESTful API endpoints
+
+## Office Profile Endpoints (`/v1/self/offices`)
+
+All endpoints require authentication with the `READ_OFFICE` permission and enforce office hierarchy scoping (returning `404` for offices outside the user's hierarchy). Empty unconfigured sections return HTTP `200` with `{}` (objects) or `[]` / `{"officeId": id, "days": []}` (lists), never bare `null`.
+
+- `GET /v1/self/offices` — Lists offices in hierarchy with address enrichment; supports `?fields=` including `address`, `geolocation`, `schedule`, `services`.
+- `GET /v1/self/offices/{officeId}/details` — Returns consolidated office profile (`id`, `name`, `externalId`, `openingDate`, `parentId`, `parentName`, `address`, `geolocation`, `schedule`, `services`); supports optional `?fields=address,geolocation,schedule,services` section filtering.
+- `GET /v1/self/offices/{officeId}/address` — Returns extended address (`streetAndNumber`, `addressLine1`-`3`, `townVillage`, `countyDistrict`, `postalCode`, `municipality`, `state`, `country`, `addressType`, `latitude`, `longitude`) with state, country, and address type resolved via `m_code_value`.
+- `GET /v1/self/offices/{officeId}/geolocation` — Returns `latitude`, `longitude`, and `source` (`OFFICE_GEOLOCATION` primary, falling back to `OFFICE_ADDRESS` active address coordinates).
+- `GET /v1/self/offices/{officeId}/schedules` — Returns 7-day weekly schedule (`officeId`, `days` ordered Monday to Sunday, `weekday`, `enabled`, `openingTime`/`closingTime` in ISO `HH:mm`).
+- `GET /v1/self/offices/{officeId}/services` — Returns services offered by the office (`serviceId`, `serviceName`, `serviceExternalId`, `serviceWorkingHours`).
 
 ## Architecture
 

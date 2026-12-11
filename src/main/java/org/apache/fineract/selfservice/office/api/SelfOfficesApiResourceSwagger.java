@@ -15,6 +15,7 @@
 package org.apache.fineract.selfservice.office.api;
 
 import io.swagger.v3.oas.annotations.media.Schema;
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.Collection;
 
@@ -51,6 +52,14 @@ final class SelfOfficesApiResourceSwagger {
     public String locale;
 
     public Collection<GetOfficesResponse> allowedParents;
+
+    public GetOfficeAddressResponse address;
+
+    public GetOfficeGeolocationResponse geolocation;
+
+    public GetOfficeWorkingHoursResponse schedule;
+
+    public Collection<GetOfficeServicesResponse> services;
   }
 
   @Schema(description = "GetOfficesTemplateResponse")
@@ -145,11 +154,28 @@ final class SelfOfficesApiResourceSwagger {
     @Schema(example = "1")
     public Long id;
 
-    @Schema(example = "Head Office")
+    @Schema(example = "Reforma Branch")
     public String name;
 
     @Schema(example = "HO-001")
     public String externalId;
+
+    @Schema(example = "2009-01-01")
+    public String openingDate;
+
+    @Schema(example = "1")
+    public Long parentId;
+
+    @Schema(example = "Head Office")
+    public String parentName;
+
+    public GetOfficeAddressResponse address;
+
+    public GetOfficeGeolocationResponse geolocation;
+
+    public GetOfficeWorkingHoursResponse schedule;
+
+    public Collection<GetOfficeServicesResponse> services;
   }
 
   @Schema(description = "GetOfficeServicesResponse")
@@ -172,10 +198,15 @@ final class SelfOfficesApiResourceSwagger {
   public static final class GetOfficeGeolocationResponse {
 
     @Schema(example = "19.4326077")
-    public java.math.BigDecimal latitude;
+    public BigDecimal latitude;
 
     @Schema(example = "-99.1332080")
-    public java.math.BigDecimal longitude;
+    public BigDecimal longitude;
+
+    @Schema(
+        example = "OFFICE_GEOLOCATION",
+        allowableValues = {"OFFICE_GEOLOCATION", "OFFICE_ADDRESS"})
+    public String source;
   }
 
   @Schema(description = "GetOfficeAddressResponse")
@@ -183,6 +214,21 @@ final class SelfOfficesApiResourceSwagger {
 
     @Schema(example = "Av. Paseo de la Reforma 505")
     public String streetAndNumber;
+
+    @Schema(example = "Floor 12")
+    public String addressLine1;
+
+    @Schema(example = "Suite 1200")
+    public String addressLine2;
+
+    @Schema(example = "Torre Mayor")
+    public String addressLine3;
+
+    @Schema(example = "Cuauhtemoc")
+    public String townVillage;
+
+    @Schema(example = "Cuauhtemoc")
+    public String countyDistrict;
 
     @Schema(example = "06500")
     public String postalCode;
@@ -195,5 +241,39 @@ final class SelfOfficesApiResourceSwagger {
 
     @Schema(example = "Mexico")
     public String country;
+
+    @Schema(example = "Branch")
+    public String addressType;
+
+    @Schema(example = "19.4326077")
+    public BigDecimal latitude;
+
+    @Schema(example = "-99.1332080")
+    public BigDecimal longitude;
+  }
+
+  @Schema(description = "GetOfficeWorkingHoursDayResponse")
+  public static final class GetOfficeWorkingHoursDayResponse {
+
+    @Schema(example = "MONDAY")
+    public String weekday;
+
+    @Schema(example = "true")
+    public Boolean enabled;
+
+    @Schema(example = "09:00")
+    public String openingTime;
+
+    @Schema(example = "17:00")
+    public String closingTime;
+  }
+
+  @Schema(description = "GetOfficeWorkingHoursResponse")
+  public static final class GetOfficeWorkingHoursResponse {
+
+    @Schema(example = "1")
+    public Long officeId;
+
+    public Collection<GetOfficeWorkingHoursDayResponse> days;
   }
 }

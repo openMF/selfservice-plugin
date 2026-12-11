@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+
+ Copyright since 2026 Mifos Initiative
+
+ <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
+ of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+-->
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+
+    <changeSet id="ss-0022-1" author="fineract">
+        <preConditions onFail="MARK_RAN">
+            <tableExists tableName="m_selfservice_office_service"/>
+        </preConditions>
+        <comment>Align m_selfservice_office_service column lengths with savings-plugin (service_name VARCHAR(255), working_hours VARCHAR(500))</comment>
+        <modifyDataType tableName="m_selfservice_office_service"
+                        columnName="service_name"
+                        newDataType="VARCHAR(255)"/>
+        <addNotNullConstraint tableName="m_selfservice_office_service"
+                              columnName="service_name"
+                              columnDataType="VARCHAR(255)"/>
+        <modifyDataType tableName="m_selfservice_office_service"
+                        columnName="working_hours"
+                        newDataType="VARCHAR(500)"/>
+    </changeSet>
+
+</databaseChangeLog>

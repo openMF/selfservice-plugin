@@ -14,21 +14,47 @@
  */
 package org.apache.fineract.selfservice.office.data;
 
-/** Immutable data transfer object representing core office identification fields. */
+import java.util.Collection;
+
+/** Immutable data transfer object representing a consolidated office profile. */
 public final class OfficeDetailsData {
 
   private final Long id;
   private final String name;
   private final String externalId;
+  private final String openingDate;
+  private final Long parentId;
+  private final String parentName;
+  private final SelfOfficeAddressData address;
+  private final OfficeGeolocationData geolocation;
+  private final SelfOfficeWorkingHoursData schedule;
+  private final Collection<OfficeServiceData> services;
 
-  private OfficeDetailsData(final Long id, final String name, final String externalId) {
+  private OfficeDetailsData(
+      final Long id,
+      final String name,
+      final String externalId,
+      final String openingDate,
+      final Long parentId,
+      final String parentName,
+      final SelfOfficeAddressData address,
+      final OfficeGeolocationData geolocation,
+      final SelfOfficeWorkingHoursData schedule,
+      final Collection<OfficeServiceData> services) {
     this.id = id;
     this.name = name;
     this.externalId = externalId;
+    this.openingDate = openingDate;
+    this.parentId = parentId;
+    this.parentName = parentName;
+    this.address = address;
+    this.geolocation = geolocation;
+    this.schedule = schedule;
+    this.services = services;
   }
 
   /**
-   * Creates a new instance.
+   * Creates a new instance with core office identification fields only.
    *
    * @param id the office identifier
    * @param name the office name
@@ -37,7 +63,32 @@ public final class OfficeDetailsData {
    */
   public static OfficeDetailsData instance(
       final Long id, final String name, final String externalId) {
-    return new OfficeDetailsData(id, name, externalId);
+    return new OfficeDetailsData(id, name, externalId, null, null, null, null, null, null, null);
+  }
+
+  /** Creates a new consolidated office profile instance. */
+  public static OfficeDetailsData instance(
+      final Long id,
+      final String name,
+      final String externalId,
+      final String openingDate,
+      final Long parentId,
+      final String parentName,
+      final SelfOfficeAddressData address,
+      final OfficeGeolocationData geolocation,
+      final SelfOfficeWorkingHoursData schedule,
+      final Collection<OfficeServiceData> services) {
+    return new OfficeDetailsData(
+        id,
+        name,
+        externalId,
+        openingDate,
+        parentId,
+        parentName,
+        address,
+        geolocation,
+        schedule,
+        services);
   }
 
   public Long getId() {
@@ -50,5 +101,33 @@ public final class OfficeDetailsData {
 
   public String getExternalId() {
     return externalId;
+  }
+
+  public String getOpeningDate() {
+    return openingDate;
+  }
+
+  public Long getParentId() {
+    return parentId;
+  }
+
+  public String getParentName() {
+    return parentName;
+  }
+
+  public SelfOfficeAddressData getAddress() {
+    return address;
+  }
+
+  public OfficeGeolocationData getGeolocation() {
+    return geolocation;
+  }
+
+  public SelfOfficeWorkingHoursData getSchedule() {
+    return schedule;
+  }
+
+  public Collection<OfficeServiceData> getServices() {
+    return services;
   }
 }

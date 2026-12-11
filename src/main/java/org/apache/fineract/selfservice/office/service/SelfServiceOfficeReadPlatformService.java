@@ -15,11 +15,14 @@
 package org.apache.fineract.selfservice.office.service;
 
 import java.util.Collection;
+import java.util.Map;
+import java.util.Set;
 import org.apache.fineract.organisation.office.exception.OfficeNotFoundException;
 import org.apache.fineract.selfservice.office.data.OfficeDetailsData;
 import org.apache.fineract.selfservice.office.data.OfficeGeolocationData;
 import org.apache.fineract.selfservice.office.data.OfficeServiceData;
 import org.apache.fineract.selfservice.office.data.SelfOfficeAddressData;
+import org.apache.fineract.selfservice.office.data.SelfOfficeWorkingHoursData;
 
 /**
  * Read-only service for retrieving office information scoped to the authenticated self-service
@@ -28,13 +31,26 @@ import org.apache.fineract.selfservice.office.data.SelfOfficeAddressData;
 public interface SelfServiceOfficeReadPlatformService {
 
   /**
-   * Retrieves the id, name, and external id of the given office.
+   * Retrieves the full consolidated profile of the given office (core details, address,
+   * geolocation, schedule, and services).
    *
    * @param officeId the office identifier
-   * @return the office details
+   * @return the consolidated office profile
    * @throws OfficeNotFoundException if the office does not exist within the user's hierarchy
    */
   OfficeDetailsData retrieveOfficeDetails(Long officeId);
+
+  /**
+   * Retrieves the consolidated profile of the given office, optionally restricted to the requested
+   * optional sections ({@code address}, {@code geolocation}, {@code schedule}, {@code services}).
+   *
+   * @param officeId the office identifier
+   * @param requestedSections optional set of section names to include; when {@code null} or empty,
+   *     all sections are included
+   * @return the office profile
+   * @throws OfficeNotFoundException if the office does not exist within the user's hierarchy
+   */
+  OfficeDetailsData retrieveOfficeDetails(Long officeId, Set<String> requestedSections);
 
   /**
    * Retrieves the list of services offered by the given office.
@@ -46,13 +62,30 @@ public interface SelfServiceOfficeReadPlatformService {
   Collection<OfficeServiceData> retrieveOfficeServices(Long officeId);
 
   /**
-   * Retrieves the latitude and longitude of the given office.
+   * Retrieves services for a collection of offices in bulk, scoped to the user's hierarchy.
+   *
+   * @param officeIds the office identifiers
+   * @return map of office id to its configured services
+   */
+  Map<Long, Collection<OfficeServiceData>> retrieveOfficeServices(Collection<Long> officeIds);
+
+  /**
+   * Retrieves the geographic coordinates of the given office, preferring {@code
+   * m_selfservice_office_geolocation} and falling back to active address coordinates.
    *
    * @param officeId the office identifier
-   * @return the geolocation data, or {@code null} if no geolocation is recorded
+   * @return the geolocation data with its source, or {@code null} if no coordinates are recorded
    * @throws OfficeNotFoundException if the office does not exist within the user's hierarchy
    */
   OfficeGeolocationData retrieveOfficeGeolocation(Long officeId);
+
+  /**
+   * Retrieves geolocations for a collection of offices in bulk, scoped to the user's hierarchy.
+   *
+   * @param officeIds the office identifiers
+   * @return map of office id to geolocation data
+   */
+  Map<Long, OfficeGeolocationData> retrieveOfficeGeolocations(Collection<Long> officeIds);
 
   /**
    * Retrieves the physical address of the given office.
@@ -63,6 +96,34 @@ public interface SelfServiceOfficeReadPlatformService {
    * @throws OfficeNotFoundException if the office does not exist within the user's hierarchy
    */
   SelfOfficeAddressData retrieveOfficeAddress(Long officeId);
+
+  /**
+   * Retrieves active physical addresses for a collection of offices in bulk, scoped to the user's
+   * hierarchy.
+   *
+   * @param officeIds the office identifiers
+   * @return map of office id to active address data
+   */
+  Map<Long, SelfOfficeAddressData> retrieveOfficeAddresses(Collection<Long> officeIds);
+
+  /**
+   * Retrieves the 7-day weekly working hours schedule of the given office, ordered Monday to
+   * Sunday.
+   *
+   * @param officeId the office identifier
+   * @return the weekly schedule (with an empty {@code days} list if unconfigured)
+   * @throws OfficeNotFoundException if the office does not exist within the user's hierarchy
+   */
+  SelfOfficeWorkingHoursData retrieveOfficeSchedule(Long officeId);
+
+  /**
+   * Retrieves weekly working hours schedules for a collection of offices in bulk, scoped to the
+   * user's hierarchy.
+   *
+   * @param officeIds the office identifiers
+   * @return map of office id to weekly schedule
+   */
+  Map<Long, SelfOfficeWorkingHoursData> retrieveOfficeSchedules(Collection<Long> officeIds);
 
   /**
    * Indicates whether the {@code m_office_address} table exists in the current tenant database.
