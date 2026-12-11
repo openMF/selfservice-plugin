@@ -403,7 +403,9 @@ public class SelfOfficesApiResource {
               + "offices/1?template=true\n"
               + "\n"
               + "\n"
-              + "offices/1?fields=id,name,parentName")
+              + "offices/1?fields=id,name,parentName\n"
+              + "\n"
+              + "offices/1?fields=id,address,geolocation")
   @ApiResponse(
       responseCode = "200",
       description = "OK",
@@ -426,13 +428,39 @@ public class SelfOfficesApiResource {
     final String serializedOffice =
         toApiJsonSerializer.serialize(settings, office, RESPONSE_DATA_PARAMETERS);
     final String fields = uriInfo.getQueryParameters().getFirst("fields");
-    if (fields != null
-        && !fields.isBlank()
-        && Arrays.stream(fields.split(",")).map(String::strip).noneMatch("fullName"::equals)) {
+    final Set<String> requestedFields = settings.getParametersForPartialResponse();
+    final boolean includeFullName =
+        fields == null
+            || fields.isBlank()
+            || Arrays.stream(fields.split(",")).map(String::strip).anyMatch("fullName"::equals);
+    final boolean includeAddress = requestedFields.contains("address");
+    final boolean includeGeolocation = requestedFields.contains("geolocation");
+    if (!includeFullName && !includeAddress && !includeGeolocation) {
       return serializedOffice;
     }
     if (OBJECT_MAPPER.readTree(serializedOffice) instanceof ObjectNode officeJson) {
-      officeJson.put("fullName", retrieveFullName(officeId));
+      if (includeFullName) {
+        officeJson.put("fullName", retrieveFullName(officeId));
+      }
+      if (includeAddress) {
+        final SelfOfficeAddressData address =
+            selfServiceOfficeReadPlatformService.retrieveOfficeAddress(officeId);
+        if (address != null) {
+          officeJson.set(
+              "address",
+              OBJECT_MAPPER.valueToTree(officeSwaggerMapper.toGetOfficeAddressResponse(address)));
+        }
+      }
+      if (includeGeolocation) {
+        final OfficeGeolocationData geolocation =
+            selfServiceOfficeReadPlatformService.retrieveOfficeGeolocation(officeId);
+        if (geolocation != null) {
+          officeJson.set(
+              "geolocation",
+              OBJECT_MAPPER.valueToTree(
+                  officeSwaggerMapper.toGetOfficeGeolocationResponse(geolocation)));
+        }
+      }
       return OBJECT_MAPPER.writeValueAsString(officeJson);
     }
     return serializedOffice;
