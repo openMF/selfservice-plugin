@@ -6,6 +6,7 @@
  */
 package org.apache.fineract.selfservice.savings.api;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
@@ -15,29 +16,37 @@ import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.ws.rs.core.UriInfo;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.HashMap;
+import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidationException;
+import org.apache.fineract.infrastructure.core.exception.UnrecognizedQueryParamException;
 import org.apache.fineract.portfolio.client.exception.ClientNotFoundException;
 import org.apache.fineract.portfolio.savings.api.SavingsAccountChargesApiResource;
 import org.apache.fineract.portfolio.savings.api.SavingsAccountTransactionsApiResource;
 import org.apache.fineract.portfolio.savings.api.SavingsAccountsApiResource;
 import org.apache.fineract.portfolio.savings.data.SavingsAccountData;
 import org.apache.fineract.portfolio.savings.exception.SavingsAccountNotFoundException;
-import org.apache.fineract.selfservice.client.service.AppSelfServiceUserClientMapperReadService;
+import org.apache.fineract.selfservice.notification.SelfServiceNotificationEvent;
+import org.apache.fineract.selfservice.notification.util.NotificationDeliveryModeUtil;
 import org.apache.fineract.selfservice.savings.data.SelfSavingsAccountConstants;
 import org.apache.fineract.selfservice.savings.data.SelfSavingsDataValidator;
-import org.apache.fineract.selfservice.savings.service.AppuserSavingsMapperReadService;
+import org.apache.fineract.selfservice.security.guard.SelfServiceOwnershipGuard;
 import org.apache.fineract.selfservice.security.service.PlatformSelfServiceSecurityContext;
 import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUser;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.core.env.Environment;
 
 @ExtendWith(MockitoExtension.class)
 @SuppressWarnings("unchecked")
@@ -47,10 +56,15 @@ class SelfSavingsAccountApiResourceTest {
   @Mock private SavingsAccountsApiResource savingsAccountsApiResource;
   @Mock private SavingsAccountChargesApiResource savingsAccountChargesApiResource;
   @Mock private SavingsAccountTransactionsApiResource savingsAccountTransactionsApiResource;
-  @Mock private AppuserSavingsMapperReadService appuserSavingsMapperReadService;
+  @Mock private SelfServiceOwnershipGuard selfServiceOwnershipGuard;
   @Mock private SelfSavingsDataValidator dataValidator;
-  @Mock private AppSelfServiceUserClientMapperReadService appUserClientMapperReadService;
   @Mock private UriInfo uriInfo;
+
+  // NEW MOCKS for notification dependencies
+  @Mock private ApplicationEventPublisher applicationEventPublisher;
+  @Mock private Environment env;
+  @Mock private HttpServletRequest httpRequest;
+  @Mock private NotificationDeliveryModeUtil notificationDeliveryModeUtil;
 
   private SelfSavingsAccountApiResource resource;
 
@@ -90,9 +104,11 @@ class SelfSavingsAccountApiResourceTest {
             savingsAccountsApiResource,
             savingsAccountChargesApiResource,
             savingsAccountTransactionsApiResource,
-            appuserSavingsMapperReadService,
             dataValidator,
-            appUserClientMapperReadService);
+            selfServiceOwnershipGuard,
+            applicationEventPublisher,
+            env,
+            notificationDeliveryModeUtil);
   }
 
   private void mockAuthenticatedUser() {
@@ -102,27 +118,23 @@ class SelfSavingsAccountApiResourceTest {
   }
 
   private void mockSavingsMapped() {
-    mockAuthenticatedUser();
-    when(appuserSavingsMapperReadService.isSavingsMappedToUser(ACCOUNT_ID, USER_ID))
-        .thenReturn(true);
+    // do nothing, void method mock
   }
 
   private void mockSavingsNotMapped() {
-    mockAuthenticatedUser();
-    when(appuserSavingsMapperReadService.isSavingsMappedToUser(ACCOUNT_ID, USER_ID))
-        .thenReturn(false);
+    org.mockito.Mockito.doThrow(new SavingsAccountNotFoundException(ACCOUNT_ID))
+        .when(selfServiceOwnershipGuard)
+        .validateSavingsOwnership(ACCOUNT_ID);
   }
 
   private void mockClientMapped() {
-    mockAuthenticatedUser();
-    when(appUserClientMapperReadService.isClientMappedToSelfServiceUser(CLIENT_ID, USER_ID))
-        .thenReturn(true);
+    // do nothing, void method mock
   }
 
   private void mockClientNotMapped() {
-    mockAuthenticatedUser();
-    when(appUserClientMapperReadService.isClientMappedToSelfServiceUser(CLIENT_ID, USER_ID))
-        .thenReturn(false);
+    org.mockito.Mockito.doThrow(new ClientNotFoundException(CLIENT_ID))
+        .when(selfServiceOwnershipGuard)
+        .validateClientOwnership(CLIENT_ID);
   }
 
   // --- retrieveSavings ---
@@ -135,13 +147,11 @@ class SelfSavingsAccountApiResourceTest {
             eq(ACCOUNT_ID), eq(false), eq("all"), isNull(), eq(uriInfo)))
         .thenReturn(data);
 
-    SavingsAccountData result = resource.retrieveSavings(ACCOUNT_ID, "all", null, null, null, uriInfo);
+    SavingsAccountData result =
+        resource.retrieveSavings(ACCOUNT_ID, "all", null, null, null, false, uriInfo);
 
     assertNotNull(result);
     verify(dataValidator).validateRetrieveSavings(uriInfo);
-    //TODO
-    /*verify(savingsAccountsApiResource)
-    .retrieveOne(eq(ACCOUNT_ID), eq(false), eq("all"), eq(""), eq(uriInfo));*/
   }
 
   @Test
@@ -150,7 +160,7 @@ class SelfSavingsAccountApiResourceTest {
 
     assertThrows(
         SavingsAccountNotFoundException.class,
-        () -> resource.retrieveSavings(ACCOUNT_ID, "all", null, null, null, uriInfo));
+        () -> resource.retrieveSavings(ACCOUNT_ID, "all", null, null, null, false, uriInfo));
   }
 
   // --- retrieveSavingsTransaction ---
@@ -254,12 +264,13 @@ class SelfSavingsAccountApiResourceTest {
     HashMap<String, Object> map = new HashMap<>();
     map.put(SelfSavingsAccountConstants.clientIdParameterName, CLIENT_ID);
     when(dataValidator.validateSavingsApplication(any())).thenReturn(map);
-    when(savingsAccountsApiResource.submitApplication("body")).thenReturn("{}");
 
-    String result = resource.submitSavingsAccountApplication("create", uriInfo, "body");
+    when(savingsAccountsApiResource.submitApplication("{}")).thenReturn("{}");
+
+    String result = resource.submitSavingsAccountApplication("create", uriInfo, "{}", httpRequest);
 
     assertNotNull(result);
-    verify(savingsAccountsApiResource).submitApplication("body");
+    verify(savingsAccountsApiResource).submitApplication("{}");
   }
 
   @Test
@@ -271,7 +282,25 @@ class SelfSavingsAccountApiResourceTest {
 
     assertThrows(
         ClientNotFoundException.class,
-        () -> resource.submitSavingsAccountApplication("create", uriInfo, "body"));
+        () -> resource.submitSavingsAccountApplication("create", uriInfo, "{}", httpRequest));
+    verify(savingsAccountsApiResource, never()).submitApplication(any());
+  }
+
+  // --- MX-525: a new account cannot belong to a group ---
+
+  @Test
+  void submitSavingsAccountApplication_groupId_throwsAndCreatesNothing() {
+    mockClientMapped();
+    final String json = "{\"clientId\":" + CLIENT_ID + ",\"groupId\":3}";
+    HashMap<String, Object> map = new HashMap<>();
+    map.put(SelfSavingsAccountConstants.clientIdParameterName, CLIENT_ID);
+    when(dataValidator.validateSavingsApplication(json)).thenReturn(map);
+
+    PlatformApiDataValidationException error =
+        assertThrows(
+            PlatformApiDataValidationException.class,
+            () -> resource.submitSavingsAccountApplication(null, uriInfo, json, httpRequest));
+    assertEquals("groupId", error.getErrors().get(0).getParameterName());
     verify(savingsAccountsApiResource, never()).submitApplication(any());
   }
 
@@ -280,13 +309,33 @@ class SelfSavingsAccountApiResourceTest {
   @Test
   void modifySavingsAccountApplication_mappedAccount_returnsData() {
     mockSavingsMapped();
-    when(savingsAccountsApiResource.update(ACCOUNT_ID, "body", "update")).thenReturn("{}");
 
-    String result = resource.modifySavingsAccountApplication(ACCOUNT_ID, "update", "body");
+    when(savingsAccountsApiResource.update(ACCOUNT_ID, "{}", null)).thenReturn("{}");
+
+    String result = resource.modifySavingsAccountApplication(ACCOUNT_ID, null, "{}", httpRequest);
 
     assertNotNull(result);
-    verify(dataValidator).validateSavingsApplication("body");
-    verify(savingsAccountsApiResource).update(ACCOUNT_ID, "body", "update");
+    verify(dataValidator).validateModifySavingsApplication("{}");
+    verify(selfServiceOwnershipGuard, never()).validateClientOwnership(any());
+    verify(savingsAccountsApiResource).update(ACCOUNT_ID, "{}", null);
+  }
+
+  @Test
+  void
+      modifySavingsAccountApplication_partialUpdateWithoutClientId_succeedsWithoutClientOwnershipCheck() {
+    mockSavingsMapped();
+    final String json = "{\"externalId\":\"x\",\"nominalAnnualInterestRate\":5.0}";
+    when(dataValidator.validateModifySavingsApplication(json)).thenReturn(new HashMap<>());
+    when(savingsAccountsApiResource.update(ACCOUNT_ID, json, null))
+        .thenReturn("{\"resourceId\":5}");
+
+    String result = resource.modifySavingsAccountApplication(ACCOUNT_ID, null, json, httpRequest);
+
+    assertEquals("{\"resourceId\":5}", result);
+    verify(dataValidator).validateModifySavingsApplication(json);
+    verify(selfServiceOwnershipGuard).validateSavingsOwnership(ACCOUNT_ID);
+    verify(selfServiceOwnershipGuard, never()).validateClientOwnership(any());
+    verify(savingsAccountsApiResource).update(ACCOUNT_ID, json, null);
   }
 
   @Test
@@ -295,7 +344,157 @@ class SelfSavingsAccountApiResourceTest {
 
     assertThrows(
         SavingsAccountNotFoundException.class,
-        () -> resource.modifySavingsAccountApplication(ACCOUNT_ID, "update", "body"));
+        () -> resource.modifySavingsAccountApplication(ACCOUNT_ID, null, "{}", httpRequest));
     verify(savingsAccountsApiResource, never()).update(anyLong(), any(), any());
+  }
+
+  @Test
+  void modifySavingsAccountApplication_unsupportedCommand_throwsAndChangesNothing() {
+    UnrecognizedQueryParamException error =
+        assertThrows(
+            UnrecognizedQueryParamException.class,
+            () ->
+                resource.modifySavingsAccountApplication(
+                    ACCOUNT_ID, "updateWithHoldTax", "{}", httpRequest));
+
+    assertEquals("command", error.getQueryParamKey());
+    assertEquals("updateWithHoldTax", error.getQueryParamValue());
+    verifyNoInteractions(savingsAccountsApiResource, applicationEventPublisher);
+  }
+
+  // --- MX-520: the account cannot be moved to another customer ---
+
+  @Test
+  void modifySavingsAccountApplication_otherUsersClient_throwsAndChangesNothing() {
+    mockSavingsMapped();
+    final String json = "{\"clientId\":" + CLIENT_ID + "}";
+    final HashMap<String, Object> attr = new HashMap<>();
+    attr.put("clientId", CLIENT_ID);
+    when(dataValidator.validateModifySavingsApplication(json)).thenReturn(attr);
+    mockClientNotMapped();
+
+    assertThrows(
+        ClientNotFoundException.class,
+        () -> resource.modifySavingsAccountApplication(ACCOUNT_ID, null, json, httpRequest));
+    verify(savingsAccountsApiResource, never()).update(anyLong(), any(), any());
+  }
+
+  @Test
+  void modifySavingsAccountApplication_ownClient_updates() {
+    mockSavingsMapped();
+    final String json = "{\"clientId\":" + CLIENT_ID + ",\"externalId\":\"x\"}";
+    final HashMap<String, Object> attr = new HashMap<>();
+    attr.put("clientId", CLIENT_ID);
+    when(dataValidator.validateModifySavingsApplication(json)).thenReturn(attr);
+    when(savingsAccountsApiResource.update(ACCOUNT_ID, json, null)).thenReturn("{}");
+
+    assertNotNull(resource.modifySavingsAccountApplication(ACCOUNT_ID, null, json, httpRequest));
+    verify(selfServiceOwnershipGuard).validateClientOwnership(CLIENT_ID);
+  }
+
+  @Test
+  void modifySavingsAccountApplication_groupId_throwsAndChangesNothing() {
+    mockSavingsMapped();
+    final String json = "{\"clientId\":" + CLIENT_ID + ",\"groupId\":3}";
+    final HashMap<String, Object> attr = new HashMap<>();
+    attr.put("clientId", CLIENT_ID);
+    when(dataValidator.validateModifySavingsApplication(json)).thenReturn(attr);
+
+    PlatformApiDataValidationException error =
+        assertThrows(
+            PlatformApiDataValidationException.class,
+            () -> resource.modifySavingsAccountApplication(ACCOUNT_ID, null, json, httpRequest));
+    assertEquals("groupId", error.getErrors().get(0).getParameterName());
+    verify(savingsAccountsApiResource, never()).update(anyLong(), any(), any());
+  }
+
+  // --- MX-610: a withdraw withdraws the application before the customer is told ---
+
+  private static final String WITHDRAW_JSON =
+      "{\"withdrawnOnDate\":\"18 November 2026\",\"dateFormat\":\"dd MMMM yyyy\","
+          + "\"locale\":\"en\"}";
+
+  private SelfServiceNotificationEvent.Type publishedEventType() {
+    ArgumentCaptor<SelfServiceNotificationEvent> event =
+        ArgumentCaptor.forClass(SelfServiceNotificationEvent.class);
+    verify(applicationEventPublisher).publishEvent(event.capture());
+    return event.getValue().getType();
+  }
+
+  @Test
+  void withdraw_ownApplication_withdrawsInFineractAndNotifiesWithdrawn() {
+    mockAuthenticatedUser();
+    when(savingsAccountsApiResource.handleCommands(
+            ACCOUNT_ID, "withdrawnByApplicant", WITHDRAW_JSON))
+        .thenReturn("{\"resourceId\":5}");
+
+    assertEquals(
+        "{\"resourceId\":5}",
+        resource.stateTransitions(ACCOUNT_ID, "withdrawnByApplicant", WITHDRAW_JSON, httpRequest));
+
+    verify(selfServiceOwnershipGuard).validateSavingsOwnership(ACCOUNT_ID);
+    verify(savingsAccountsApiResource, never()).update(anyLong(), any(), any());
+    assertEquals(SelfServiceNotificationEvent.Type.SAVINGS_WITHDRAWN, publishedEventType());
+  }
+
+  @Test
+  void withdraw_otherUsersApplication_throwsAndWithdrawsNothing() {
+    mockSavingsNotMapped();
+
+    assertThrows(
+        SavingsAccountNotFoundException.class,
+        () ->
+            resource.stateTransitions(
+                ACCOUNT_ID, "withdrawnByApplicant", WITHDRAW_JSON, httpRequest));
+    verify(savingsAccountsApiResource, never()).handleCommands(anyLong(), any(), any());
+    verify(applicationEventPublisher, never()).publishEvent(any());
+  }
+
+  @Test
+  void withdraw_otherCommand_isRejected() {
+    assertThrows(
+        UnrecognizedQueryParamException.class,
+        () -> resource.stateTransitions(ACCOUNT_ID, "approve", WITHDRAW_JSON, httpRequest));
+    verify(savingsAccountsApiResource, never()).handleCommands(anyLong(), any(), any());
+  }
+
+  @Test
+  void withdraw_fineractRefuses_customerIsNotToldItWasWithdrawn() {
+    when(savingsAccountsApiResource.handleCommands(
+            ACCOUNT_ID, "withdrawnByApplicant", WITHDRAW_JSON))
+        .thenThrow(new IllegalStateException("not pending approval"));
+
+    assertThrows(
+        IllegalStateException.class,
+        () ->
+            resource.stateTransitions(
+                ACCOUNT_ID, "withdrawnByApplicant", WITHDRAW_JSON, httpRequest));
+    verify(applicationEventPublisher, never()).publishEvent(any());
+  }
+
+  @Test
+  void modifyWithWithdrawCommand_withdrawsInsteadOfModifying() {
+    mockAuthenticatedUser();
+    when(savingsAccountsApiResource.handleCommands(
+            ACCOUNT_ID, "withdrawnByApplicant", WITHDRAW_JSON))
+        .thenReturn("{\"resourceId\":5}");
+
+    resource.modifySavingsAccountApplication(
+        ACCOUNT_ID, "withdrawnByApplicant", WITHDRAW_JSON, httpRequest);
+
+    verify(savingsAccountsApiResource, never()).update(anyLong(), any(), any());
+    verify(savingsAccountsApiResource)
+        .handleCommands(ACCOUNT_ID, "withdrawnByApplicant", WITHDRAW_JSON);
+    assertEquals(SelfServiceNotificationEvent.Type.SAVINGS_WITHDRAWN, publishedEventType());
+  }
+
+  @Test
+  void modify_notifiesUpdatedNotWithdrawn() {
+    mockAuthenticatedUser();
+    when(savingsAccountsApiResource.update(ACCOUNT_ID, "{}", null)).thenReturn("{}");
+
+    resource.modifySavingsAccountApplication(ACCOUNT_ID, null, "{}", httpRequest);
+
+    assertEquals(SelfServiceNotificationEvent.Type.SAVINGS_UPDATED, publishedEventType());
   }
 }

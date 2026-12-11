@@ -10,18 +10,21 @@ http:
     - name: Fineract-Platform-TenantId
       value: default
     - name: Authorization
-      value: Basic cGVkcm8ubWFybW9sOk1pZm9zSW5pdGlhdGl2ZTIwMjYj
+      value: Basic ZGM5NzI2YjYtNTllZC00ZjRlLWI1NjItMDdjMTRjZmNhMjIw
   body:
     type: json
-    data: |
+    data: |-
       {
-          "locale": "en",
-      	"name": "PABLO PICAPIEDRA MARTINEZ",
-      	"officeName": "Head Office",
-      	"accountNumber": "000000002",
-      	"accountType": 2,
-      	"transferLimit": 1000
-
+          "locale": "es",
+          "name": "MARIA SINPE VALIDO",
+          "accountType": 3,
+          "accountNumber": "88888888",
+          "holder": "MARIA ALVARADO SOLANO",
+          "holderId": "01-0987-0654",
+          "holderIdType": 0,
+          "currencyCode": "CRC",
+          "entityCode": "0373",
+          "entityName": "CR - BAC Credomatic"
       }
   auth: inherit
 

@@ -32,6 +32,14 @@ All endpoints require authentication with the `READ_OFFICE` permission and enfor
 - `GET /v1/self/offices/{officeId}/geolocation` — Returns `latitude`, `longitude`, and `source` (`OFFICE_GEOLOCATION` primary, falling back to `OFFICE_ADDRESS` active address coordinates).
 - `GET /v1/self/offices/{officeId}/schedules` — Returns 7-day weekly schedule (`officeId`, `days` ordered Monday to Sunday, `weekday`, `enabled`, `openingTime`/`closingTime` in ISO `HH:mm`).
 - `GET /v1/self/offices/{officeId}/services` — Returns services offered by the office (`serviceId`, `serviceName`, `serviceExternalId`, `serviceWorkingHours`).
+## Self-service office API
+
+- `GET /v1/self/offices` lists offices and resolves state and country codes for included addresses.
+- `GET /v1/self/offices/{officeId}/details` returns core office fields, full address, map coordinates, weekly schedule, and services. The optional `fields` query parameter selects which profile sections to include.
+- `GET /v1/self/offices/{officeId}/schedules` returns local hours in Monday-to-Sunday order using `HH:mm`. A branch without a schedule returns `days: []`.
+- `GET /v1/self/offices/{officeId}/address` returns the full active address. `GET /v1/self/offices/{officeId}/geolocation` uses the office pin first, then coordinates on the active address. The `source` field identifies the origin. An unconfigured address or location returns `{}`.
+- `GET /v1/self/offices/nearest?latitude=&longitude=` returns the nearest offices, closest first, with `distanceMeters` (Haversine). `limit` defaults to 5, and its maximum is the `fineract.selfservice.offices.nearest.max-limit` property (default 5). Optional filters: `radiusKm`, `services` (all must match an external ID or name), `openNow` (weekly schedule in the tenant's time zone; offices without one are dropped), `name` (partial), `externalId`, `city`, `state`. `fields` selects the `address`, `geolocation`, `schedule` and `services` sections. `openNow` is `null` when an office has no schedule. Invalid parameters return 400.
+- Office profile reads use the existing `READ_OFFICE` permission and office hierarchy checks.
 
 ## Architecture
 

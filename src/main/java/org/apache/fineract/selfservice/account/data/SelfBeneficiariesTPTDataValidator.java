@@ -16,8 +16,21 @@ package org.apache.fineract.selfservice.account.data;
 
 import static org.apache.fineract.selfservice.account.api.SelfBeneficiariesTPTApiConstants.ACCOUNT_NUMBER_PARAM_NAME;
 import static org.apache.fineract.selfservice.account.api.SelfBeneficiariesTPTApiConstants.ACCOUNT_TYPE_PARAM_NAME;
+import static org.apache.fineract.selfservice.account.api.SelfBeneficiariesTPTApiConstants.CURRENCY_CODE_PARAM_NAME;
+import static org.apache.fineract.selfservice.account.api.SelfBeneficiariesTPTApiConstants.CURRENCY_PARAM_NAME;
+import static org.apache.fineract.selfservice.account.api.SelfBeneficiariesTPTApiConstants.DESTINATION_CUSTOMER_ID_PARAM_NAME;
+import static org.apache.fineract.selfservice.account.api.SelfBeneficiariesTPTApiConstants.DESTINATION_CUSTOMER_NAME_PARAM_NAME;
+import static org.apache.fineract.selfservice.account.api.SelfBeneficiariesTPTApiConstants.DESTINATION_IBAN_PARAM_NAME;
+import static org.apache.fineract.selfservice.account.api.SelfBeneficiariesTPTApiConstants.DESTINATION_ID_TYPE_PARAM_NAME;
+import static org.apache.fineract.selfservice.account.api.SelfBeneficiariesTPTApiConstants.ENTITY_CODE_PARAM_NAME;
+import static org.apache.fineract.selfservice.account.api.SelfBeneficiariesTPTApiConstants.ENTITY_NAME_PARAM_NAME;
+import static org.apache.fineract.selfservice.account.api.SelfBeneficiariesTPTApiConstants.HOLDER_ID_PARAM_NAME;
+import static org.apache.fineract.selfservice.account.api.SelfBeneficiariesTPTApiConstants.HOLDER_ID_TYPE_PARAM_NAME;
+import static org.apache.fineract.selfservice.account.api.SelfBeneficiariesTPTApiConstants.HOLDER_PARAM_NAME;
 import static org.apache.fineract.selfservice.account.api.SelfBeneficiariesTPTApiConstants.NAME_PARAM_NAME;
 import static org.apache.fineract.selfservice.account.api.SelfBeneficiariesTPTApiConstants.OFFICE_NAME_PARAM_NAME;
+import static org.apache.fineract.selfservice.account.api.SelfBeneficiariesTPTApiConstants.PAYMENT_TYPE_PARAM_NAME;
+import static org.apache.fineract.selfservice.account.api.SelfBeneficiariesTPTApiConstants.PHONE_NUMBER_PARAM_NAME;
 import static org.apache.fineract.selfservice.account.api.SelfBeneficiariesTPTApiConstants.RESOURCE_NAME;
 import static org.apache.fineract.selfservice.account.api.SelfBeneficiariesTPTApiConstants.TRANSFER_LIMIT_PARAM_NAME;
 
@@ -29,6 +42,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import org.apache.commons.lang3.StringUtils;
@@ -46,6 +60,7 @@ import org.springframework.stereotype.Component;
 public class SelfBeneficiariesTPTDataValidator {
 
   private final FromJsonHelper fromApiJsonHelper;
+
   private static final Set<String> CREATE_REQUEST_DATA_PARAMETERS =
       new HashSet<>(
           Arrays.asList(
@@ -54,10 +69,37 @@ public class SelfBeneficiariesTPTDataValidator {
               OFFICE_NAME_PARAM_NAME,
               ACCOUNT_NUMBER_PARAM_NAME,
               ACCOUNT_TYPE_PARAM_NAME,
-              TRANSFER_LIMIT_PARAM_NAME));
+              TRANSFER_LIMIT_PARAM_NAME,
+              DESTINATION_IBAN_PARAM_NAME,
+              PHONE_NUMBER_PARAM_NAME,
+              HOLDER_PARAM_NAME,
+              HOLDER_ID_PARAM_NAME,
+              HOLDER_ID_TYPE_PARAM_NAME,
+              DESTINATION_CUSTOMER_NAME_PARAM_NAME,
+              DESTINATION_CUSTOMER_ID_PARAM_NAME,
+              DESTINATION_ID_TYPE_PARAM_NAME,
+              CURRENCY_CODE_PARAM_NAME,
+              ENTITY_CODE_PARAM_NAME,
+              ENTITY_NAME_PARAM_NAME,
+              PAYMENT_TYPE_PARAM_NAME,
+              CURRENCY_PARAM_NAME));
 
   private static final Set<String> UPDATE_REQUEST_DATA_PARAMETERS =
       new HashSet<>(Arrays.asList(NAME_PARAM_NAME, TRANSFER_LIMIT_PARAM_NAME));
+
+  /** Account types of external beneficiaries (see SelfBeneficiariesTPTReadPlatformServiceImpl). */
+  private static final Object[] EXTERNAL_ACCOUNT_TYPES = {3, 4};
+
+  /** A Costa Rican IBAN: CR, two check digits and 18 more digits. */
+  private static final String IBAN_REGEX = "^CR\\d{20}$";
+
+  /** A SINPE Móvil phone number, as in SelfServiceSinpeEnrollmentWritePlatformServiceImpl. */
+  private static final String SINPE_MOVIL_PHONE_REGEX = "^\\d{8}$";
+
+  /** Allowed paymentType values for TPT beneficiaries (multi-tenant safe string codes). */
+  private static final String[] ALLOWED_PAYMENT_TYPES = {
+    "SAME_BANK", "SINPE", "SINPE_MOVIL", "PIN"
+  };
 
   @Autowired
   public SelfBeneficiariesTPTDataValidator(final FromJsonHelper fromApiJsonHelper) {
@@ -78,6 +120,23 @@ public class SelfBeneficiariesTPTDataValidator {
         new DataValidatorBuilder(dataValidationErrors).resource(RESOURCE_NAME);
     final JsonElement element = this.fromApiJsonHelper.parse(json);
 
+    final String paymentType =
+        this.fromApiJsonHelper.extractStringNamed(PAYMENT_TYPE_PARAM_NAME, element);
+    baseDataValidator
+        .reset()
+        .parameter(PAYMENT_TYPE_PARAM_NAME)
+        .value(paymentType)
+        .notBlank()
+        .isOneOfTheseValues(ALLOWED_PAYMENT_TYPES);
+
+    final String currency = this.fromApiJsonHelper.extractStringNamed(CURRENCY_PARAM_NAME, element);
+    baseDataValidator
+        .reset()
+        .parameter(CURRENCY_PARAM_NAME)
+        .value(currency)
+        .notBlank()
+        .notExceedingLengthOf(3);
+
     final String name = this.fromApiJsonHelper.extractStringNamed(NAME_PARAM_NAME, element);
     baseDataValidator
         .reset()
@@ -92,7 +151,7 @@ public class SelfBeneficiariesTPTDataValidator {
         .reset()
         .parameter(OFFICE_NAME_PARAM_NAME)
         .value(officeName)
-        .notBlank()
+        .ignoreIfNull()
         .notExceedingLengthOf(50);
 
     final String accountNo =
@@ -101,21 +160,30 @@ public class SelfBeneficiariesTPTDataValidator {
         .reset()
         .parameter(ACCOUNT_NUMBER_PARAM_NAME)
         .value(accountNo)
-        .notBlank()
-        .notExceedingLengthOf(20);
+        .ignoreIfNull()
+        .notExceedingLengthOf(50);
 
     final Integer accountType =
         this.fromApiJsonHelper.extractIntegerNamed(
             ACCOUNT_TYPE_PARAM_NAME,
             element,
             this.fromApiJsonHelper.extractLocaleParameter(element.getAsJsonObject()));
+    // Same-bank beneficiaries point to a loan or savings account; external ones (SINPE,
+    // SINPE_MOVIL,
+    // PIN) are only listed and offered for transfers with account type 3 or 4, so any other value
+    // would save a beneficiary the user can never see or use.
+    final Object[] allowedAccountTypes =
+        "SAME_BANK".equals(paymentType)
+            ? new Object[] {
+              PortfolioAccountType.LOAN.getValue(), PortfolioAccountType.SAVINGS.getValue()
+            }
+            : EXTERNAL_ACCOUNT_TYPES;
     baseDataValidator
         .reset()
         .parameter(ACCOUNT_TYPE_PARAM_NAME)
         .value(accountType)
         .notNull()
-        .isOneOfTheseValues(
-            PortfolioAccountType.LOAN.getValue(), PortfolioAccountType.SAVINGS.getValue());
+        .isOneOfTheseValues(allowedAccountTypes);
 
     final Long transferLimit =
         this.fromApiJsonHelper.extractLongNamed(TRANSFER_LIMIT_PARAM_NAME, element);
@@ -126,6 +194,104 @@ public class SelfBeneficiariesTPTDataValidator {
         .ignoreIfNull()
         .longGreaterThanZero();
 
+    String customAccountNumberParam = ACCOUNT_NUMBER_PARAM_NAME;
+    if (this.fromApiJsonHelper.parameterExists(DESTINATION_IBAN_PARAM_NAME, element)) {
+      customAccountNumberParam = DESTINATION_IBAN_PARAM_NAME;
+    } else if (this.fromApiJsonHelper.parameterExists(PHONE_NUMBER_PARAM_NAME, element)) {
+      customAccountNumberParam = PHONE_NUMBER_PARAM_NAME;
+    }
+    String customAccountNumber =
+        this.fromApiJsonHelper.extractStringNamed(customAccountNumberParam, element);
+
+    // The destination of an external beneficiary is what the gateway sends the money to, so it is
+    // checked here instead of saving a beneficiary that can never receive a transfer. Spaces are
+    // dropped so "CR21 0152 ..." and "8888 7777" are stored the way they are matched later.
+    if (customAccountNumber != null && !"SAME_BANK".equals(paymentType)) {
+      customAccountNumber = StringUtils.deleteWhitespace(customAccountNumber);
+      if ("SINPE_MOVIL".equals(paymentType)) {
+        baseDataValidator
+            .reset()
+            .parameter(customAccountNumberParam)
+            .value(customAccountNumber)
+            .matchesRegularExpression(
+                SINPE_MOVIL_PHONE_REGEX, "A SINPE Móvil phone number must have 8 digits.");
+      } else if ("SINPE".equals(paymentType) || "PIN".equals(paymentType)) {
+        customAccountNumber = customAccountNumber.toUpperCase(Locale.ROOT);
+        baseDataValidator
+            .reset()
+            .parameter(customAccountNumberParam)
+            .value(customAccountNumber)
+            .matchesRegularExpression(IBAN_REGEX, "An IBAN must be CR followed by 20 digits.");
+      }
+    }
+
+    String holderName = this.fromApiJsonHelper.extractStringNamed(HOLDER_PARAM_NAME, element);
+    if (this.fromApiJsonHelper.parameterExists(DESTINATION_CUSTOMER_NAME_PARAM_NAME, element)) {
+      holderName =
+          this.fromApiJsonHelper.extractStringNamed(DESTINATION_CUSTOMER_NAME_PARAM_NAME, element);
+    }
+
+    String holderId = this.fromApiJsonHelper.extractStringNamed(HOLDER_ID_PARAM_NAME, element);
+    if (this.fromApiJsonHelper.parameterExists(DESTINATION_CUSTOMER_ID_PARAM_NAME, element)) {
+      holderId =
+          this.fromApiJsonHelper.extractStringNamed(DESTINATION_CUSTOMER_ID_PARAM_NAME, element);
+    }
+
+    Integer holderIdType =
+        this.fromApiJsonHelper.extractIntegerNamed(
+            HOLDER_ID_TYPE_PARAM_NAME,
+            element,
+            this.fromApiJsonHelper.extractLocaleParameter(element.getAsJsonObject()));
+    if (this.fromApiJsonHelper.parameterExists(DESTINATION_ID_TYPE_PARAM_NAME, element)) {
+      holderIdType =
+          this.fromApiJsonHelper.extractIntegerNamed(
+              DESTINATION_ID_TYPE_PARAM_NAME,
+              element,
+              this.fromApiJsonHelper.extractLocaleParameter(element.getAsJsonObject()));
+    }
+
+    String currencyCode =
+        this.fromApiJsonHelper.extractStringNamed(CURRENCY_CODE_PARAM_NAME, element);
+    String entityCode = this.fromApiJsonHelper.extractStringNamed(ENTITY_CODE_PARAM_NAME, element);
+    String entityName = this.fromApiJsonHelper.extractStringNamed(ENTITY_NAME_PARAM_NAME, element);
+
+    baseDataValidator
+        .reset()
+        .parameter("customAccountNumber")
+        .value(customAccountNumber)
+        .ignoreIfNull()
+        .notExceedingLengthOf(50);
+    baseDataValidator
+        .reset()
+        .parameter("holderName")
+        .value(holderName)
+        .ignoreIfNull()
+        .notExceedingLengthOf(150);
+    baseDataValidator
+        .reset()
+        .parameter("holderId")
+        .value(holderId)
+        .ignoreIfNull()
+        .notExceedingLengthOf(30);
+    baseDataValidator
+        .reset()
+        .parameter("currencyCode")
+        .value(currencyCode)
+        .ignoreIfNull()
+        .notExceedingLengthOf(3);
+    baseDataValidator
+        .reset()
+        .parameter("entityCode")
+        .value(entityCode)
+        .ignoreIfNull()
+        .notExceedingLengthOf(10);
+    baseDataValidator
+        .reset()
+        .parameter("entityName")
+        .value(entityName)
+        .ignoreIfNull()
+        .notExceedingLengthOf(150);
+
     throwExceptionIfValidationWarningsExist(dataValidationErrors);
 
     HashMap<String, Object> ret = new HashMap<>();
@@ -134,6 +300,15 @@ public class SelfBeneficiariesTPTDataValidator {
     ret.put(ACCOUNT_NUMBER_PARAM_NAME, accountNo);
     ret.put(ACCOUNT_TYPE_PARAM_NAME, accountType);
     ret.put(TRANSFER_LIMIT_PARAM_NAME, transferLimit);
+    ret.put(PAYMENT_TYPE_PARAM_NAME, paymentType);
+    ret.put(CURRENCY_PARAM_NAME, currency);
+    ret.put("customAccountNumber", customAccountNumber);
+    ret.put("holderName", holderName);
+    ret.put("holderId", holderId);
+    ret.put("holderIdType", holderIdType);
+    ret.put("currencyCode", currencyCode != null ? currencyCode : "CRC");
+    ret.put("entityCode", entityCode);
+    ret.put("entityName", entityName);
 
     return ret;
   }
@@ -178,7 +353,6 @@ public class SelfBeneficiariesTPTDataValidator {
     }
 
     throwExceptionIfValidationWarningsExist(dataValidationErrors);
-
     return ret;
   }
 

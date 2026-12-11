@@ -14,7 +14,6 @@
  */
 package org.apache.fineract.selfservice.useradministration.domain;
 
-import jakarta.persistence.CascadeType;
 import jakarta.persistence.Entity;
 import jakarta.persistence.ForeignKey;
 import jakarta.persistence.JoinColumn;
@@ -27,14 +26,15 @@ import org.apache.fineract.portfolio.client.domain.Client;
 @Table(name = "m_selfservice_user_client_mapping")
 public class AppSelfServiceUserClientMapping extends AbstractPersistableCustom<Long> {
 
-  @ManyToOne(optional = false, cascade = CascadeType.ALL)
+  // No cascade here: removing a link must not remove the user or the client.
+  @ManyToOne(optional = false)
   @JoinColumn(
       name = "appuser_id",
       nullable = false,
       foreignKey = @ForeignKey(name = "users_appusers"))
   private AppSelfServiceUser appUser;
 
-  @ManyToOne(optional = false, cascade = CascadeType.ALL)
+  @ManyToOne(optional = false)
   @JoinColumn(
       name = "client_id",
       nullable = false,

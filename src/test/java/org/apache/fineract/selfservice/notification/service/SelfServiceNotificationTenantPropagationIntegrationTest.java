@@ -31,9 +31,9 @@ import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
 import org.apache.fineract.selfservice.external.client.ExternalNotificationSystemClient;
 import org.apache.fineract.selfservice.notification.NotificationCooldownCache;
 import org.apache.fineract.selfservice.notification.SelfServiceNotificationEvent;
+import org.apache.fineract.selfservice.notification.SelfServiceTemplateService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.context.MessageSource;
 import org.springframework.core.env.Environment;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
@@ -55,8 +55,7 @@ class SelfServiceNotificationTenantPropagationIntegrationTest {
 
   private final SelfServiceNotificationService service =
       new SelfServiceNotificationService(
-          mock(org.thymeleaf.ITemplateEngine.class),
-          mock(MessageSource.class),
+          mock(SelfServiceTemplateService.class),
           mock(org.apache.fineract.infrastructure.core.service.SelfServicePluginEmailService.class),
           mock(org.apache.fineract.infrastructure.sms.domain.SmsMessageRepository.class),
           mock(
@@ -159,7 +158,8 @@ class SelfServiceNotificationTenantPropagationIntegrationTest {
       assertEquals(
           "default",
           workerTenantId.get(),
-          "Worker thread should see the tenant from the event, not from TaskDecorator (which captured null)");
+          "Worker thread should see the tenant from the event, not from TaskDecorator (which"
+              + " captured null)");
       assertEquals(
           LocalDate.of(2026, 4, 15),
           workerBusinessDate.get(),

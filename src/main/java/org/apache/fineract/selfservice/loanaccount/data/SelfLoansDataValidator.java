@@ -129,6 +129,11 @@ public class SelfLoansDataValidator {
         new DataValidatorBuilder(dataValidationErrors).resource("loan");
 
     final JsonElement element = this.fromApiJsonHelper.parse(json);
+    // A blank body parses to null, and valid JSON that isn't an object (e.g. [], "x", 123) would
+    // make parameterExists() throw IllegalStateException, which surfaces as a 500.
+    if (element == null || !element.isJsonObject()) {
+      throw new InvalidJsonException();
+    }
 
     final String loanTypeParameterName = "loanType";
     if (this.fromApiJsonHelper.parameterExists(loanTypeParameterName, element)) {
@@ -152,6 +157,17 @@ public class SelfLoansDataValidator {
           .value(clientId)
           .notNull()
           .longGreaterThanZero();
+    }
+
+    // Fineract refuses a group for an individual loan on create, but on modify it attaches the loan
+    // to the group given in the body.
+    final String groupIdParameterName = "groupId";
+    if (this.fromApiJsonHelper.parameterExists(groupIdParameterName, element)) {
+      dataValidationErrors.add(
+          ApiParameterError.parameterError(
+              "validation.msg.loan.groupId.not.allowed",
+              "A self-service loan cannot belong to a group.",
+              groupIdParameterName));
     }
 
     if (!dataValidationErrors.isEmpty()) {

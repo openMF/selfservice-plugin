@@ -1,30 +1,24 @@
 /**
- * Licensed to the Apache Software Foundation (ASF) under one or more contributor license
- * agreements. See the NOTICE file distributed with this work for additional information regarding
- * copyright ownership. The ASF licenses this file to you under the Apache License, Version 2.0 (the
- * "License"); you may not use this file except in compliance with the License. You may obtain a
- * copy of the License at
+ * Copyright since 2026 Mifos Initiative
  *
- * <p>http://www.apache.org/licenses/LICENSE-2.0
- *
- * <p>Unless required by applicable law or agreed to in writing, software distributed under the
- * License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either
- * express or implied. See the License for the specific language governing permissions and
- * limitations under the License.
+ * <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
+ * of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
  */
 package org.apache.fineract.selfservice.notification.service;
 
+import jakarta.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
-import jakarta.annotation.Nullable;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.text.StringEscapeUtils;
 import org.apache.fineract.infrastructure.campaigns.sms.data.SmsProviderData;
 import org.apache.fineract.infrastructure.campaigns.sms.service.SmsCampaignDropdownReadPlatformService;
 import org.apache.fineract.infrastructure.configuration.data.NotificationCredentialsData;
-import org.apache.fineract.infrastructure.configuration.domain.NotificationMessage;
 import org.apache.fineract.infrastructure.core.domain.EmailDetail;
 import org.apache.fineract.infrastructure.core.domain.FineractPlatformTenant;
 import org.apache.fineract.infrastructure.core.service.SelfServicePluginEmailService;
@@ -37,24 +31,18 @@ import org.apache.fineract.infrastructure.sms.scheduler.SmsMessageScheduledJobSe
 import org.apache.fineract.selfservice.external.client.ExternalNotificationSystemClient;
 import org.apache.fineract.selfservice.notification.NotificationCooldownCache;
 import org.apache.fineract.selfservice.notification.SelfServiceNotificationEvent;
-import org.springframework.context.MessageSource;
+import org.apache.fineract.selfservice.notification.SelfServiceTemplateService;
+import org.apache.fineract.selfservice.notification.util.BusinessDatesContext;
 import org.springframework.context.event.EventListener;
 import org.springframework.core.env.Environment;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
-import org.thymeleaf.ITemplateEngine;
-import org.thymeleaf.context.Context;
 
-/**
- * Service responsible for sending self-service notifications (email and SMS) in response to
- * user-triggered events such as login, password changes, and account updates.
- */
 @Slf4j
 @Service
 public class SelfServiceNotificationService {
 
-  private final ITemplateEngine notificationTemplateEngine;
-  private final MessageSource notificationMessageSource;
+  private final SelfServiceTemplateService selfServiceTemplateService;
   private final SelfServicePluginEmailService emailService;
   private final SmsMessageRepository smsMessageRepository;
   private final SmsMessageScheduledJobService smsScheduledJobService;
@@ -63,16 +51,10 @@ public class SelfServiceNotificationService {
   private final Environment env;
   private final ExternalNotificationSystemClient externalNotificationSystemClient;
 
-  /**
-   * Guards the one-time WARN log emitted when email delivery fails due to SMTP configuration being
-   * unavailable. Since SMTP config is global, only the first occurrence is logged at WARN;
-   * subsequent occurrences are logged at DEBUG to avoid log spam.
-   */
   private final AtomicBoolean smtpConfigWarningLogged = new AtomicBoolean(false);
 
   public SelfServiceNotificationService(
-      ITemplateEngine notificationTemplateEngine,
-      MessageSource notificationMessageSource,
+      SelfServiceTemplateService selfServiceTemplateService,
       SelfServicePluginEmailService emailService,
       SmsMessageRepository smsMessageRepository,
       SmsMessageScheduledJobService smsScheduledJobService,
@@ -80,8 +62,7 @@ public class SelfServiceNotificationService {
       NotificationCooldownCache notificationCooldownCache,
       Environment env,
       @Nullable ExternalNotificationSystemClient externalNotificationSystemClient) {
-    this.notificationTemplateEngine = notificationTemplateEngine;
-    this.notificationMessageSource = notificationMessageSource;
+    this.selfServiceTemplateService = selfServiceTemplateService;
     this.emailService = emailService;
     this.smsMessageRepository = smsMessageRepository;
     this.smsScheduledJobService = smsScheduledJobService;
@@ -91,31 +72,14 @@ public class SelfServiceNotificationService {
     this.externalNotificationSystemClient = externalNotificationSystemClient;
   }
 
-  /**
-   * Handles self-service notification events asynchronously.
-   *
-   * <p>Sends email or SMS notifications based on event configuration, user preferences, and
-   * global/per-event feature flags. Events are subject to a per-user cooldown to avoid duplicate
-   * notifications in rapid succession.
-   *
-   * <p>This method executes on the {@code notificationExecutor} thread pool and returns immediately
-   * to the caller. Any exception during processing is logged but does not propagate.
-   *
-   * @param event the notification event containing user details and notification type
-   */
   @Async("notificationExecutor")
   @EventListener
-  // REMOVED @Transactional - it conflicts with @Async and tenant context propagation
-  // Individual service calls manage their own transactions if needed
   public void handleNotification(SelfServiceNotificationEvent event) {
-    // Restore tenant context FIRST, before any DB operations
     restoreTenantContext(event);
     try {
       boolean globalEnabled =
           env.getProperty("fineract.selfservice.notification.enabled", Boolean.class, true);
-      if (!globalEnabled) {
-        return;
-      }
+      if (!globalEnabled) return;
 
       boolean eventEnabled =
           env.getProperty(
@@ -124,54 +88,115 @@ public class SelfServiceNotificationService {
                   + ".enabled",
               Boolean.class,
               event.getType() != SelfServiceNotificationEvent.Type.LOGIN_FAILURE);
-      if (!eventEnabled) {
-        return;
-      }
+      if (!eventEnabled) return;
 
-      String cacheKey = event.getType().name() + ":" + event.getUserId();
+      String cacheKey = NotificationCooldownCache.keyFor(event.getType(), event.getUserId());
       if (!notificationCooldownCache.tryAcquire(cacheKey)) {
-        log.debug(
+        log.info(
             "Skipping notification for event type {} and user ID {} due to cooldown.",
             event.getType(),
             event.getUserId());
         return;
       }
 
-      Context context =
-          new Context(
-              event.getLocale() != null ? event.getLocale() : java.util.Locale.getDefault());
-      context.setVariable("firstName", event.getFirstName());
-      context.setVariable("lastName", event.getLastName());
-      context.setVariable("username", event.getUsername());
-      if (event.getIpAddress() != null) {
-        context.setVariable("ipAddress", event.getIpAddress());
-      }
-      context.setVariable("eventTimestamp", java.time.ZonedDateTime.now(java.time.ZoneOffset.UTC));
+      Map<String, Object> params = buildTemplateParams(event);
 
-      String subjectKey = "subject." + event.getType().getTemplatePrefix();
-      String subject =
-          notificationMessageSource.getMessage(subjectKey, null, subjectKey, context.getLocale());
+      // Sensitive events (e.g. step-up OTPs) must only travel over the chosen e-mail/SMS channel,
+      // never fan out to WhatsApp / in-app notifications of the external gateway.
+      final boolean sensitive =
+          event.getContextData() != null
+              && Boolean.TRUE.equals(event.getContextData().get("sensitive"));
 
-      if (event.isEmailMode()) {
-        sendEmailNotification(event, subject, context);
-      } else {
-        sendSmsNotification(event, subject, context);
+      // 1. Resolve External Notification Configuration from Database
+      NotificationCredentialsData credentials = null;
+      boolean isExternalEnabled = false;
+
+      if (externalNotificationSystemClient != null) {
+        try {
+          credentials = externalNotificationSystemClient.resolveNotificationCredentials();
+          isExternalEnabled = credentials != null && credentials.isEnabled();
+        } catch (Exception e) {
+          log.error("Failed to resolve external notification credentials from database", e);
+        }
       }
+
+      // ==========================================
+      // 2. CHANNEL ROUTING & FALLBACK LOGIC
+      // ==========================================
+
+      // --- EMAIL ---
+      boolean emailSentExternally = false;
+      if (isExternalEnabled
+          && credentials != null
+          && credentials.isEmail()
+          && StringUtils.isNotBlank(event.getEmail())) {
+        emailSentExternally = sendExternalEmail(event, credentials, params);
+      }
+
+      if (!emailSentExternally) {
+        if (event.isEmailMode() || StringUtils.isBlank(event.getMobileNumber())) {
+          if (StringUtils.isBlank(event.getEmail())) {
+            log.warn(
+                "Email notification skipped for event {} because no email address is available",
+                event.getType());
+            releaseCooldown(event);
+          } else {
+            sendLegacyEmail(event, params);
+          }
+        }
+      }
+
+      // --- SMS ---
+      boolean smsSentExternally = false;
+      if (isExternalEnabled
+          && credentials != null
+          && credentials.isSms()
+          && StringUtils.isNotBlank(event.getMobileNumber())) {
+        smsSentExternally = sendExternalSms(event, credentials, params);
+      }
+
+      if (!smsSentExternally) {
+        if (!event.isEmailMode() || StringUtils.isBlank(event.getEmail())) {
+          if (StringUtils.isBlank(event.getMobileNumber())) {
+            log.warn(
+                "SMS notification skipped for event {} because no mobile number is available",
+                event.getType());
+            releaseCooldown(event);
+          } else {
+            sendLegacySms(event, params);
+          }
+        }
+      }
+
+      // --- WHATSAPP ---
+      if (isExternalEnabled
+          && credentials != null
+          && !sensitive
+          && credentials.isWhatsapp()
+          && StringUtils.isNotBlank(event.getMobileNumber())) {
+        sendExternalWhatsapp(event, credentials, params);
+      }
+
+      // --- IN-APP ---
+      if (isExternalEnabled
+          && credentials != null
+          && !sensitive
+          && credentials.isInApp()
+          && StringUtils.isNotBlank(event.getMobileNumber())) {
+        sendExternalInApp(event, credentials, params);
+      }
+
     } catch (org.apache.fineract.infrastructure.core.service.PlatformEmailSendException emailEx) {
       if (emailEx.getCause() instanceof SmtpConfigurationUnavailableException) {
         handleSmtpConfigError(event, (SmtpConfigurationUnavailableException) emailEx.getCause());
       } else {
-        String cacheKey = event.getType().name() + ":" + event.getUserId();
-        notificationCooldownCache.release(cacheKey);
+        releaseCooldown(event);
         log.error("Failed to handle notification for event type {}", event.getType(), emailEx);
       }
     } catch (Exception e) {
-      String cacheKey = event.getType().name() + ":" + event.getUserId();
-      notificationCooldownCache.release(cacheKey);
+      releaseCooldown(event);
       log.error("Failed to handle notification for event type {}", event.getType(), e);
     } finally {
-      // CRITICAL: Clean up ThreadLocal to prevent tenant context leakage in thread pool
-      // This ensures the next task on this reused thread starts with a clean slate
       ThreadLocalContextUtil.reset();
       log.debug(
           "Reset tenant context on thread {} after notification processing",
@@ -179,105 +204,138 @@ public class SelfServiceNotificationService {
     }
   }
 
-  private void sendEmailNotification(
-      SelfServiceNotificationEvent event, String subject, Context context) {
+  // ==========================================
+  // EXTERNAL NOTIFICATION SENDERS (Exact JSON Structures)
+  // ==========================================
 
-    NotificationCredentialsData notificationCredentials = null;
-    if (externalNotificationSystemClient != null) {
-      notificationCredentials = externalNotificationSystemClient.resolveNotificationCredentials();
-    }
-    String templateName = "html/" + event.getType().getTemplatePrefix();
-    String htmlBody = notificationTemplateEngine.process(templateName, context);
+  private boolean sendExternalEmail(
+      SelfServiceNotificationEvent event,
+      NotificationCredentialsData credentials,
+      Map<String, Object> params) {
+    try {
+      String subject =
+          selfServiceTemplateService.mergeTemplate(event.getType(), "EMAIL_SUBJECT", params);
+      String message = selfServiceTemplateService.mergeTemplate(event.getType(), "EMAIL", params);
 
-    if (notificationCredentials != null && notificationCredentials.isEnabled()) {
+      Map<String, String> payload = new HashMap<>();
+      payload.put("email", event.getEmail());
+      payload.put("subject", subject);
+      payload.put("message", message);
 
-      NotificationMessage notificationMessage = new NotificationMessage();
-
-      notificationMessage.setEmail(event.getEmail());
-      notificationMessage.setMobile(event.getMobileNumber());
-
-      if (notificationCredentials.isWhatsapp() || notificationCredentials.isSms()) {
-        // 1. Remove all HTML tags using regex
-        String noTags = htmlBody.replaceAll("<[^>]*>", "");
-
-        // 2. Unescape HTML entities (e.g., &nbsp; or &amp;)
-        String unescaped = StringEscapeUtils.unescapeHtml4(noTags);
-
-        // 3. Clean up whitespace:
-        // Trim leading/trailing and replace 3+ consecutive newlines with 2
-        String result =
-            unescaped.trim().replaceAll("(?m)^[ \t]*\r?\n", "").replaceAll("\n{3,}", "\n\n");
-        notificationMessage.setText(result);
-      }
-
-      if (notificationCredentials.isEmail()) {
-        notificationMessage.setText(htmlBody);
-      }
-
-      try {
-
-        externalNotificationSystemClient.sendPostRequest(notificationMessage);
-      } catch (Exception e) {
-        log.error("Error when sending to external system ", e.getMessage());
-        e.printStackTrace();
-      }
-    } else {
-      if (org.apache.commons.lang3.StringUtils.isBlank(event.getEmail())) {
-        log.warn(
-            "Email notification skipped for event {} because no email address is available",
-            event.getType());
-        releaseCooldown(event);
-        return;
-      }
-
-      String recipientName = buildRecipientName(event.getFirstName(), event.getLastName());
-      EmailDetail emailDetail = new EmailDetail(subject, htmlBody, event.getEmail(), recipientName);
-      emailService.sendFormattedEmail(emailDetail);
+      externalNotificationSystemClient.sendPostRequest(payload);
+      return true;
+    } catch (Exception e) {
+      log.error(
+          "Error sending external email for event {}: {}", event.getType(), e.getMessage(), e);
+      return false; // Returning false triggers the legacy fallback
     }
   }
 
-  private void sendSmsNotification(
-      SelfServiceNotificationEvent event, String subject, Context context) {
-    if (org.apache.commons.lang3.StringUtils.isBlank(event.getMobileNumber())) {
-      log.warn(
-          "SMS notification skipped for event {} because no mobile number is available",
-          event.getType());
-      releaseCooldown(event);
-      return;
+  private boolean sendExternalSms(
+      SelfServiceNotificationEvent event,
+      NotificationCredentialsData credentials,
+      Map<String, Object> params) {
+    try {
+      String message = selfServiceTemplateService.mergeTemplate(event.getType(), "SMS", params);
+      message = stripHtml(message);
+
+      Map<String, String> payload = new HashMap<>();
+      payload.put("phone", event.getMobileNumber());
+      payload.put("message", message);
+
+      externalNotificationSystemClient.sendPostRequest(payload);
+      return true;
+    } catch (Exception e) {
+      log.error("Error sending external SMS for event {}: {}", event.getType(), e.getMessage(), e);
+      return false;
     }
+  }
+
+  private boolean sendExternalWhatsapp(
+      SelfServiceNotificationEvent event,
+      NotificationCredentialsData credentials,
+      Map<String, Object> params) {
+    try {
+      String message =
+          selfServiceTemplateService.mergeTemplate(event.getType(), "WHATSAPP", params);
+      message = stripHtml(message);
+
+      Map<String, String> payload = new HashMap<>();
+      payload.put("phone", event.getMobileNumber());
+      payload.put("message", message);
+
+      externalNotificationSystemClient.sendPostRequest(payload);
+      return true;
+    } catch (Exception e) {
+      log.error(
+          "Error sending external WhatsApp for event {}: {}", event.getType(), e.getMessage(), e);
+      return false;
+    }
+  }
+
+  private boolean sendExternalInApp(
+      SelfServiceNotificationEvent event,
+      NotificationCredentialsData credentials,
+      Map<String, Object> params) {
+    try {
+      String message = selfServiceTemplateService.mergeTemplate(event.getType(), "IN_APP", params);
+      message = stripHtml(message);
+
+      Map<String, String> payload = new HashMap<>();
+      payload.put("phone", event.getMobileNumber());
+      payload.put("message", message);
+
+      externalNotificationSystemClient.sendPostRequest(payload);
+      return true;
+    } catch (Exception e) {
+      log.error(
+          "Error sending external In-App for event {}: {}", event.getType(), e.getMessage(), e);
+      return false;
+    }
+  }
+
+  private String stripHtml(String content) {
+    if (content == null) return "";
+    String noTags = content.replaceAll("<[^>]*>", "");
+    String unescaped = StringEscapeUtils.unescapeHtml4(noTags);
+    return unescaped.trim().replaceAll("(?m)^[ \t]*\r?\n", "").replaceAll("\n{3,}", "\n\n");
+  }
+
+  // ==========================================
+  // LEGACY FALLBACK SENDERS
+  // ==========================================
+
+  private void sendLegacyEmail(SelfServiceNotificationEvent event, Map<String, Object> params) {
+    // Exceptions are intentionally NOT caught here so they propagate to handleNotification's
+    // catch blocks, which correctly handle cooldown release and specific SMTP config error logging.
+    String subject =
+        selfServiceTemplateService.mergeTemplate(event.getType(), "EMAIL_SUBJECT", params);
+    String htmlBody = selfServiceTemplateService.mergeTemplate(event.getType(), "EMAIL", params);
+    String recipientName = buildRecipientName(event.getFirstName(), event.getLastName());
+    EmailDetail emailDetail = new EmailDetail(subject, htmlBody, event.getEmail(), recipientName);
+    emailService.sendFormattedEmail(emailDetail);
+  }
+
+  private void sendLegacySms(SelfServiceNotificationEvent event, Map<String, Object> params) {
     Collection<SmsProviderData> providers = smsProviderService.retrieveSmsProviders();
     if (providers == null || providers.isEmpty()) {
       log.warn(
-          "No SMS provider configured, SMS notification skipped for event {}", event.getType());
-      releaseCooldown(event);
-      return;
-    }
-    Long providerId = null;
-    if (providers.size() == 1) {
-      providerId = providers.iterator().next().getId();
-    } else {
-      Long configuredProviderId =
-          env.getProperty("fineract.selfservice.notification.sms.providerId", Long.class);
-      if (configuredProviderId != null) {
-        for (SmsProviderData provider : providers) {
-          if (configuredProviderId.equals(provider.getId())) {
-            providerId = provider.getId();
-            break;
-          }
-        }
-      }
-    }
-    if (providerId == null) {
-      log.warn(
-          "Multiple SMS providers available but no default specified, SMS notification skipped for event {}",
+          "No SMS provider configured, legacy SMS notification skipped for event {}",
           event.getType());
       releaseCooldown(event);
       return;
     }
 
-    String templateName = "text/" + event.getType().getTemplatePrefix();
-    String textBody = notificationTemplateEngine.process(templateName, context);
+    Long providerId = resolveSmsProviderId(providers);
+    if (providerId == null) {
+      log.warn(
+          "No valid SMS provider found, legacy SMS notification skipped for event {}",
+          event.getType());
+      releaseCooldown(event);
+      return;
+    }
 
+    String textBody = selfServiceTemplateService.mergeTemplate(event.getType(), "SMS", params);
     SmsMessage smsMessage =
         SmsMessage.instance(
             null,
@@ -290,6 +348,7 @@ public class SelfServiceNotificationService {
             null,
             true);
     smsMessage = smsMessageRepository.save(smsMessage);
+
     try {
       smsScheduledJobService.sendTriggeredMessage(new ArrayList<>(List.of(smsMessage)), providerId);
       smsMessage.setStatusType(SmsMessageStatusType.SENT.getValue());
@@ -297,65 +356,85 @@ public class SelfServiceNotificationService {
     } catch (Exception e) {
       smsMessage.setStatusType(SmsMessageStatusType.FAILED.getValue());
       smsMessageRepository.save(smsMessage);
-      throw e;
+      releaseCooldown(event);
+      throw e; // Rethrow so handleNotification catches it
     }
   }
 
-  /**
-   * Handles SMTP configuration errors by releasing the cooldown (so the event can be retried
-   * immediately after the config is fixed) and logging at WARN only on the first occurrence. SMTP
-   * config is global, so once we've logged the warning once, subsequent failures for any user/event
-   * are logged at DEBUG to avoid log spam.
-   */
+  // ==========================================
+  // HELPER METHODS
+  // ==========================================
+
+  private Map<String, Object> buildTemplateParams(SelfServiceNotificationEvent event) {
+    Map<String, Object> params = new HashMap<>();
+    params.put("firstname", event.getFirstName());
+    params.put("lastname", event.getLastName());
+    params.put("username", event.getUsername());
+    params.put("email", event.getEmail());
+    params.put("mobileNumber", event.getMobileNumber());
+    params.put("clientIp", event.getIpAddress());
+    params.put("locale", event.getLocale() != null ? event.getLocale().toString() : "en");
+    params.put("emailMode", event.isEmailMode());
+
+    if (event.getContextData() != null) {
+      params.putAll(event.getContextData());
+    }
+
+    params.put("firstName", event.getFirstName());
+    params.put("lastName", event.getLastName());
+    params.put("ipAddress", event.getIpAddress());
+    params.put("eventTimestamp", java.time.ZonedDateTime.now(java.time.ZoneOffset.UTC));
+
+    return params;
+  }
+
+  private Long resolveSmsProviderId(Collection<SmsProviderData> providers) {
+    if (providers.size() == 1) {
+      return providers.iterator().next().getId();
+    }
+    Long configuredProviderId =
+        env.getProperty("fineract.selfservice.notification.sms.providerId", Long.class);
+    if (configuredProviderId != null) {
+      for (SmsProviderData provider : providers) {
+        if (configuredProviderId.equals(provider.getId())) {
+          return provider.getId();
+        }
+      }
+    }
+    return null;
+  }
+
   private void handleSmtpConfigError(
       SelfServiceNotificationEvent event, SmtpConfigurationUnavailableException configEx) {
-    String cacheKey = event.getType().name() + ":" + event.getUserId();
-    notificationCooldownCache.release(cacheKey);
-
+    releaseCooldown(event);
     if (smtpConfigWarningLogged.compareAndSet(false, true)) {
       log.warn(
-          "Email notification skipped for event type {} — SMTP configuration unavailable: {}. "
-              + "Further config errors will be logged at DEBUG.",
+          "Legacy email notification skipped for event type {} — SMTP configuration unavailable:"
+              + " {}. Further config errors will be logged at DEBUG.",
           event.getType(),
           configEx.getMessage());
     } else {
       log.debug(
-          "Email notification skipped for event type {} — SMTP configuration unavailable.",
+          "Legacy email notification skipped for event type {} — SMTP configuration unavailable.",
           event.getType());
     }
   }
 
   private String buildRecipientName(String firstName, String lastName) {
     StringBuilder name = new StringBuilder();
-    if (firstName != null && !firstName.isBlank()) {
-      name.append(firstName);
-    }
+    if (firstName != null && !firstName.isBlank()) name.append(firstName);
     if (lastName != null && !lastName.isBlank()) {
-      if (name.length() > 0) {
-        name.append(" ");
-      }
+      if (name.length() > 0) name.append(" ");
       name.append(lastName);
     }
     return name.length() > 0 ? name.toString() : "User";
   }
 
   private void releaseCooldown(SelfServiceNotificationEvent event) {
-    String cacheKey = event.getType().name() + ":" + event.getUserId();
+    String cacheKey = NotificationCooldownCache.keyFor(event.getType(), event.getUserId());
     notificationCooldownCache.release(cacheKey);
   }
 
-  /**
-   * Restores the Fineract tenant context and business dates from the event onto the current thread.
-   * This is critical for async listeners running on the notification executor pool, where the
-   * original request thread's {@code ThreadLocal} tenant context may not have been propagated (e.g.
-   * when events are published from {@code afterCommit()} callbacks after the auth filter has
-   * already cleared the context).
-   *
-   * <p>The event-carried tenant takes precedence because it was captured at event creation time on
-   * the originating thread. The {@code TaskDecorator} in {@link
-   * org.apache.fineract.selfservice.notification.starter.SelfServiceNotificationConfig} serves as a
-   * belt-and-suspenders fallback.
-   */
   void restoreTenantContext(SelfServiceNotificationEvent event) {
     FineractPlatformTenant eventTenant = event.getTenant();
     if (eventTenant != null) {
@@ -369,7 +448,6 @@ public class SelfServiceNotificationService {
       try {
         threadTenant = ThreadLocalContextUtil.getTenant();
       } catch (IllegalStateException ignored) {
-        // getTenant() may throw on some Fineract versions
       }
       if (threadTenant != null) {
         log.debug(
@@ -378,14 +456,14 @@ public class SelfServiceNotificationService {
             Thread.currentThread().getName());
       } else {
         log.warn(
-            "No tenant context available for notification event {} on thread {} — "
-                + "database operations may fail",
+            "No tenant context available for notification event {} on thread {} — database"
+                + " operations may fail",
             event.getType(),
             Thread.currentThread().getName());
       }
     }
     if (event.getBusinessDates() != null) {
-      ThreadLocalContextUtil.setBusinessDates(event.getBusinessDates());
+      BusinessDatesContext.set(event.getBusinessDates());
     }
   }
 }

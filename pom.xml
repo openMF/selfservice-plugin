@@ -1,30 +1,43 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
-  <modelVersion>4.0.0</modelVersion>
-  <parent>
-    <groupId>org.springframework.boot</groupId>
-    <artifactId>spring-boot-starter-parent</artifactId>
-    <version>3.5.13</version>
-    <relativePath/>
-    <!-- lookup parent from repository -->
-  </parent>
+<!--
+ Copyright since 2026 Mifos Initiative
+
+ This Source Code Form is subject to the terms of the Mozilla Public
+ License, v. 2.0. If a copy of the MPL was not distributed with this
+ file, You can obtain one at http://mozilla.org/MPL/2.0/. 
+-->
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+	<modelVersion>4.0.0</modelVersion>
+    <parent>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-parent</artifactId>
+            <version>4.1.1</version>
+            <relativePath/> <!-- lookup parent from repository -->
+    </parent>
   <groupId>community.mifos</groupId>
   <artifactId>selfservice-plugin</artifactId>
-  <version>1.15.0-SNAPSHOT</version>
+  <version>1.16.0-SNAPSHOT</version>
   <name>selfservice-plugin</name>
   <description>Mifos Self Service Plugin for Apache Fineract</description>
 
   <properties>
-    <java.version>21</java.version>
-    <fineract.version>1.15.0-SNAPSHOT</fineract.version>    
-    <eclipselink.version>4.0.9</eclipselink.version>
-    <truth.version>1.4.5</truth.version>
-    <lombok.version>1.18.44</lombok.version>
-    <spotless.version>3.4.0</spotless.version>
+    <java.version>25</java.version>
+    <fineract.version>0.0.1853-424eb22</fineract.version>
+    <!-- Integration tests run the openMF/fineract image built from the same commit as
+         fineract.version (424eb22). openmf/fineract only publishes a moving "latest" tag,
+         so pin its digest. Update this digest with fineract.version when upgrading Fineract. -->
+    <fineract.it.image>openmf/fineract@sha256:d5cb40797b82157628eff6616017484d2e62824a3c3e1d3b70cb1c67a6215fe5</fineract.it.image>
+    <mifos.version>1.16.0-SNAPSHOT</mifos.version>
+    <eclipselink.version>5.0.1</eclipselink.version>
+    <truth.version>1.4.5</truth.version>    
+    <spotless.version>3.10.2</spotless.version>
     <swagger.version>2.2.48</swagger.version>
-    <testcontainers.version>1.21.4</testcontainers.version>
+    <testcontainers.version>2.0.5</testcontainers.version>
+    <rest-assured.version>6.0.1</rest-assured.version>
     <mockito.version>5.17.0</mockito.version>
     <mapstruct.version>1.6.3</mapstruct.version>
+    <maven.compiler.release>25</maven.compiler.release>
   </properties>
 
   <dependencyManagement>
@@ -87,6 +100,11 @@
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-security</artifactId>
       <scope>compile</scope>
+    </dependency>    
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-activemq</artifactId>  <!-- or jms -->
+      <scope>compile</scope>
     </dependency>
     <dependency>
       <groupId>org.springframework.boot</groupId>
@@ -102,6 +120,11 @@
           <artifactId>junit</artifactId>
         </exclusion>
       </exclusions>
+    </dependency>
+    <dependency>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-webmvc-test</artifactId>
+        <scope>test</scope>
     </dependency>
     <dependency>
       <groupId>jakarta.ws.rs</groupId>
@@ -143,27 +166,34 @@
       <version>${truth.version}</version>
       <scope>compile</scope>
     </dependency>
-    <!-- Test: Testcontainers -->
-    <dependency>
-      <groupId>org.testcontainers</groupId>
-      <artifactId>testcontainers</artifactId>
-      <scope>test</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.testcontainers</groupId>
-      <artifactId>junit-jupiter</artifactId>
-      <scope>test</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.testcontainers</groupId>
-      <artifactId>postgresql</artifactId>
-      <scope>test</scope>
-    </dependency>
-    <!-- Test: REST Assured for HTTP-level integration testing -->
-    <dependency>
-      <groupId>io.rest-assured</groupId>
-      <artifactId>rest-assured</artifactId>      
-      <scope>test</scope>
+    <!-- Testcontainers 2.x (new artifact names) -->
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>testcontainers-junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>testcontainers-postgresql</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>testcontainers</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.mariadb.jdbc</groupId>
+            <artifactId>mariadb-java-client</artifactId>
+            <scope>test</scope>
+        </dependency>
+      <!-- Test: REST Assured for HTTP-level integration testing -->
+      <!-- REST Assured is no longer managed by Spring Boot 4 -->
+      <dependency>
+        <groupId>io.rest-assured</groupId>
+        <artifactId>rest-assured</artifactId>      
+        <version>${rest-assured.version}</version>
+        <scope>test</scope>
       <exclusions>
         <exclusion>
           <groupId>commons-logging</groupId>
@@ -175,8 +205,15 @@
     <dependency>
         <groupId>community.mifos</groupId>
         <artifactId>savings-plugin</artifactId>
-        <version>${fineract.version}</version>
+        <version>${mifos.version}</version>
         <scope>compile</scope>
+    </dependency>
+    <!-- ADD THIS EXPLICIT AVRO DEPENDENCY -->
+    <dependency>
+      <groupId>org.apache.avro</groupId>
+      <artifactId>avro</artifactId>
+      <version>1.11.3</version>
+      <scope>compile</scope>
     </dependency>
     <!-- Apache Fineract Libraries -->
     <dependency>
@@ -243,6 +280,30 @@
     <dependency>
       <groupId>org.apache.fineract</groupId>
       <artifactId>fineract-savings</artifactId>
+      <version>${fineract.version}</version>
+      <scope>compile</scope>
+      <exclusions>
+        <exclusion>
+          <groupId>org.apache.fineract</groupId>
+          <artifactId>fineract-avro-schemas</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
+    <dependency>
+      <groupId>org.apache.fineract</groupId>
+      <artifactId>fineract-account-transfer</artifactId>
+      <version>${fineract.version}</version>
+      <scope>compile</scope>
+      <exclusions>
+        <exclusion>
+          <groupId>org.apache.fineract</groupId>
+          <artifactId>fineract-avro-schemas</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
+    <dependency>
+      <groupId>org.apache.fineract</groupId>
+      <artifactId>fineract-shares</artifactId>
       <version>${fineract.version}</version>
       <scope>compile</scope>
       <exclusions>
@@ -378,6 +439,7 @@
         </exclusion>
       </exclusions>
     </dependency>
+    <!--
     <dependency>
       <groupId>org.apache.fineract</groupId>
       <artifactId>fineract-mix</artifactId>
@@ -390,6 +452,7 @@
         </exclusion>
       </exclusions>
     </dependency>
+    --> 
     <dependency>
       <groupId>org.apache.fineract</groupId>
       <artifactId>fineract-working-capital-loan</artifactId>
@@ -505,12 +568,58 @@
 
   <build>
     <plugins>
+      <plugin>
+        <artifactId>maven-clean-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>clean-test-plugins</id>
+            <phase>pre-integration-test</phase>
+            <goals>
+              <goal>clean</goal>
+            </goals>
+            <configuration>
+              <excludeDefaultDirectories>true</excludeDefaultDirectories>
+              <filesets>
+                <fileset>
+                  <directory>${project.build.directory}/test-plugins</directory>
+                  <includes>
+                    <include>**/*</include>
+                  </includes>
+                </fileset>
+              </filesets>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+
+      <!-- Surefire: run unit tests (*Test.java), exclude integration tests -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-dependency-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>copy-dependencies</id>
+            <phase>pre-integration-test</phase>
+            <goals>
+              <goal>copy-dependencies</goal>
+            </goals>
+            <configuration>
+              <includeGroupIds>community.mifos</includeGroupIds>
+              <outputDirectory>${project.build.directory}/test-plugins</outputDirectory>
+              <overWriteReleases>false</overWriteReleases>
+              <overWriteSnapshots>false</overWriteSnapshots>
+              <overWriteIfNewer>true</overWriteIfNewer>
+              <excludeArtifactIds>selfservice-plugin</excludeArtifactIds>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
       <!-- Surefire: run unit tests (*Test.java), exclude integration tests -->
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-surefire-plugin</artifactId>
         <configuration>
-          <argLine>@{argLine} -javaagent:${settings.localRepository}/org/mockito/mockito-core/${mockito.version}/mockito-core-${mockito.version}.jar -Xshare:off</argLine>
+          <argLine>@{argLine} &quot;-javaagent:${settings.localRepository}/org/mockito/mockito-core/${mockito.version}/mockito-core-${mockito.version}.jar&quot; -Xshare:off</argLine>
           <includes>
             <include>**/*Test.java</include>
           </includes>
@@ -525,12 +634,14 @@
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-failsafe-plugin</artifactId>
         <configuration>
-          <argLine>@{argLine} -javaagent:${settings.localRepository}/org/mockito/mockito-core/${mockito.version}/mockito-core-${mockito.version}.jar -Xshare:off</argLine>
+          <argLine>@{argLine} &quot;-javaagent:${settings.localRepository}/org/mockito/mockito-core/${mockito.version}/mockito-core-${mockito.version}.jar&quot; -Xshare:off</argLine>
           <includes>
             <include>**/*IntegrationTest.java</include>
           </includes>
           <systemPropertyVariables>
+            <project.build.directory>${project.build.directory}</project.build.directory>
             <spring.profiles.active>integration-test</spring.profiles.active>
+            <fineract.it.image>${fineract.it.image}</fineract.it.image>
           </systemPropertyVariables>
         </configuration>
         <executions>
@@ -542,6 +653,7 @@
           </execution>
         </executions>
       </plugin>
+
       <!-- JaCoCo: coverage for unit tests (jacoco.exec) and integration tests (jacoco-it.exec) -->
       <plugin>
         <groupId>org.jacoco</groupId>
@@ -661,11 +773,13 @@
             <configuration>
                 <java>
                     <googleJavaFormat>
-                        <version>1.17.0</version>
-                        <style>GOOGLE</style>
+                      <version>1.30.0</version>   <!-- JVM 25 requires >= 1.30.0 -->
+                      <style>GOOGLE</style>       <!-- or AOSP for 4-space indent -->
+                      <reflowLongStrings>true</reflowLongStrings>
                     </googleJavaFormat>
-                    <importOrder />
-                    <removeUnusedImports />
+                    <importOrder/>                <!-- optional but common -->
+                    <removeUnusedImports/>
+                    <formatAnnotations/>
                 </java>
             </configuration>
             <executions>

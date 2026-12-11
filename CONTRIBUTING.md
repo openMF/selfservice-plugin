@@ -10,10 +10,15 @@ Thank you for your interest in contributing! This guide will get you set up and 
 
 | Requirement | Version |
 |---|---|
-| Java (JDK) | **21** |
+| Java (JDK) | **25** |
 | Maven | 3.6+ (or use the included `./mvnw` wrapper) |
 | Docker | Required for integration tests ([Testcontainers](https://www.testcontainers.org/)) |
-| Apache Fineract | **1.15.0-SNAPSHOT** (`develop` branch) |
+| Apache Fineract build used by Maven | `0.0.1748-ae8cc63` (`fineract.version`) |
+| Default Apache Fineract image for integration tests | `apache/fineract:develop` (`fineract.it.image`) |
+
+See `fineract.version` and `fineract.it.image` in [pom.xml](pom.xml) for the current values.
+Maven downloads the Fineract dependencies during the build, and Testcontainers starts the
+Fineract image during integration tests.
 
 ### Build
 
@@ -34,13 +39,13 @@ If you're building a project that depends on this plugin:
 <dependency>
     <groupId>community.mifos</groupId>
     <artifactId>selfservice-plugin</artifactId>
-    <version>1.15.0-SNAPSHOT</version>
+    <version>1.16.0-SNAPSHOT</version>
 </dependency>
 ```
 
 **Gradle:**
 ```groovy
-implementation 'community.mifos:selfservice-plugin:1.15.0-SNAPSHOT'
+implementation 'community.mifos:selfservice-plugin:1.16.0-SNAPSHOT'
 ```
 
 ---

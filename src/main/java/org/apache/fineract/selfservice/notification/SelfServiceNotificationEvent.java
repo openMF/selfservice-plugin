@@ -1,27 +1,20 @@
 /**
- * Licensed to the Apache Software Foundation (ASF) under one or more contributor license
- * agreements. See the NOTICE file distributed with this work for additional information regarding
- * copyright ownership. The ASF licenses this file to you under the Apache License, Version 2.0 (the
- * "License"); you may not use this file except in compliance with the License. You may obtain a
- * copy of the License at
+ * Copyright since 2026 Mifos Initiative
  *
- * <p>http://www.apache.org/licenses/LICENSE-2.0
- *
- * <p>Unless required by applicable law or agreed to in writing, software distributed under the
- * License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either
- * express or implied. See the License for the specific language governing permissions and
- * limitations under the License.
+ * <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
+ * of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
  */
 package org.apache.fineract.selfservice.notification;
 
 import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.Locale;
-import java.util.Objects;
+import java.util.Map;
 import lombok.Getter;
 import org.apache.fineract.infrastructure.businessdate.domain.BusinessDateType;
 import org.apache.fineract.infrastructure.core.domain.FineractPlatformTenant;
 import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
+import org.apache.fineract.selfservice.notification.util.BusinessDatesContext;
 import org.springframework.context.ApplicationEvent;
 
 /**
@@ -35,7 +28,33 @@ public class SelfServiceNotificationEvent extends ApplicationEvent {
   public enum Type {
     USER_ACTIVATED("user-activated"),
     LOGIN_SUCCESS("login-success"),
-    LOGIN_FAILURE("login-failure");
+    LOGIN_FAILURE("login-failure"),
+    LOGOUT("logout"),
+    ENROLLMENT_TOKEN("enrollment-token"),
+    TRANSFER_SUCCESS("transfer-success"),
+    TRANSFER_OTP("transfer-otp"),
+    USER_CREATED("user-created"),
+    BENEFICIARY_ADDED("beneficiary-added"),
+    BENEFICIARY_UPDATED("beneficiary-updated"),
+    BENEFICIARY_DELETED("beneficiary-deleted"),
+    LOAN_REQUESTED("loan-requested"),
+    LOAN_UPDATED("loan-updated"),
+    LOAN_WITHDRAWN("loan-withdrawn"),
+    SAVINGS_REQUESTED("savings-requested"),
+    SAVINGS_UPDATED("savings-updated"),
+    SAVINGS_WITHDRAWN("savings-withdrawn"),
+    PASSWORD_RESET_REQUESTED("password-reset-requested"),
+    PASSWORD_RENEWED("password-renewed"),
+    SINPE_ENROLLMENT_OTP("sinpe-enrollment-otp"),
+    SINPE_ENROLLMENT_SUCCESS("sinpe-enrollment-success"),
+    SINPE_SUBSCRIPTION_CREATED("sinpe-subscription-created"),
+    SINPE_SUBSCRIPTION_UPDATED("sinpe-subscription-updated"),
+    SINPE_SUBSCRIPTION_DELETED("sinpe-subscription-deleted"),
+    SAVINGS_DEPOSIT("savings-deposit"),
+    LOGIN_UNKNOWN_DEVICE("login-unknown-device"),
+    SAVINGS_WITHDRAWAL("savings-withdrawal"),
+    PAYMENT_LINK_CREATED("payment-link-created"),
+    STEP_UP_OTP("step-up-otp");
 
     private final String templatePrefix;
 
@@ -73,6 +92,8 @@ public class SelfServiceNotificationEvent extends ApplicationEvent {
    */
   private final HashMap<BusinessDateType, LocalDate> businessDates;
 
+  private final Map<String, Object> contextData; // NEW
+
   /**
    * Creates a new self-service notification event.
    *
@@ -99,21 +120,24 @@ public class SelfServiceNotificationEvent extends ApplicationEvent {
       String mobileNumber,
       boolean emailMode,
       String ipAddress,
-      Locale locale) {
-    this(
-        source,
-        type,
-        userId,
-        firstName,
-        lastName,
-        username,
-        email,
-        mobileNumber,
-        emailMode,
-        ipAddress,
-        locale,
-        null,
-        null);
+      Locale locale,
+      FineractPlatformTenant tenant,
+      HashMap<BusinessDateType, LocalDate> businessDates,
+      Map<String, Object> contextData) {
+    super(source);
+    this.type = type;
+    this.userId = userId;
+    this.firstName = firstName;
+    this.lastName = lastName;
+    this.username = username;
+    this.email = email;
+    this.mobileNumber = mobileNumber;
+    this.emailMode = emailMode;
+    this.ipAddress = ipAddress;
+    this.locale = locale;
+    this.tenant = tenant;
+    this.businessDates = businessDates;
+    this.contextData = contextData != null ? contextData : new HashMap<>();
   }
 
   /**
@@ -133,6 +157,7 @@ public class SelfServiceNotificationEvent extends ApplicationEvent {
    * @param tenant the Fineract tenant active at event creation time (may be {@code null})
    * @param businessDates the business dates active at event creation time (may be {@code null})
    */
+  // 13-argument constructor (Without contextData)
   public SelfServiceNotificationEvent(
       Object source,
       Type type,
@@ -147,19 +172,51 @@ public class SelfServiceNotificationEvent extends ApplicationEvent {
       Locale locale,
       FineractPlatformTenant tenant,
       HashMap<BusinessDateType, LocalDate> businessDates) {
-    super(source);
-    this.type = Objects.requireNonNull(type, "type must not be null");
-    this.userId = Objects.requireNonNull(userId, "userId must not be null");
-    this.firstName = firstName;
-    this.lastName = lastName;
-    this.username = username;
-    this.email = email;
-    this.mobileNumber = mobileNumber;
-    this.emailMode = emailMode;
-    this.ipAddress = ipAddress;
-    this.locale = locale;
-    this.tenant = tenant;
-    this.businessDates = businessDates != null ? new HashMap<>(businessDates) : null;
+    this(
+        source,
+        type,
+        userId,
+        firstName,
+        lastName,
+        username,
+        email,
+        mobileNumber,
+        emailMode,
+        ipAddress,
+        locale,
+        tenant,
+        businessDates,
+        null);
+  }
+
+  // 11-argument constructor (Backward-compatible for tests and legacy code)
+  public SelfServiceNotificationEvent(
+      Object source,
+      Type type,
+      Long userId,
+      String firstName,
+      String lastName,
+      String username,
+      String email,
+      String mobileNumber,
+      boolean emailMode,
+      String ipAddress,
+      Locale locale) {
+    this(
+        source,
+        type,
+        userId,
+        firstName,
+        lastName,
+        username,
+        email,
+        mobileNumber,
+        emailMode,
+        ipAddress,
+        locale,
+        null,
+        null,
+        null);
   }
 
   /**
@@ -188,16 +245,21 @@ public class SelfServiceNotificationEvent extends ApplicationEvent {
       boolean emailMode,
       String ipAddress,
       Locale locale) {
-    FineractPlatformTenant currentTenant = null;
-    HashMap<BusinessDateType, LocalDate> currentDates = null;
+
+    FineractPlatformTenant capturedTenant = null;
     try {
-      currentTenant = ThreadLocalContextUtil.getTenant();
+      capturedTenant = ThreadLocalContextUtil.getTenant();
     } catch (IllegalStateException ignored) {
     }
+    final FineractPlatformTenant tenantSnapshot = capturedTenant;
+
+    HashMap<BusinessDateType, LocalDate> businessDatesSnapshot = null;
     try {
-      currentDates = ThreadLocalContextUtil.getBusinessDates();
+      Map<BusinessDateType, LocalDate> dates = BusinessDatesContext.get();
+      businessDatesSnapshot = dates != null ? new HashMap<>(dates) : null;
     } catch (IllegalArgumentException ignored) {
     }
+
     return new SelfServiceNotificationEvent(
         source,
         type,
@@ -210,9 +272,60 @@ public class SelfServiceNotificationEvent extends ApplicationEvent {
         emailMode,
         ipAddress,
         locale,
-        currentTenant,
-        currentDates);
+        tenantSnapshot,
+        businessDatesSnapshot,
+        null);
   }
+
+  // Accepts contextData for dynamic template variables
+  public static SelfServiceNotificationEvent withTenantContext(
+      Object source,
+      Type type,
+      Long userId,
+      String firstName,
+      String lastName,
+      String username,
+      String email,
+      String mobileNumber,
+      boolean emailMode,
+      String ipAddress,
+      Locale locale,
+      Map<String, Object> contextData) {
+
+    FineractPlatformTenant capturedTenant = null;
+    try {
+      capturedTenant = ThreadLocalContextUtil.getTenant();
+    } catch (IllegalStateException ignored) {
+    }
+    final FineractPlatformTenant tenantSnapshot = capturedTenant;
+
+    HashMap<BusinessDateType, LocalDate> businessDatesSnapshot = null;
+    try {
+      Map<BusinessDateType, LocalDate> dates = BusinessDatesContext.get();
+      businessDatesSnapshot = dates != null ? new HashMap<>(dates) : null;
+    } catch (IllegalArgumentException ignored) {
+    }
+
+    return new SelfServiceNotificationEvent(
+        source,
+        type,
+        userId,
+        firstName,
+        lastName,
+        username,
+        email,
+        mobileNumber,
+        emailMode,
+        ipAddress,
+        locale,
+        tenantSnapshot,
+        businessDatesSnapshot,
+        contextData);
+  }
+
+  public Map<String, Object> getContextData() {
+    return contextData;
+  } // NEW
 
   /**
    * Returns a safe, non-PII string representation suitable for logging. Sensitive fields (email,

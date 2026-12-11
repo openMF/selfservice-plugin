@@ -1,23 +1,22 @@
 /**
- * Licensed to the Apache Software Foundation (ASF) under one or more contributor license
- * agreements. See the NOTICE file distributed with this work for additional information regarding
- * copyright ownership. The ASF licenses this file to you under the Apache License, Version 2.0 (the
- * "License"); you may not use this file except in compliance with the License. You may obtain a
- * copy of the License at
+ * Copyright since 2026 Mifos Initiative
  *
- * <p>http://www.apache.org/licenses/LICENSE-2.0
- *
- * <p>Unless required by applicable law or agreed to in writing, software distributed under the
- * License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either
- * express or implied. See the License for the specific language governing permissions and
- * limitations under the License.
+ * <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
+ * of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
  */
 package org.apache.fineract.selfservice.office.data;
 
 import java.math.BigDecimal;
+import com.fasterxml.jackson.annotation.JsonInclude;
+import java.math.BigDecimal;
+import lombok.AllArgsConstructor;
 
 /** Immutable data transfer object representing an office's physical address. */
+@AllArgsConstructor
+@JsonInclude(JsonInclude.Include.NON_NULL)
 public final class SelfOfficeAddressData {
+
+  public static final SelfOfficeAddressData EMPTY = instance(null, null, null, null, null);
 
   private final String streetAndNumber;
   private final String addressLine1;
@@ -29,6 +28,11 @@ public final class SelfOfficeAddressData {
   private final String municipality;
   private final String state;
   private final String country;
+  private final String addressLine1;
+  private final String addressLine2;
+  private final String addressLine3;
+  private final String townVillage;
+  private final String countyDistrict;
   private final String addressType;
   private final BigDecimal latitude;
   private final BigDecimal longitude;
@@ -80,6 +84,18 @@ public final class SelfOfficeAddressData {
       final String country) {
     return new SelfOfficeAddressData(
         streetAndNumber,
+  public static SelfOfficeAddressData instance(
+      String streetAndNumber,
+      String postalCode,
+      String municipality,
+      String state,
+      String country) {
+    return new SelfOfficeAddressData(
+        streetAndNumber,
+        postalCode,
+        municipality,
+        state,
+        country,
         null,
         null,
         null,
@@ -131,6 +147,9 @@ public final class SelfOfficeAddressData {
   public static SelfOfficeAddressData empty() {
     return new SelfOfficeAddressData(
         null, null, null, null, null, null, null, null, null, null, null, null, null);
+        null,
+        null,
+        null);
   }
 
   public String getStreetAndNumber() {
@@ -171,6 +190,26 @@ public final class SelfOfficeAddressData {
 
   public String getCountry() {
     return country;
+  }
+
+  public String getAddressLine1() {
+    return addressLine1;
+  }
+
+  public String getAddressLine2() {
+    return addressLine2;
+  }
+
+  public String getAddressLine3() {
+    return addressLine3;
+  }
+
+  public String getTownVillage() {
+    return townVillage;
+  }
+
+  public String getCountyDistrict() {
+    return countyDistrict;
   }
 
   public String getAddressType() {

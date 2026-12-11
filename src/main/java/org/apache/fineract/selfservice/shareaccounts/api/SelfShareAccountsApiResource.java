@@ -24,6 +24,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.GET;
+import jakarta.ws.rs.NotFoundException;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
@@ -35,28 +36,28 @@ import jakarta.ws.rs.core.UriInfo;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.apache.fineract.infrastructure.core.api.ApiRequestParameterHelper;
 import org.apache.fineract.infrastructure.core.data.CommandProcessingResult;
+import org.apache.fineract.infrastructure.core.exception.InvalidJsonException;
 import org.apache.fineract.infrastructure.core.serialization.ApiRequestJsonSerializationSettings;
 import org.apache.fineract.infrastructure.core.serialization.DefaultToApiJsonSerializer;
 import org.apache.fineract.portfolio.accounts.api.AccountsApiResource;
 import org.apache.fineract.portfolio.accounts.constants.ShareAccountApiConstants;
 import org.apache.fineract.portfolio.accounts.data.AccountData;
 import org.apache.fineract.portfolio.accounts.data.request.AccountRequest;
-import org.apache.fineract.portfolio.accounts.exceptions.ShareAccountNotFoundException;
 import org.apache.fineract.portfolio.charge.data.ChargeData;
-import org.apache.fineract.portfolio.charge.service.ChargeReadPlatformService;
-import org.apache.fineract.portfolio.client.exception.ClientNotFoundException;
+import org.apache.fineract.portfolio.charge.service.ChargeReadService;
 import org.apache.fineract.portfolio.products.data.ProductData;
 import org.apache.fineract.portfolio.products.service.ShareProductReadPlatformService;
 import org.apache.fineract.portfolio.shareaccounts.data.ShareAccountData;
 import org.apache.fineract.portfolio.shareaccounts.service.ShareAccountReadPlatformService;
-import org.apache.fineract.selfservice.client.service.AppSelfServiceUserClientMapperReadService;
+import org.apache.fineract.portfolio.shareproducts.data.ShareProductData;
+import org.apache.fineract.selfservice.products.service.SelfShareProductAvailability;
+import org.apache.fineract.selfservice.security.guard.SelfServiceOwnershipGuard;
 import org.apache.fineract.selfservice.security.service.PlatformSelfServiceSecurityContext;
 import org.apache.fineract.selfservice.shareaccounts.data.SelfShareAccountsDataValidator;
-import org.apache.fineract.selfservice.shareaccounts.service.AppUserShareAccountsMapperReadPlatformService;
-import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUser;
 import org.springframework.stereotype.Component;
 
 @Path("/v1/self/shareaccounts")
@@ -70,12 +71,11 @@ public class SelfShareAccountsApiResource {
   private final ShareAccountReadPlatformService readPlatformService;
   private final ApiRequestParameterHelper apiRequestParameterHelper;
   private final DefaultToApiJsonSerializer<AccountData> toApiJsonSerializer;
-  private final AppSelfServiceUserClientMapperReadService appuserClientMapperReadService;
+  private final SelfServiceOwnershipGuard selfServiceOwnershipGuard;
   private final SelfShareAccountsDataValidator selfShareAccountsDataValidator;
   private final ShareProductReadPlatformService shareProductReadPlatformService;
-  private final ChargeReadPlatformService chargeReadPlatformService;
-  private final AppUserShareAccountsMapperReadPlatformService
-      appUserShareAccountsMapperReadPlatformService;
+  private final ChargeReadService chargeReadPlatformService;
+  private final SelfShareProductAvailability shareProductAvailability;
 
   @GET
   @Path("template")
@@ -84,7 +84,9 @@ public class SelfShareAccountsApiResource {
   @Operation(
       summary = "Retrieve Share Account Template",
       description =
-          "This is a convenience resource. It can be useful when building maintenance user interface screens for client applications. The template data returned consists of any or all of:\n"
+          "This is a convenience resource. It can be useful when building maintenance user"
+              + " interface screens for client applications. The template data returned consists of"
+              + " any or all of:\n"
               + "Field Defaults\n"
               + "\n"
               + "Allowed Value Lists\n"
@@ -93,7 +95,8 @@ public class SelfShareAccountsApiResource {
               + "Arguments\n"
               + "\n"
               + "clientId:Integer mandatory\n"
-              + "productId:Integer optionalIf entered, productId, productName and selectedProduct fields are returned.\n"
+              + "productId:Integer optionalIf entered, productId, productName and selectedProduct"
+              + " fields are returned.\n"
               + "Example Requests:\n"
               + "\n"
               + "self/shareaccounts/template?clientId=14\n"
@@ -120,12 +123,20 @@ public class SelfShareAccountsApiResource {
 
     validateAppuserClientsMapping(clientId);
 
+    // Offer only the share products the self-service catalogue lists (see
+    // SelfShareProductsApiResource): not closed and already started on the business date.
     Collection<ProductData> productOptions = new ArrayList<ProductData>();
     if (productId != null) {
+      requireActiveProduct(productId);
       final boolean includeTemplate = true;
       productOptions.add(shareProductReadPlatformService.retrieveOne(productId, includeTemplate));
     } else {
-      productOptions = shareProductReadPlatformService.retrieveAllForLookup();
+      final Set<Long> activeIds = shareProductAvailability.retrieveActiveShareProductIds();
+      for (final ProductData product : shareProductReadPlatformService.retrieveAllForLookup()) {
+        if (activeIds.contains(((ShareProductData) product).getId())) {
+          productOptions.add(product);
+        }
+      }
     }
 
     String clientName = null;
@@ -146,7 +157,8 @@ public class SelfShareAccountsApiResource {
       description =
           "Mandatory fields:\n"
               + "\n"
-              + "clientId, productId, submittedDate, savingsAccountId, requestedShares, applicationDate\n"
+              + "clientId, productId, submittedDate, savingsAccountId, requestedShares,"
+              + " applicationDate\n"
               + "\n"
               + "\n"
               + "Optional Fields\n"
@@ -156,7 +168,8 @@ public class SelfShareAccountsApiResource {
               + "\n"
               + "Inherited from Product (if not provided)\n"
               + "\n"
-              + "minimumActivePeriod, minimumActivePeriodFrequencyType, lockinPeriodFrequency, lockinPeriodFrequencyType.")
+              + "minimumActivePeriod, minimumActivePeriodFrequencyType, lockinPeriodFrequency,"
+              + " lockinPeriodFrequencyType.")
   @ApiResponses({
     @ApiResponse(
         responseCode = "200",
@@ -172,11 +185,22 @@ public class SelfShareAccountsApiResource {
                                         .PostNewShareApplicationResponse.class))))
   })
   public CommandProcessingResult createAccount(final AccountRequest apiRequestBodyAsJson) {
+    if (apiRequestBodyAsJson == null) {
+      throw new InvalidJsonException();
+    }
+    // Validate the same JSON that AccountsApiResource builds from the request, not the Lombok
+    // toString() of the request object.
     HashMap<String, Object> attr =
         selfShareAccountsDataValidator.validateShareAccountApplication(
-            apiRequestBodyAsJson.toString());
+            toApiJsonSerializer.serialize(apiRequestBodyAsJson));
     final Long clientId = (Long) attr.get(ShareAccountApiConstants.clientid_paramname);
     validateAppuserClientsMapping(clientId);
+    final Long savingsAccountId =
+        attr.containsKey(ShareAccountApiConstants.savingsaccountid_paramname)
+            ? (Long) attr.get(ShareAccountApiConstants.savingsaccountid_paramname)
+            : apiRequestBodyAsJson.getSavingsAccountId();
+    validateAppuserSavingsAccountMapping(savingsAccountId);
+    requireActiveProduct(apiRequestBodyAsJson.getProductId());
     String accountType = ShareAccountApiConstants.shareEntityType;
     return accountsApiResource.createAccount(accountType, apiRequestBodyAsJson);
   }
@@ -200,21 +224,21 @@ public class SelfShareAccountsApiResource {
   }
 
   private void validateAppuserShareAccountMapping(final Long accountId) {
-    AppSelfServiceUser user = context.authenticatedSelfServiceUser();
-    final boolean isMapped =
-        appUserShareAccountsMapperReadPlatformService.isShareAccountsMappedToUser(
-            accountId, user.getId());
-    if (!isMapped) {
-      throw new ShareAccountNotFoundException(accountId);
+    this.selfServiceOwnershipGuard.validateShareOwnership(accountId);
+  }
+
+  private void requireActiveProduct(final Long productId) {
+    // A missing productId is left to Fineract, which reports it as a validation error.
+    if (productId != null && !shareProductAvailability.isActive(productId)) {
+      throw new NotFoundException("Share product not found or inactive");
     }
   }
 
   private void validateAppuserClientsMapping(final Long clientId) {
-    AppSelfServiceUser user = context.authenticatedSelfServiceUser();
-    final boolean mappedClientId =
-        appuserClientMapperReadService.isClientMappedToSelfServiceUser(clientId, user.getId());
-    if (!mappedClientId) {
-      throw new ClientNotFoundException(clientId);
-    }
+    this.selfServiceOwnershipGuard.validateClientOwnership(clientId);
+  }
+
+  private void validateAppuserSavingsAccountMapping(final Long savingsAccountId) {
+    this.selfServiceOwnershipGuard.validateSavingsOwnership(savingsAccountId);
   }
 }

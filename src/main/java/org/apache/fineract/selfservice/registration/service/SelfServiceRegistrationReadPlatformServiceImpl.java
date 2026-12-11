@@ -1,19 +1,13 @@
 /**
- * Licensed to the Apache Software Foundation (ASF) under one or more contributor license
- * agreements. See the NOTICE file distributed with this work for additional information regarding
- * copyright ownership. The ASF licenses this file to you under the Apache License, Version 2.0 (the
- * "License"); you may not use this file except in compliance with the License. You may obtain a
- * copy of the License at
+ * Copyright since 2026 Mifos Initiative
  *
- * <p>http://www.apache.org/licenses/LICENSE-2.0
- *
- * <p>Unless required by applicable law or agreed to in writing, software distributed under the
- * License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either
- * express or implied. See the License for the specific language governing permissions and
- * limitations under the License.
+ * <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
+ * of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
  */
 package org.apache.fineract.selfservice.registration.service;
 
+import java.util.ArrayList;
+import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 
@@ -31,26 +25,27 @@ public class SelfServiceRegistrationReadPlatformServiceImpl
       String lastName,
       String mobileNumber,
       boolean isEmailAuthenticationMode) {
-    String sql =
-        "select count(*) from m_client where account_no = ? and firstname = ? and lastname = ?";
-    Object[] params = new Object[] {accountNumber, firstName, lastName};
-    if (!isEmailAuthenticationMode) {
-      sql = sql + " and mobile_no = ?";
-      params = new Object[] {accountNumber, firstName, lastName, mobileNumber};
-    }
-
+    // Each condition adds its placeholder and its value together, so the two cannot get out of step
+    final StringBuilder sql =
+        new StringBuilder(
+            "select count(*) from m_client"
+                + " where account_no = ? and firstname = ? and lastname = ? and status_enum = 300");
+    final List<Object> params = new ArrayList<>();
+    params.add(accountNumber);
+    params.add(firstName);
+    params.add(lastName);
     if (!isNullOrEmpty(middleName)) {
-      sql = sql + " and middlename = ?";
-      params = new Object[] {accountNumber, firstName, lastName, middleName};
+      sql.append(" and middlename = ?");
+      params.add(middleName);
+    }
+    if (!isEmailAuthenticationMode) {
+      sql.append(" and mobile_no = ?");
+      params.add(mobileNumber);
     }
 
-    if (!isNullOrEmpty(middleName) && !isEmailAuthenticationMode) {
-      sql = sql + " and middlename = ? and mobile_no = ?";
-      params = new Object[] {accountNumber, firstName, lastName, middleName, mobileNumber};
-    }
-
-    int count = this.jdbcTemplate.queryForObject(sql, Integer.class, params);
-    return count != 0;
+    Integer count =
+        this.jdbcTemplate.queryForObject(sql.toString(), Integer.class, params.toArray());
+    return count != null && count != 0;
   }
 
   public static boolean isNullOrEmpty(String str) {

@@ -1,23 +1,18 @@
 /**
- * Licensed to the Apache Software Foundation (ASF) under one or more contributor license
- * agreements. See the NOTICE file distributed with this work for additional information regarding
- * copyright ownership. The ASF licenses this file to you under the Apache License, Version 2.0 (the
- * "License"); you may not use this file except in compliance with the License. You may obtain a
- * copy of the License at
+ * Copyright since 2026 Mifos Initiative
  *
- * <p>http://www.apache.org/licenses/LICENSE-2.0
- *
- * <p>Unless required by applicable law or agreed to in writing, software distributed under the
- * License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either
- * express or implied. See the License for the specific language governing permissions and
- * limitations under the License.
+ * <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
+ * of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
  */
 package org.apache.fineract.selfservice.office.api;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.Collection;
+import org.apache.fineract.selfservice.office.data.OfficeGeolocationData;
+import org.apache.fineract.selfservice.office.data.SelfOfficeWorkingHoursData;
 
 /** Created by sanyam on 14/8/17. */
 final class SelfOfficesApiResourceSwagger {
@@ -33,6 +28,8 @@ final class SelfOfficesApiResourceSwagger {
     @Schema(example = "Head Office")
     public String name;
 
+    public String fullName;
+
     @Schema(example = "Head Office")
     public String nameDecorated;
 
@@ -45,11 +42,21 @@ final class SelfOfficesApiResourceSwagger {
     @Schema(example = ".")
     public String hierarchy;
 
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    @Schema(example = "Head Office")
+    public String parentName;
+
     @Schema(example = "dd MMMM yyyy")
     public String dateFormat;
 
     @Schema(example = "en")
     public String locale;
+
+    @Schema(description = "Office physical address")
+    public GetOfficeAddressResponse address;
+
+    @Schema(description = "Office geographical coordinates")
+    public GetOfficeGeolocationResponse geolocation;
 
     public Collection<GetOfficesResponse> allowedParents;
 
@@ -157,11 +164,36 @@ final class SelfOfficesApiResourceSwagger {
     @Schema(example = "Reforma Branch")
     public String name;
 
+    public String fullName;
+
     @Schema(example = "HO-001")
     public String externalId;
 
     @Schema(example = "2009-01-01")
     public String openingDate;
+
+    @Schema(type = "string", format = "date", example = "2009-01-01")
+    public String openingDate;
+
+    public Long parentId;
+    public String parentName;
+    public GetOfficeAddressResponse address;
+    public GetOfficeGeolocationResponse geolocation;
+    public SelfOfficeWorkingHoursData schedule;
+    public Collection<GetOfficeServicesResponse> services;
+  }
+
+  @Schema(description = "GetNearestOfficesResponse")
+  public static final class GetNearestOfficesResponse {
+
+    @Schema(example = "2")
+    public Long id;
+
+    @Schema(example = "Downtown Branch")
+    public String name;
+
+    @Schema(example = "BR-001")
+    public String externalId;
 
     @Schema(example = "1")
     public Long parentId;
@@ -175,6 +207,25 @@ final class SelfOfficesApiResourceSwagger {
 
     public GetOfficeWorkingHoursResponse schedule;
 
+    @Schema(example = "1240", description = "Straight-line distance from the given point")
+    public Long distanceMeters;
+
+    @Schema(
+        example = "true",
+        nullable = true,
+        description = "Whether the office is open now; null when it has no weekly schedule")
+    public Boolean openNow;
+
+    @Schema(description = "Included unless fields leaves out address")
+    public GetOfficeAddressResponse address;
+
+    @Schema(description = "Included unless fields leaves out geolocation")
+    public GetOfficeGeolocationResponse geolocation;
+
+    @Schema(description = "Included unless fields leaves out schedule")
+    public SelfOfficeWorkingHoursData schedule;
+
+    @Schema(description = "Included unless fields leaves out services")
     public Collection<GetOfficeServicesResponse> services;
   }
 
@@ -207,6 +258,10 @@ final class SelfOfficesApiResourceSwagger {
         example = "OFFICE_GEOLOCATION",
         allowableValues = {"OFFICE_GEOLOCATION", "OFFICE_ADDRESS"})
     public String source;
+    public java.math.BigDecimal longitude;
+
+    @Schema(description = "The source of the coordinates")
+    public OfficeGeolocationData.Source source;
   }
 
   @Schema(description = "GetOfficeAddressResponse")
@@ -275,5 +330,13 @@ final class SelfOfficesApiResourceSwagger {
     public Long officeId;
 
     public Collection<GetOfficeWorkingHoursDayResponse> days;
+    public String addressLine1;
+    public String addressLine2;
+    public String addressLine3;
+    public String townVillage;
+    public String countyDistrict;
+    public String addressType;
+    public java.math.BigDecimal latitude;
+    public java.math.BigDecimal longitude;
   }
 }

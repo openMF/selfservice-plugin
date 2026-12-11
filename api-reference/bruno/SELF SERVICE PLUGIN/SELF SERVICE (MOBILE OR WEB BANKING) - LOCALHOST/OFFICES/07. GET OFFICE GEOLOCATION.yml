@@ -18,3 +18,6 @@ settings:
   timeout: 0
   followRedirects: true
   maxRedirects: 5
+
+docs: |
+  Returns coordinates and their source. The dedicated office pin takes precedence over the active office address. Unconfigured coordinates return {}.

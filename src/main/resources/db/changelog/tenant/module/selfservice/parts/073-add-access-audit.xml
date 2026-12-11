@@ -1,0 +1,166 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Copyright since 2026 Mifos Initiative
+    This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+    If a copy of the MPL was not distributed with this file, You can obtain one at
+    http://mozilla.org/MPL/2.0/.
+-->
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.24.xsd">
+
+    <!--
+        MULTI-TENANT NOTE: This changelog is included in the TENANT changelog master.
+        It will be executed against EVERY tenant schema automatically by Fineract's
+        multi-tenant Liquibase runner.
+    -->
+
+    <!-- ========================================================= -->
+    <!-- Create m_selfservice_access_audit                         -->
+    <!-- ========================================================= -->
+    <changeSet id="ss-0073-1" author="fineract">
+        <preConditions onFail="MARK_RAN">
+            <not>
+                <tableExists tableName="m_selfservice_access_audit"/>
+            </not>
+        </preConditions>
+        <comment>
+            Creates the access audit table for recording all ownership validation
+            attempts (granted and denied). Used for security monitoring, forensic
+            analysis, and rate-limiting brute-force IDOR probes.
+        </comment>
+        <createTable tableName="m_selfservice_access_audit">
+            <column name="id" type="BIGINT" autoIncrement="true">
+                <constraints primaryKey="true" nullable="false"/>
+            </column>
+            <column name="appuser_id" type="BIGINT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="username" type="VARCHAR(100)">
+                <constraints nullable="true"/>
+            </column>
+            <column name="resource_type" type="VARCHAR(50)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="resource_id" type="BIGINT">
+                <constraints nullable="true"/>
+            </column>
+            <column name="resource_identifier" type="VARCHAR(255)">
+                <constraints nullable="true"/>
+            </column>
+            <column name="access_result" type="VARCHAR(20)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="endpoint" type="VARCHAR(255)">
+                <constraints nullable="true"/>
+            </column>
+            <column name="http_method" type="VARCHAR(10)">
+                <constraints nullable="true"/>
+            </column>
+            <column name="ip_address" type="VARCHAR(45)">
+                <constraints nullable="true"/>
+            </column>
+            <column name="created_at" type="DATETIME"
+                    defaultValueComputed="CURRENT_TIMESTAMP">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+    </changeSet>
+
+    <!-- ========================================================= -->
+    <!-- Indexes (each independently guarded)                      -->
+    <!-- ========================================================= -->
+    <changeSet id="ss-0073-2" author="fineract">
+        <preConditions onFail="MARK_RAN">
+            <tableExists tableName="m_selfservice_access_audit"/>
+            <not>
+                <indexExists tableName="m_selfservice_access_audit"
+                             indexName="idx_ss_audit_ratelimit"/>
+            </not>
+        </preConditions>
+        <createIndex tableName="m_selfservice_access_audit"
+                     indexName="idx_ss_audit_ratelimit">
+            <column name="appuser_id"/>
+            <column name="resource_type"/>
+            <column name="access_result"/>
+            <column name="created_at"/>
+        </createIndex>
+    </changeSet>
+
+    <changeSet id="ss-0073-3" author="fineract">
+        <preConditions onFail="MARK_RAN">
+            <tableExists tableName="m_selfservice_access_audit"/>
+            <not>
+                <indexExists tableName="m_selfservice_access_audit"
+                             indexName="idx_ss_audit_global_ratelimit"/>
+            </not>
+        </preConditions>
+        <createIndex tableName="m_selfservice_access_audit"
+                     indexName="idx_ss_audit_global_ratelimit">
+            <column name="appuser_id"/>
+            <column name="access_result"/>
+            <column name="created_at"/>
+        </createIndex>
+    </changeSet>
+
+    <changeSet id="ss-0073-4" author="fineract">
+        <preConditions onFail="MARK_RAN">
+            <tableExists tableName="m_selfservice_access_audit"/>
+            <not>
+                <indexExists tableName="m_selfservice_access_audit"
+                             indexName="idx_ss_audit_resource"/>
+            </not>
+        </preConditions>
+        <createIndex tableName="m_selfservice_access_audit"
+                     indexName="idx_ss_audit_resource">
+            <column name="resource_type"/>
+            <column name="resource_id"/>
+        </createIndex>
+    </changeSet>
+
+    <changeSet id="ss-0073-5" author="fineract">
+        <preConditions onFail="MARK_RAN">
+            <tableExists tableName="m_selfservice_access_audit"/>
+            <not>
+                <indexExists tableName="m_selfservice_access_audit"
+                             indexName="idx_ss_audit_created_at"/>
+            </not>
+        </preConditions>
+        <comment>
+            Index for time-based cleanup (retention policy).
+            Records are purged by the application layer after the approved
+            retention period (default 30 days).
+        </comment>
+        <createIndex tableName="m_selfservice_access_audit"
+                     indexName="idx_ss_audit_created_at">
+            <column name="created_at"/>
+        </createIndex>
+    </changeSet>
+
+    <!-- ========================================================= -->
+    <!-- Foreign key                                               -->
+    <!-- ========================================================= -->
+    <changeSet id="ss-0073-6" author="fineract">
+        <preConditions onFail="MARK_RAN">
+            <tableExists tableName="m_selfservice_access_audit"/>
+            <tableExists tableName="m_appuser"/>
+            <not>
+                <foreignKeyConstraintExists foreignKeyName="fk_ss_audit_appuser"/>
+            </not>
+        </preConditions>
+        <comment>
+            Add foreign key to m_appuser for referential integrity.
+        </comment>
+        <addForeignKeyConstraint
+            baseTableName="m_selfservice_access_audit"
+            baseColumnNames="appuser_id"
+            referencedTableName="m_appuser"
+            referencedColumnNames="id"
+            constraintName="fk_ss_audit_appuser"
+            onDelete="RESTRICT"
+            onUpdate="RESTRICT"/>
+    </changeSet>
+
+</databaseChangeLog>

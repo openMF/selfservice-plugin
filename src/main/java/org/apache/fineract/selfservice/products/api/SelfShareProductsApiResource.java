@@ -20,6 +20,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.GET;
+import jakarta.ws.rs.NotFoundException;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
@@ -27,6 +28,8 @@ import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.UriInfo;
+import java.util.List;
+import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.apache.fineract.infrastructure.core.api.ApiRequestParameterHelper;
 import org.apache.fineract.infrastructure.core.serialization.ApiRequestJsonSerializationSettings;
@@ -34,6 +37,8 @@ import org.apache.fineract.infrastructure.core.serialization.DefaultToApiJsonSer
 import org.apache.fineract.infrastructure.core.service.Page;
 import org.apache.fineract.portfolio.products.data.ProductData;
 import org.apache.fineract.portfolio.products.service.ShareProductReadPlatformService;
+import org.apache.fineract.portfolio.shareproducts.data.ShareProductData;
+import org.apache.fineract.selfservice.products.service.SelfShareProductAvailability;
 import org.apache.fineract.selfservice.security.service.PlatformSelfServiceSecurityContext;
 import org.springframework.stereotype.Component;
 
@@ -47,6 +52,11 @@ public class SelfShareProductsApiResource {
   private final ShareProductReadPlatformService shareProductReadPlatformService;
   private final DefaultToApiJsonSerializer<ProductData> toApiJsonSerializer;
   private final ApiRequestParameterHelper apiRequestParameterHelper;
+  private final SelfShareProductAvailability shareProductAvailability;
+
+  private Long getProductId(final ProductData product) {
+    return ((ShareProductData) product).getId();
+  }
 
   @GET
   @Path("{productId}")
@@ -54,7 +64,7 @@ public class SelfShareProductsApiResource {
   @Produces({MediaType.APPLICATION_JSON})
   @Operation(
       summary = "Retrieve a Share Product",
-      description = "Retrieves a share product by its identifier.")
+      description = "Retrieves an active share product by its identifier.")
   @ApiResponses({
     @ApiResponse(responseCode = "200", description = "OK"),
     @ApiResponse(responseCode = "403", description = "Forbidden"),
@@ -64,10 +74,17 @@ public class SelfShareProductsApiResource {
       @PathParam("productId") final Long productId, @Context final UriInfo uriInfo) {
 
     this.context.authenticatedSelfServiceUser();
+
+    if (!shareProductAvailability.isActive(productId)) {
+      throw new NotFoundException("Share product not found or inactive");
+    }
+
     final ApiRequestJsonSerializationSettings settings =
         this.apiRequestParameterHelper.process(uriInfo.getQueryParameters());
+
     final ProductData productData =
         this.shareProductReadPlatformService.retrieveOne(productId, false);
+
     return this.toApiJsonSerializer.serialize(settings, productData);
   }
 
@@ -76,7 +93,7 @@ public class SelfShareProductsApiResource {
   @Produces({MediaType.APPLICATION_JSON})
   @Operation(
       summary = "List Share Products",
-      description = "Lists all available share products with optional pagination.")
+      description = "Lists all active share products with optional pagination.")
   @ApiResponses({
     @ApiResponse(responseCode = "200", description = "OK"),
     @ApiResponse(responseCode = "403", description = "Forbidden")
@@ -87,10 +104,27 @@ public class SelfShareProductsApiResource {
       @Context final UriInfo uriInfo) {
 
     this.context.authenticatedSelfServiceUser();
+
     final ApiRequestJsonSerializationSettings settings =
         this.apiRequestParameterHelper.process(uriInfo.getQueryParameters());
-    final Page<ProductData> products =
-        this.shareProductReadPlatformService.retrieveAllProducts(offset, limit);
-    return this.toApiJsonSerializer.serialize(settings, products);
+
+    final Set<Long> activeIds = shareProductAvailability.retrieveActiveShareProductIds();
+
+    final Page<ProductData> allProducts =
+        this.shareProductReadPlatformService.retrieveAllProducts(null, null);
+
+    final List<ProductData> activeProducts =
+        allProducts.getPageItems().stream()
+            .filter(product -> activeIds.contains(getProductId(product)))
+            .toList();
+
+    final int total = activeProducts.size();
+    final int start = Math.min(Math.max(offset == null ? 0 : offset, 0), total);
+    final int pageSize = limit == null ? total : Math.max(limit, 0);
+    final int end = (int) Math.min((long) start + pageSize, total);
+
+    final Page<ProductData> result = new Page<>(activeProducts.subList(start, end), total);
+
+    return this.toApiJsonSerializer.serialize(settings, result);
   }
 }

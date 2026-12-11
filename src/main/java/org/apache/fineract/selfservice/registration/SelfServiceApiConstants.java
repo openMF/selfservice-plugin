@@ -43,7 +43,10 @@ public final class SelfServiceApiConstants {
   public static final String firstnameParamName = "firstname";
   public static final String middlenameParamName = "middlename";
   public static final String lastnameParamName = "lastname";
+  public static final String fullnameParamName = "fullname";
   public static final String officeIdParamName = "officeId";
+  public static final String isStaffParamName = "isStaff";
+  public static final String clientNonPersonDetailsParamName = "clientNonPersonDetails";
   public static final String clientTypeIdParamName = "clientTypeId";
   public static final String clientClassificationIdParamName = "clientClassificationId";
   public static final String dateOfBirthParamName = "dateOfBirth";
@@ -62,6 +65,31 @@ public final class SelfServiceApiConstants {
   public static final String createRequestSuccessMessage = "Self service request created.";
   public static final String createForgotPasswordRequestSuccessMessage =
       "Self service forgot password request created.";
+  public static final String documentTypeIdParamName = "documentTypeId";
+  public static final String documentKeyParamName = "documentKey";
+  public static final String RESOURCE_NAME_PASSWORD_RESET = "password.reset";
+  public static final String RESOURCE_NAME_PASSWORD_RENEW = "password.renew";
+
+  public static final String ERROR_USERNAME_REQUIRED =
+      "error.msg.self.service.password.reset.username.required";
+  public static final String ERROR_NO_CONTACT_CHANNEL =
+      "error.msg.self.service.password.reset.no.contact.channel";
+  public static final String ERROR_PASSWORD_REQUIRED =
+      "error.msg.self.service.password.renew.password.required";
+  public static final String ERROR_REPEAT_PASSWORD_REQUIRED =
+      "error.msg.self.service.password.renew.repeatPassword.required";
+  public static final String ERROR_TOKEN_REQUIRED =
+      "error.msg.self.service.password.renew.token.required";
+  public static final String ERROR_PASSWORDS_DO_NOT_MATCH =
+      "error.msg.self.service.password.renew.passwords.do.not.match";
+  public static final String ERROR_PASSWORD_POLICY =
+      "error.msg.self.service.password.renew.policy.violation";
+  public static final String ERROR_TOKEN_INVALID =
+      "error.msg.self.service.password.renew.token.invalid";
+  public static final String ERROR_TOKEN_CONSUMED =
+      "error.msg.self.service.password.renew.token.consumed";
+  public static final String ERROR_TOKEN_EXPIRED =
+      "error.msg.self.service.password.renew.token.expired";
 
   public static final Set<String> REGISTRATION_REQUEST_DATA_PARAMETERS =
       Collections.unmodifiableSet(
@@ -104,6 +132,12 @@ public final class SelfServiceApiConstants {
                   passwordParamName,
                   repeatPasswordParamName)));
 
+  /**
+   * Allowed parameters for POST /v1/self/registration/client-user.
+   *
+   * <p>Includes person fields (firstname/lastname) and entity fields (fullname,
+   * clientNonPersonDetails) so both legal forms can self-enroll.
+   */
   public static final Set<String> SELF_ENROLLMENT_DATA_PARAMETERS =
       Collections.unmodifiableSet(
           new HashSet<>(
@@ -116,9 +150,13 @@ public final class SelfServiceApiConstants {
                   firstnameParamName,
                   middlenameParamName,
                   lastnameParamName,
+                  fullnameParamName,
                   emailParamName,
                   mobileNumberParamName,
                   authenticationModeParamName,
+                  officeIdParamName,
+                  isStaffParamName,
+                  clientNonPersonDetailsParamName,
                   clientTypeIdParamName,
                   clientClassificationIdParamName,
                   dateOfBirthParamName,
@@ -132,7 +170,10 @@ public final class SelfServiceApiConstants {
                   dateFormatParamName,
                   localeParamName,
                   activeParamName,
-                  submittedOnDateParamName)));
+                  submittedOnDateParamName,
+                  activationDateParamName,
+                  documentTypeIdParamName,
+                  documentKeyParamName)));
 
   public static final List<Object> SUPPORTED_AUTHENTICATION_MODE_PARAMETERS =
       List.copyOf(Arrays.asList(emailModeParamName, mobileModeParamName));

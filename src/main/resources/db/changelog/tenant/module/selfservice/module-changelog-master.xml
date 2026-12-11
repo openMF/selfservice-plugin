@@ -10,6 +10,7 @@
 <databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.1.xsd">
+  <include file="parts/000-add-request-audit-table.xml" relativeToChangelogFile="true"/>  
   <include file="parts/001-create-selfservice-initial-schema.xml" relativeToChangelogFile="true"/>
   <include file="parts/002-migrate-selfservice-users.xml" relativeToChangelogFile="true"/>
   <include file="parts/003-grant-selfservice-client-read-permissions.xml" relativeToChangelogFile="true"/>
@@ -32,4 +33,82 @@
   <include file="parts/020-create-selfservice-office-geolocation-table.xml" relativeToChangelogFile="true"/>
   <include file="parts/021-grant-selfservice-office-read-permissions.xml" relativeToChangelogFile="true"/>
   <include file="parts/022-align-selfservice-office-service-columns.xml" relativeToChangelogFile="true"/>
+  <include file="parts/021-grant-selfservice-office-read-permissions.xml" relativeToChangelogFile="true"/>  
+  <include file="parts/022-create-self-service-auth-token.xml" relativeToChangelogFile="true"/>  
+  <include file="parts/023-add-notification-messages-login.xml" relativeToChangelogFile="true"/>  
+  <include file="parts/024-add-notification-messages-self-enrollment.xml" relativeToChangelogFile="true"/>    
+  <include file="parts/025-add-notification-messages-activate.xml" relativeToChangelogFile="true"/>    
+  <include file="parts/026-add-notification-messages-transfer.xml" relativeToChangelogFile="true"/>
+  <include file="parts/027-add-notification-messages-user-created.xml" relativeToChangelogFile="true"/>    
+  <include file="parts/028-add-notification-messages-beneficiaries.xml" relativeToChangelogFile="true"/>
+  <include file="parts/029-add-notification-messages-loan.xml" relativeToChangelogFile="true"/>  
+  <include file="parts/030-add-notification-messages-savings.xml" relativeToChangelogFile="true"/>    
+  <include file="parts/031-add-notification-messages-logout.xml" relativeToChangelogFile="true"/>  
+  <include file="parts/032-alter-beneficiary.xml" relativeToChangelogFile="true"/>    
+  <include file="parts/033-sinpe-initial-schema.xml" relativeToChangelogFile="true"/>    
+  <include file="parts/034-add-notification-message-sinpe.xml" relativeToChangelogFile="true"/>    
+  <include file="parts/035-add-notification-message-sinpe-management.xml" relativeToChangelogFile="true"/>
+  <include file="parts/036-add-external-sinpe-system.xml" relativeToChangelogFile="true"/>
+  <include file="parts/037-add-notification-message-sinpe-transfer.xml" relativeToChangelogFile="true"/>
+  <include file="parts/038-add-sinpe-transfer-fees.xml" relativeToChangelogFile="true"/>
+  <include file="parts/039-add-notification-password-renew.xml" relativeToChangelogFile="true"/>  
+  <include file="parts/040-add-notification-password-reset.xml" relativeToChangelogFile="true"/>
+  <include file="parts/041-update-notification-message-transfer.xml" relativeToChangelogFile="true"/> 
+  <include file="parts/042-update-sinpe-transfer-fees.xml" relativeToChangelogFile="true"/>  
+  <include file="parts/043-add-external-transfer-audit-log.xml" relativeToChangelogFile="true"/>
+  <include file="parts/044-add-external-pin-system.xml" relativeToChangelogFile="true"/>
+  <include file="parts/045-create-selfservice-pocket-tables.xml" relativeToChangelogFile="true"/>
+  <include file="parts/046-grant-selfservice-pocket-permissions.xml" relativeToChangelogFile="true"/>
+  <include file="parts/047-add-notification-messages-deposit-withdrawal.xml" relativeToChangelogFile="true"/>
+  <include file="parts/048-enable-business-event-deposit-withdrawal.xml" relativeToChangelogFile="true"/>
+  <include file="parts/049-add-account-for-fees.xml" relativeToChangelogFile="true"/>
+  <include file="parts/050-update-request-audit-table.xml" relativeToChangelogFile="true"/>
+  <include file="parts/051-create-same-bank-transfer-audit-table.xml" relativeToChangelogFile="true"/>
+  <include file="parts/052-add-external-payment-link-system.xml" relativeToChangelogFile="true"/>
+  <include file="parts/053-create-payment-link-table.xml" relativeToChangelogFile="true"/>
+  <include file="parts/054-add-index-external-service.xml" relativeToChangelogFile="true"/>  
+  <include file="parts/055-add-threshold-period-to-fees.xml" relativeToChangelogFile="true"/>
+  <include file="parts/056-create-transfer-audit-table.xml" relativeToChangelogFile="true"/>  
+  <include file="parts/057-add-fee-config.xml" relativeToChangelogFile="true"/>
+  <include file="parts/058-add-fee-payment-link.xml" relativeToChangelogFile="true"/>  
+  <include file="parts/059-add-fee-to-paymentlink-audit-table.xml" relativeToChangelogFile="true"/>
+  <include file="parts/060-add-extended-features-to-beneficiaries.xml" relativeToChangelogFile="true"/>  
+  <include file="parts/061-add-date-time-preferences.xml" relativeToChangelogFile="true"/>
+  <include file="parts/062-fix-beneficiary-unique-constraint.xml" relativeToChangelogFile="true"/>
+  <include file="parts/063-add-tenant-branding.xml" relativeToChangelogFile="true"/>
+  <include file="parts/064-add-delivery-preference.xml" relativeToChangelogFile="true"/>  
+  <include file="parts/065-add-trusted-device.xml" relativeToChangelogFile="true"/>  
+  <include file="parts/066-add-unknown-device-notification-message.xml" relativeToChangelogFile="true"/>  
+  <include file="parts/067-device-fp-drop-fk-appuser.xml" relativeToChangelogFile="true"/>  
+  <include file="parts/068-add-onboarding-workflow.xml" relativeToChangelogFile="true"/>
+  <include file="parts/069-enrich-same-bank-transfer-audit.xml" relativeToChangelogFile="true"/>  
+  <include file="parts/070-add-request-audit-table.xml" relativeToChangelogFile="true"/>  
+  <include file="parts/071-add-onboarding-grants.xml" relativeToChangelogFile="true"/>
+  <include file="parts/072-add-selfservice-user-admin-permissions.xml" relativeToChangelogFile="true"/>
+  <!-- Security: ownership guard audit table and permissions (from security hardening) -->
+  <include file="parts/073-add-access-audit.xml" relativeToChangelogFile="true"/>  
+  <include file="parts/074-create-ownership-guard-permissions.xml" relativeToChangelogFile="true"/>
+  <include file="parts/075-add-rate-limit-config.xml" relativeToChangelogFile="true"/>
+  <include file="parts/076-access-audit-drop-fk-appuser.xml" relativeToChangelogFile="true"/>
+  <include file="parts/077-add-external-puc-system.xml" relativeToChangelogFile="true"/>
+  <include file="parts/078-create-add-account-puc-audit-table.xml" relativeToChangelogFile="true"/>
+  <include file="parts/079-add-external-remittance-system.xml" relativeToChangelogFile="true"/>
+  <include file="parts/080-create-remittance-table.xml" relativeToChangelogFile="true"/>
+  <include file="parts/081-add-notification-message-payment-link.xml" relativeToChangelogFile="true"/>
+  <include file="parts/082-create-stepup-challenge-table.xml" relativeToChangelogFile="true"/>
+  <include file="parts/083-add-stepup-config.xml" relativeToChangelogFile="true"/>
+  <include file="parts/084-add-notification-messages-stepup.xml" relativeToChangelogFile="true"/>
+  <include file="parts/085-create-activity-table.xml" relativeToChangelogFile="true"/>
+  <include file="parts/086-add-activity-config.xml" relativeToChangelogFile="true"/>
+  <include file="parts/087-add-transfer-dual-approval.xml" relativeToChangelogFile="true"/>
+  <include file="parts/088-create-totp-tables.xml" relativeToChangelogFile="true"/>
+  <include file="parts/089-add-totp-config.xml" relativeToChangelogFile="true"/>
+  <include file="parts/090-enforce-remittance-audit-uniqueness.xml" relativeToChangelogFile="true"/>
+  <include file="parts/092-keep-access-audit-five-years.xml" relativeToChangelogFile="true"/>
+
+  <include file="parts/091-normalize-office-service-column-lengths.xml" relativeToChangelogFile="true"/>
+
+  <include file="parts/092-office-geolocation-coordinate-precision.xml" relativeToChangelogFile="true"/>
+
+  <include file="parts/093-add-unique-username.xml" relativeToChangelogFile="true"/>
 </databaseChangeLog>

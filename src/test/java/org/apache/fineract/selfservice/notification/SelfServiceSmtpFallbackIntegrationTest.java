@@ -273,18 +273,25 @@ public class SelfServiceSmtpFallbackIntegrationTest {
       return new SelfServicePluginEmailService(externalServicesReadPlatformService, env);
     }
 
+    /**
+     * Provides a mock SelfServiceTemplateService since the updated notification service relies on
+     * Fineract core Templates instead of Thymeleaf.
+     */
+    @Bean
+    public SelfServiceTemplateService selfServiceTemplateService() {
+      return org.mockito.Mockito.mock(SelfServiceTemplateService.class);
+    }
+
     @Bean
     public SelfServiceNotificationService selfServiceNotificationService(
-        org.thymeleaf.ITemplateEngine notificationTemplateEngine,
+        SelfServiceTemplateService selfServiceTemplateService,
         org.springframework.context.MessageSource notificationMessageSource,
         SelfServicePluginEmailService emailService,
         NotificationCooldownCache cooldownCache,
         Environment env,
-        @jakarta.annotation.Nullable
-            ExternalNotificationSystemClient externalNotificationSystemClient) {
+        @jakarta.annotation.Nullable ExternalNotificationSystemClient externalNotificationSystemClient) {
       return new SelfServiceNotificationService(
-          notificationTemplateEngine,
-          notificationMessageSource,
+          selfServiceTemplateService,
           emailService,
           smsMessageRepository(),
           smsScheduledJobService(),

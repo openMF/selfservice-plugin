@@ -46,21 +46,30 @@ import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.UriInfo;
 import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import lombok.RequiredArgsConstructor;
+import org.apache.commons.lang3.StringUtils;
 import org.apache.fineract.infrastructure.contentstore.detector.ContentDetectorContext;
 import org.apache.fineract.infrastructure.contentstore.detector.ContentDetectorManager;
+import org.apache.fineract.infrastructure.contentstore.exception.ContentDetectorException;
 import org.apache.fineract.infrastructure.contentstore.processor.Base64DecoderContentProcessor;
 import org.apache.fineract.infrastructure.contentstore.processor.Base64EncoderContentProcessor;
+import org.apache.fineract.infrastructure.contentstore.processor.ContentProcessor;
 import org.apache.fineract.infrastructure.contentstore.processor.ContentProcessorContext;
 import org.apache.fineract.infrastructure.contentstore.processor.DataUrlDecoderContentProcessor;
 import org.apache.fineract.infrastructure.contentstore.processor.DataUrlEncoderContentProcessor;
 import org.apache.fineract.infrastructure.contentstore.processor.ImageResizeContentProcessor;
 import org.apache.fineract.infrastructure.contentstore.processor.SizeContentProcessor;
 import org.apache.fineract.infrastructure.core.api.ApiRequestParameterHelper;
+import org.apache.fineract.infrastructure.core.data.ApiParameterError;
+import org.apache.fineract.infrastructure.core.data.DataValidatorBuilder;
 import org.apache.fineract.infrastructure.core.data.UploadRequest;
+import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidationException;
 import org.apache.fineract.infrastructure.core.serialization.ApiRequestJsonSerializationSettings;
 import org.apache.fineract.infrastructure.core.serialization.DefaultToApiJsonSerializer;
 import org.apache.fineract.infrastructure.core.serialization.ToApiJsonSerializer;
@@ -78,18 +87,19 @@ import org.apache.fineract.portfolio.client.api.ClientApiConstants;
 import org.apache.fineract.portfolio.client.data.ClientChargeData;
 import org.apache.fineract.portfolio.client.data.ClientData;
 import org.apache.fineract.portfolio.client.data.ClientTransactionData;
-import org.apache.fineract.portfolio.client.exception.ClientNotFoundException;
 import org.apache.fineract.portfolio.client.service.ClientChargeReadPlatformService;
 import org.apache.fineract.portfolio.client.service.ClientTransactionReadPlatformService;
 import org.apache.fineract.portfolio.loanaccount.guarantor.data.ObligeeData;
 import org.apache.fineract.portfolio.loanaccount.guarantor.service.GuarantorReadPlatformService;
+import org.apache.fineract.selfservice.activity.domain.ActivityOutcome;
+import org.apache.fineract.selfservice.activity.domain.ActivityType;
+import org.apache.fineract.selfservice.activity.service.ActivityLogService;
 import org.apache.fineract.selfservice.client.data.SelfClientDataValidator;
-import org.apache.fineract.selfservice.client.service.AppSelfServiceUserClientMapperReadService;
 import org.apache.fineract.selfservice.client.service.SelfServiceClientReadPlatformService;
 import org.apache.fineract.selfservice.client.service.SelfServiceSearchParameters;
 import org.apache.fineract.selfservice.config.SelfServiceModuleIsEnabledCondition;
+import org.apache.fineract.selfservice.security.guard.SelfServiceOwnershipGuard;
 import org.apache.fineract.selfservice.security.service.PlatformSelfServiceSecurityContext;
-import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUser;
 import org.apache.fineract.util.StreamResponseUtil;
 import org.glassfish.jersey.media.multipart.FormDataBodyPart;
 import org.glassfish.jersey.media.multipart.FormDataContentDisposition;
@@ -104,6 +114,12 @@ import org.springframework.stereotype.Component;
 @Conditional(SelfServiceModuleIsEnabledCondition.class)
 public class SelfClientsApiResource {
 
+  /** Image entity type for clients, as in Fineract's {@code /{entity}/{entityId}/images} path. */
+  static final String CLIENT_IMAGE_ENTITY_TYPE = "clients";
+
+  private static final Pattern RESIZABLE_IMAGE_FORMATS =
+      Pattern.compile("^(gif|jpg|jpeg|png)$", Pattern.CASE_INSENSITIVE);
+
   private final PlatformSelfServiceSecurityContext context;
   private final SelfServiceClientReadPlatformService selfServiceClientReadPlatformService;
   private final AccountDetailsReadPlatformService accountDetailsReadPlatformService;
@@ -116,7 +132,7 @@ public class SelfClientsApiResource {
   private final DefaultToApiJsonSerializer<ClientTransactionData> clientTransactionSerializer;
   private final DefaultToApiJsonSerializer<ObligeeData> obligeeSerializer;
   private final ApiRequestParameterHelper apiRequestParameterHelper;
-  private final AppSelfServiceUserClientMapperReadService appUserClientMapperReadService;
+  private final SelfServiceOwnershipGuard selfServiceOwnershipGuard;
   private final SelfClientDataValidator dataValidator;
   private final ImageReadPlatformService imageReadPlatformService;
   private final ImageWritePlatformService imageWritePlatformService;
@@ -127,6 +143,7 @@ public class SelfClientsApiResource {
   private final DataUrlDecoderContentProcessor dataUrlDecoderContentProcessor;
   private final SizeContentProcessor sizeContentProcessor;
   private final ContentDetectorManager contentDetectorManager;
+  private final ActivityLogService activityLogService;
 
   @GET
   @Consumes({MediaType.APPLICATION_JSON})
@@ -228,8 +245,10 @@ public class SelfClientsApiResource {
   @Operation(
       summary = "Retrieve client accounts overview",
       description =
-          "An example of how a loan portfolio summary can be provided. This is requested in a specific use case of the community application.\n"
-              + "It is quite reasonable to add resources like this to simplify User Interface development.\n"
+          "An example of how a loan portfolio summary can be provided. This is requested in a"
+              + " specific use case of the community application.\n"
+              + "It is quite reasonable to add resources like this to simplify User Interface"
+              + " development.\n"
               + "\n"
               + "Example Requests:\n"
               + "\n"
@@ -269,7 +288,8 @@ public class SelfClientsApiResource {
   @Operation(
       summary = "Retrieve Client Image",
       description =
-          "Optional arguments are identical to those of Get Image associated with an Entity (Binary file)\n"
+          "Optional arguments are identical to those of Get Image associated with an Entity (Binary"
+              + " file)\n"
               + "\n"
               + "Example Requests:\n"
               + "\n"
@@ -283,31 +303,45 @@ public class SelfClientsApiResource {
 
     validateAppuserClientsMapping(clientId);
     this.context.validateHasReadPermission("CLIENTIMAGE");
+    validateImageDimensions(maxWidth, maxHeight);
 
-    final var content =
-        imageReadPlatformService.retrieveImage(ClientApiConstants.clientEntityName, clientId);
+    final var content = imageReadPlatformService.retrieveImage(CLIENT_IMAGE_ENTITY_TYPE, clientId);
 
-    final var detectorCtx =
-        contentDetectorManager.detect(
-            ContentDetectorContext.builder().fileName(content.getFileName()).build());
-    final var ctx =
-        imageResizeContentProcessor
-            .then(base64EncoderContentProcessor)
-            .then(dataUrlEncoderContentProcessor)
-            .process(
-                new ContentProcessorContext(
-                    content.getStream(),
-                    Map.of(
-                        IMAGE_RESIZE_PARAM_MAX_WIDTH,
-                        maxWidth,
-                        IMAGE_RESIZE_PARAM_MAX_HEIGHT,
-                        maxHeight,
-                        IMAGE_RESIZE_PARAM_FORMAT,
-                        detectorCtx.getFormat(),
-                        DATA_URL_ENCODE_PARAM_CONTENT_TYPE,
-                        detectorCtx.getMimeType(),
-                        DATA_URL_ENCODE_PARAM_ENCODING,
-                        "base64")));
+    final ContentDetectorContext detectorCtx =
+        StringUtils.isNotBlank(content.getFileName()) ? detectSafely(content.getFileName()) : null;
+    final String format =
+        firstNonBlank(detectorCtx != null ? detectorCtx.getFormat() : null, content.getFormat());
+    final String contentType =
+        firstNonBlank(
+            detectorCtx != null ? detectorCtx.getMimeType() : null,
+            content.getContentType(),
+            MediaType.APPLICATION_OCTET_STREAM);
+
+    final Map<String, Object> params = new HashMap<>();
+    params.put(DATA_URL_ENCODE_PARAM_CONTENT_TYPE, contentType);
+    params.put(DATA_URL_ENCODE_PARAM_ENCODING, "base64");
+
+    final boolean shouldResize =
+        maxWidth != null
+            && maxHeight != null
+            && (format == null || RESIZABLE_IMAGE_FORMATS.matcher(format).matches());
+
+    final ContentProcessor processor;
+    if (shouldResize) {
+      params.put(IMAGE_RESIZE_PARAM_MAX_WIDTH, maxWidth);
+      params.put(IMAGE_RESIZE_PARAM_MAX_HEIGHT, maxHeight);
+      if (format != null) {
+        params.put(IMAGE_RESIZE_PARAM_FORMAT, format);
+      }
+      processor =
+          imageResizeContentProcessor
+              .then(base64EncoderContentProcessor)
+              .then(dataUrlEncoderContentProcessor);
+    } else {
+      processor = base64EncoderContentProcessor.then(dataUrlEncoderContentProcessor);
+    }
+
+    final var ctx = processor.process(new ContentProcessorContext(content.getStream(), params));
 
     final var streamResponseData =
         StreamResponseUtil.StreamResponseData.builder()
@@ -317,6 +351,42 @@ public class SelfClientsApiResource {
             .build();
 
     return StreamResponseUtil.ok(streamResponseData);
+  }
+
+  private static void validateImageDimensions(final Integer maxWidth, final Integer maxHeight) {
+    final List<ApiParameterError> errors = new ArrayList<>();
+    final DataValidatorBuilder validator = new DataValidatorBuilder(errors).resource("clientImage");
+    validator.reset().parameter("maxWidth").value(maxWidth).ignoreIfNull().integerGreaterThanZero();
+    validator
+        .reset()
+        .parameter("maxHeight")
+        .value(maxHeight)
+        .ignoreIfNull()
+        .integerGreaterThanZero();
+    if (!errors.isEmpty()) {
+      throw new PlatformApiDataValidationException(errors);
+    }
+  }
+
+  private ContentDetectorContext detectSafely(final String fileName) {
+    if (contentDetectorManager == null) {
+      return null;
+    }
+    try {
+      return contentDetectorManager.detect(
+          ContentDetectorContext.builder().fileName(fileName).build());
+    } catch (ContentDetectorException e) {
+      return null;
+    }
+  }
+
+  private static String firstNonBlank(final String... candidates) {
+    for (final String candidate : candidates) {
+      if (StringUtils.isNotBlank(candidate)) {
+        return candidate;
+      }
+    }
+    return null;
   }
 
   @GET
@@ -487,12 +557,7 @@ public class SelfClientsApiResource {
   }
 
   private void validateAppuserClientsMapping(final Long clientId) {
-    AppSelfServiceUser user = this.context.authenticatedSelfServiceUser();
-    final boolean mappedClientId =
-        this.appUserClientMapperReadService.isClientMappedToSelfServiceUser(clientId, user.getId());
-    if (!mappedClientId) {
-      throw new ClientNotFoundException(clientId);
-    }
+    this.selfServiceOwnershipGuard.validateClientOwnership(clientId);
   }
 
   @POST
@@ -521,15 +586,18 @@ public class SelfClientsApiResource {
 
     this.context.validateHasCreatePermission("CLIENTIMAGE");
 
-    return this.imageWritePlatformService.createImage(
-        ImageCreateRequest.builder()
-            .entityId(clientId)
-            .entityType(ClientApiConstants.clientEntityName)
-            .fileName(fileDetails.getFileName())
-            .size(fileSize)
-            .type(filePart.getMediaType().toString())
-            .stream(is)
-            .build());
+    final ImageCreateResponse created =
+        this.imageWritePlatformService.createImage(
+            ImageCreateRequest.builder()
+                .entityId(clientId)
+                .entityType(CLIENT_IMAGE_ENTITY_TYPE)
+                .fileName(fileDetails.getFileName())
+                .size(fileSize)
+                .type(filePart.getMediaType().toString())
+                .stream(is)
+                .build());
+    recordProfileImage(ActivityType.PROFILE_IMAGE_CHANGED, clientId);
+    return created;
   }
 
   @POST
@@ -546,20 +614,23 @@ public class SelfClientsApiResource {
             .then(sizeContentProcessor)
             .process(body);
 
-    final String contentType = ctx.getResult(DATA_URL_DECODE_RESULT_CONTENT_TYPE);
-    Long size = ctx.getResult(SIZE_RESULT_VALUE);
+    final String contentType = ctx.getResult(DATA_URL_DECODE_RESULT_CONTENT_TYPE, String.class);
+    Long size = ctx.getResult(SIZE_RESULT_VALUE, Long.class);
 
     this.context.validateHasCreatePermission("CLIENTIMAGE");
 
-    return this.imageWritePlatformService.createImage(
-        ImageCreateRequest.builder()
-            .entityId(clientId)
-            .entityType(ClientApiConstants.clientEntityName)
-            .fileName(UUID.randomUUID().toString() + ".jpg")
-            .size(size)
-            .type(contentType)
-            .stream(ctx.getInputStream())
-            .build());
+    final ImageCreateResponse created =
+        this.imageWritePlatformService.createImage(
+            ImageCreateRequest.builder()
+                .entityId(clientId)
+                .entityType(CLIENT_IMAGE_ENTITY_TYPE)
+                .fileName(UUID.randomUUID().toString() + ".jpg")
+                .size(size)
+                .type(contentType)
+                .stream(ctx.getInputStream())
+                .build());
+    recordProfileImage(ActivityType.PROFILE_IMAGE_CHANGED, clientId);
+    return created;
   }
 
   @DELETE
@@ -571,11 +642,28 @@ public class SelfClientsApiResource {
 
     this.context.validateHasDeletePermission("CLIENTIMAGE");
 
-    return this.imageWritePlatformService.deleteImage(
-        ImageDeleteRequest.builder()
-            .entityId(clientId)
-            .entityType(ClientApiConstants.clientEntityName)
-            .build());
+    final ImageDeleteResponse deleted =
+        this.imageWritePlatformService.deleteImage(
+            ImageDeleteRequest.builder()
+                .entityId(clientId)
+                .entityType(CLIENT_IMAGE_ENTITY_TYPE)
+                .build());
+    recordProfileImage(ActivityType.PROFILE_IMAGE_REMOVED, clientId);
+    return deleted;
+  }
+
+  /** The history line for a profile picture change; it never affects the upload itself. */
+  private void recordProfileImage(final ActivityType type, final Long clientId) {
+    try {
+      this.activityLogService.record(
+          type,
+          ActivityOutcome.SUCCESS,
+          this.context.authenticatedSelfServiceUser().getId(),
+          clientId,
+          null);
+    } catch (RuntimeException e) {
+      // The picture is already saved: the history must never turn that into an error.
+    }
   }
 
   @GET

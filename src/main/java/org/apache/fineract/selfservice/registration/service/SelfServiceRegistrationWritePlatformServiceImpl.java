@@ -1,75 +1,68 @@
 /**
- * Licensed to the Apache Software Foundation (ASF) under one or more contributor license
- * agreements. See the NOTICE file distributed with this work for additional information regarding
- * copyright ownership. The ASF licenses this file to you under the Apache License, Version 2.0 (the
- * "License"); you may not use this file except in compliance with the License. You may obtain a
- * copy of the License at
+ * Copyright since 2026 Mifos Initiative
  *
- * <p>http://www.apache.org/licenses/LICENSE-2.0
- *
- * <p>Unless required by applicable law or agreed to in writing, software distributed under the
- * License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either
- * express or implied. See the License for the specific language governing permissions and
- * limitations under the License.
+ * <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
+ * of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
  */
 package org.apache.fineract.selfservice.registration.service;
 
-import com.google.gson.Gson;
-import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
+import com.google.gson.*;
 import com.google.gson.reflect.TypeToken;
 import jakarta.persistence.PersistenceException;
+import jakarta.servlet.http.HttpServletRequest;
 import java.lang.reflect.Type;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.exception.ExceptionUtils;
-import org.apache.fineract.infrastructure.campaigns.sms.data.SmsProviderData;
-import org.apache.fineract.infrastructure.campaigns.sms.domain.SmsCampaign;
-import org.apache.fineract.infrastructure.campaigns.sms.service.SmsCampaignDropdownReadPlatformService;
-import org.apache.fineract.infrastructure.configuration.data.NotificationCredentialsData;
-import org.apache.fineract.infrastructure.configuration.domain.NotificationMessage;
+import org.apache.fineract.command.core.CommandDispatcher;
+import org.apache.fineract.infrastructure.businessdate.domain.BusinessDateType;
 import org.apache.fineract.infrastructure.core.api.JsonCommand;
 import org.apache.fineract.infrastructure.core.data.ApiParameterError;
 import org.apache.fineract.infrastructure.core.data.CommandProcessingResult;
 import org.apache.fineract.infrastructure.core.data.DataValidatorBuilder;
-import org.apache.fineract.infrastructure.core.domain.EmailDetail;
+import org.apache.fineract.infrastructure.core.domain.FineractPlatformTenant;
 import org.apache.fineract.infrastructure.core.exception.ErrorHandler;
 import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidationException;
 import org.apache.fineract.infrastructure.core.exception.PlatformDataIntegrityException;
 import org.apache.fineract.infrastructure.core.serialization.FromJsonHelper;
-import org.apache.fineract.infrastructure.core.service.DateUtils;
-import org.apache.fineract.infrastructure.core.service.SelfServicePluginEmailService;
+import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
+import org.apache.fineract.infrastructure.core.service.TransactionDateManagementService;
+import org.apache.fineract.infrastructure.core.util.TransactionDateUtil;
 import org.apache.fineract.infrastructure.security.domain.BasicPasswordEncodablePlatformUser;
 import org.apache.fineract.infrastructure.security.service.PlatformPasswordEncoder;
-import org.apache.fineract.infrastructure.sms.domain.SmsMessage;
-import org.apache.fineract.infrastructure.sms.domain.SmsMessageRepository;
-import org.apache.fineract.infrastructure.sms.domain.SmsMessageStatusType;
-import org.apache.fineract.infrastructure.sms.scheduler.SmsMessageScheduledJobService;
-import org.apache.fineract.organisation.staff.domain.Staff;
+import org.apache.fineract.onboarding.domain.OnboardingProgressData;
+import org.apache.fineract.onboarding.service.SelfServiceOnboardingStepService;
+import org.apache.fineract.portfolio.client.command.ClientIdentifierCreateCommand;
+import org.apache.fineract.portfolio.client.data.ClientIdentifierCreateRequest;
+import org.apache.fineract.portfolio.client.data.ClientIdentifierCreateResponse;
 import org.apache.fineract.portfolio.client.domain.Client;
 import org.apache.fineract.portfolio.client.domain.ClientRepositoryWrapper;
 import org.apache.fineract.portfolio.client.exception.ClientNotFoundException;
 import org.apache.fineract.portfolio.client.service.ClientWritePlatformService;
-import org.apache.fineract.portfolio.group.domain.Group;
-import org.apache.fineract.selfservice.external.client.ExternalNotificationSystemClient;
+import org.apache.fineract.selfservice.api.data.TransactionDateRequest;
+import org.apache.fineract.selfservice.notification.SelfServiceNotificationEvent;
+import org.apache.fineract.selfservice.notification.util.BusinessDatesContext;
 import org.apache.fineract.selfservice.registration.SelfServiceApiConstants;
 import org.apache.fineract.selfservice.registration.domain.SelfServiceRegistration;
 import org.apache.fineract.selfservice.registration.domain.SelfServiceRegistrationRepository;
 import org.apache.fineract.selfservice.registration.domain.SelfServiceRequestType;
 import org.apache.fineract.selfservice.registration.exception.SelfServiceEnrollmentConflictException;
 import org.apache.fineract.selfservice.registration.exception.SelfServiceRegistrationNotFoundException;
+import org.apache.fineract.selfservice.security.service.SelfServiceDeviceFingerprintService;
+import org.apache.fineract.selfservice.security.util.DeviceFingerprintUtil;
+import org.apache.fineract.selfservice.security.util.DeviceFingerprintUtil.DeviceSignals;
 import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUser;
 import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUserClientMappingRepository;
 import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUserRepository;
@@ -83,7 +76,6 @@ import org.apache.fineract.useradministration.domain.Role;
 import org.apache.fineract.useradministration.domain.RoleRepository;
 import org.apache.fineract.useradministration.exception.RoleNotFoundException;
 import org.springframework.context.ApplicationEventPublisher;
-import org.springframework.context.MessageSource;
 import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.core.env.Environment;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -100,8 +92,6 @@ import org.springframework.security.core.userdetails.User;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
-import org.thymeleaf.ITemplateEngine;
-import org.thymeleaf.context.Context;
 
 @Slf4j
 @RequiredArgsConstructor
@@ -115,10 +105,6 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
   private final ClientRepositoryWrapper clientRepository;
   private final PasswordValidationPolicyRepository passwordValidationPolicy;
   private final SelfServiceUserDomainService userDomainService;
-  private final SelfServicePluginEmailService selfServicePluginEmailService;
-  private final SmsMessageRepository smsMessageRepository;
-  private final SmsMessageScheduledJobService smsMessageScheduledJobService;
-  private final SmsCampaignDropdownReadPlatformService smsCampaignDropdownReadPlatformService;
   private final AppSelfServiceUserReadPlatformService appUserReadPlatformService;
   private final RoleRepository roleRepository;
   private final AppSelfServiceUserClientMappingRepository appUserClientMappingRepository;
@@ -129,11 +115,44 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
   private final PlatformPasswordEncoder platformPasswordEncoder;
   private final AppSelfServiceUserRepository appSelfServiceUserRepository;
   private final SelfServiceAuthorizationTokenService selfServiceAuthorizationTokenService;
-  private final ITemplateEngine registrationTemplateEngine;
-  private final MessageSource registrationMessageSource;
   private final ApplicationEventPublisher applicationEventPublisher;
-  private final ExternalNotificationSystemClient externalNotificationSystemClient;
-  private NotificationCredentialsData notificationCredentialsData;
+
+  /** Centralized multi-tenant date/time helpers (LocalDate / LocalDateTime / format). */
+  private final TransactionDateUtil transactionDateUtil;
+
+  /**
+   * Higher-level date processing for API payloads (validates + formats via TransactionDateUtil).
+   * Ensures any client-supplied transaction/submitted dates are normalized tenant-safely before
+   * being overridden by policy where required.
+   */
+  private final TransactionDateManagementService transactionDateManagementService;
+
+  private final CommandDispatcher commandDispatcher;
+
+  private final SelfServiceDeviceFingerprintService deviceFingerprintService;
+
+  private final SelfServiceOnboardingStepService onboardingStepService;
+
+  /**
+   * Numeric last-resort fallback only used when the tenant actually has an active code value with
+   * this id under "Customer Identifier". Prefer {@link #resolveDefaultDocumentTypeId()}.
+   */
+  private static final long FALLBACK_DOCUMENT_TYPE_ID = 1L;
+
+  /** Standard Fineract code name for client identity document types. */
+  private static final String CUSTOMER_IDENTIFIER_CODE_NAME = "Customer Identifier";
+
+  /** Steps completed by a full self-enroll payload (doc type, id, personal, password). */
+  private static final String ONBOARDING_UP_TO_PASSWORD = "PASSWORD_SETUP";
+
+  /** Steps completed after enrollment token confirmation. */
+  private static final String ONBOARDING_UP_TO_CONFIRMATION = "CONFIRMATION_CODE";
+
+  /** Fineract legal form id for Entity (non-person). */
+  private static final int LEGAL_FORM_ENTITY = 2;
+
+  /** Unique constraint that allows only one self-service user per client. */
+  private static final String CLIENT_MAPPING_UNIQUE_CONSTRAINT = "unique_self_client";
 
   @Override
   public SelfServiceRegistration createRegistrationRequest(String apiRequestBodyAsJson) {
@@ -199,19 +218,18 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
         .notBlank()
         .notExceedingLengthOf(100);
 
-    // validate password policy
     String password =
         this.fromApiJsonHelper.extractStringNamed(
             SelfServiceApiConstants.passwordParamName, element);
     final PasswordValidationPolicy validationPolicy =
         this.passwordValidationPolicy.findActivePasswordValidationPolicy();
-    final String regex = validationPolicy.getRegex();
-    final String description = validationPolicy.getDescription();
     baseDataValidator
         .reset()
         .parameter(SelfServiceApiConstants.passwordParamName)
         .value(password)
-        .matchesRegularExpression(regex, description)
+        // matchesRegularExpression() skips null, so without this a missing password ends in a 500
+        .notBlank()
+        .matchesRegularExpression(validationPolicy.getRegex(), validationPolicy.getDescription())
         .notExceedingLengthOf(100);
 
     String authenticationMode =
@@ -237,13 +255,10 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
         .notExceedingLengthOf(100);
 
     boolean isEmailAuthenticationMode =
-        authenticationMode.equalsIgnoreCase(SelfServiceApiConstants.emailModeParamName);
-
-    boolean isAnyAuthenticationMode =
-        authenticationMode.equalsIgnoreCase(SelfServiceApiConstants.anyModeParamName);
+        SelfServiceApiConstants.emailModeParamName.equalsIgnoreCase(authenticationMode);
 
     String mobileNumber = null;
-    if (!isEmailAuthenticationMode) {
+    if (SelfServiceApiConstants.mobileModeParamName.equalsIgnoreCase(authenticationMode)) {
       mobileNumber =
           this.fromApiJsonHelper.extractStringNamed(
               SelfServiceApiConstants.mobileNumberParamName, element);
@@ -252,22 +267,29 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
           .parameter(SelfServiceApiConstants.mobileNumberParamName)
           .value(mobileNumber)
           .notNull()
+          .ignoreIfNull()
           .validatePhoneNumber();
+    }
+    // Report bad input as a 400 before the duplicate-username check can turn it into a 409
+    if (!dataValidationErrors.isEmpty()) {
+      throw new PlatformApiDataValidationException(dataValidationErrors);
     }
     validateForDuplicateUsername(username);
 
-    throwExceptionIfValidationError(
-        dataValidationErrors,
-        accountNumber,
-        firstName,
-        middleName,
-        lastName,
-        mobileNumber,
-        isEmailAuthenticationMode);
+    validateClientExists(
+        accountNumber, firstName, middleName, lastName, mobileNumber, isEmailAuthenticationMode);
+
+    // Only checked once the caller has matched the client, so an account number alone doesn't
+    // reveal whether the client has a self-service user.
+    Client client = this.clientRepository.getClientByAccountNumber(accountNumber);
+    if (this.appUserClientMappingRepository.existsByClientId(client.getId())) {
+      throw buildClientAlreadyRegisteredConflict();
+    }
 
     String authenticationToken = selfServiceAuthorizationTokenService.generateToken();
-    LocalDateTime createdAt = DateUtils.getLocalDateTimeOfSystem();
-    Client client = this.clientRepository.getClientByAccountNumber(accountNumber);
+    // Tenant-aware clock — never system LocalDateTime.now()
+    LocalDateTime createdAt = transactionDateUtil.getCurrentTenantLocalDateTime();
+
     SelfServiceRegistration selfServiceRegistration =
         SelfServiceRegistration.instance(
             client,
@@ -283,136 +305,50 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
             encodePassword(password),
             SelfServiceRequestType.REGISTRATION,
             selfServiceAuthorizationTokenService.calculateExpiry(createdAt));
+
     this.selfServiceRegistrationRepository.saveAndFlush(selfServiceRegistration);
-    sendAuthorizationToken(
-        selfServiceRegistration, isEmailAuthenticationMode, isAnyAuthenticationMode);
+
+    publishEnrollmentTokenEvent(selfServiceRegistration, isEmailAuthenticationMode);
+
     return selfServiceRegistration;
   }
 
   public void validateForDuplicateUsername(String username) {
-    boolean isDuplicateUserName = this.appUserReadPlatformService.isUsernameExist(username);
-    if (isDuplicateUserName) {
-      final StringBuilder defaultMessageBuilder =
-          new StringBuilder("User with username ").append(username).append(" already exists.");
-      throw new PlatformDataIntegrityException(
-          "error.msg.user.duplicate.username",
-          defaultMessageBuilder.toString(),
-          SelfServiceApiConstants.usernameParamName,
-          username);
+    if (!this.appUserReadPlatformService.isUsernameExist(username)) {
+      return;
     }
+    throw buildDuplicateUsernameConflict(username);
   }
 
-  public void sendAuthorizationToken(
-      SelfServiceRegistration selfServiceRegistration,
-      Boolean isEmailAuthenticationMode,
-      Boolean isAnyAuthenticationMode) {
-
-    if (isEmailAuthenticationMode) {
-      sendAuthorizationMail(selfServiceRegistration);
-    } else {
-      sendAuthorizationMessage(selfServiceRegistration, isAnyAuthenticationMode);
-    }
+  /**
+   * Always throws. Returns duplicate username conflict without exposing existing user's ID,
+   * confirmation state, or onboarding details to anonymous callers.
+   */
+  private SelfServiceEnrollmentConflictException buildDuplicateUsernameConflict(String username) {
+    return new SelfServiceEnrollmentConflictException(
+        "error.msg.user.duplicate.username",
+        "Username already exists",
+        SelfServiceApiConstants.usernameParamName);
   }
 
-  private void sendAuthorizationMessage(
-      SelfServiceRegistration selfServiceRegistration, Boolean isAnyAuthenticationMode) {
-
-    notificationCredentialsData = externalNotificationSystemClient.resolveNotificationCredentials();
-
-    if (!isAnyAuthenticationMode) {
-      Collection<SmsProviderData> smsProviders =
-          this.smsCampaignDropdownReadPlatformService.retrieveSmsProviders();
-      if (!smsProviders.isEmpty()) {
-        Long providerId = new ArrayList<>(smsProviders).get(0).getId();
-        Locale locale = LocaleContextHolder.getLocale();
-        final String message =
-            this.registrationMessageSource.getMessage(
-                "sms.message",
-                new Object[] {
-                  selfServiceRegistration.getFirstName(),
-                  selfServiceRegistration.getId(),
-                  selfServiceRegistration.getAuthenticationToken()
-                },
-                locale);
-        String externalId = null;
-        Group group = null;
-        Staff staff = null;
-        SmsCampaign smsCampaign = null;
-        boolean isNotification = false;
-        SmsMessage smsMessage =
-            SmsMessage.instance(
-                externalId,
-                group,
-                selfServiceRegistration.getClient(),
-                staff,
-                SmsMessageStatusType.PENDING,
-                message,
-                selfServiceRegistration.getMobileNumber(),
-                smsCampaign,
-                isNotification);
-        smsMessage = this.smsMessageRepository.save(smsMessage);
-        try {
-          this.smsMessageScheduledJobService.sendTriggeredMessage(
-              new ArrayList<>(Arrays.asList(smsMessage)), providerId);
-          smsMessage.setStatusType(SmsMessageStatusType.SENT.getValue());
-          this.smsMessageRepository.save(smsMessage);
-        } catch (Exception e) {
-          smsMessage.setStatusType(SmsMessageStatusType.FAILED.getValue());
-          this.smsMessageRepository.save(smsMessage);
-          throw e;
-        }
-      }
-    } else if (notificationCredentialsData.isEnabled()) {
-
-      final String message =
-          selfServiceRegistration.getFirstName()
-              + " use this token for activate your account "
-              + selfServiceRegistration.getAuthenticationToken();
-
-      NotificationMessage notificationMessage = new NotificationMessage();
-
-      notificationMessage.setEmail(selfServiceRegistration.getEmail());
-      notificationMessage.setMobile(selfServiceRegistration.getMobileNumber());
-      notificationMessage.setText(message);
-
-      try {
-
-        externalNotificationSystemClient.sendPostRequest(notificationMessage);
-      } catch (Exception e) {
-        log.error("Error when sending to external system ", e.getMessage());
-        e.printStackTrace();
-      }
-    }
+  /**
+   * A client can have only one self-service user. The caller isn't logged in, so the message names
+   * neither the client nor its existing user.
+   */
+  private SelfServiceEnrollmentConflictException buildClientAlreadyRegisteredConflict() {
+    return new SelfServiceEnrollmentConflictException(
+        "error.msg.self.service.client.already.linked",
+        "This client already has a self-service user.",
+        SelfServiceApiConstants.accountNumberParamName);
   }
 
-  private void sendAuthorizationMail(SelfServiceRegistration selfServiceRegistration) {
-    Locale locale = LocaleContextHolder.getLocale();
-    final String subject = this.registrationMessageSource.getMessage("email.subject", null, locale);
-    Context ctx = new Context(locale);
-    ctx.setVariable("firstName", selfServiceRegistration.getFirstName());
-    ctx.setVariable("requestId", selfServiceRegistration.getId());
-    ctx.setVariable("authToken", selfServiceRegistration.getAuthenticationToken());
-    final String htmlBody = this.registrationTemplateEngine.process("authorization-email", ctx);
-    final EmailDetail emailDetail =
-        new EmailDetail(
-            subject,
-            htmlBody,
-            selfServiceRegistration.getEmail(),
-            selfServiceRegistration.getFirstName());
-    this.selfServicePluginEmailService.sendFormattedEmail(emailDetail);
-  }
-
-  private void throwExceptionIfValidationError(
-      final List<ApiParameterError> dataValidationErrors,
+  private void validateClientExists(
       String accountNumber,
       String firstName,
       String middleName,
       String lastName,
       String mobileNumber,
       boolean isEmailAuthenticationMode) {
-    if (!dataValidationErrors.isEmpty()) {
-      throw new PlatformApiDataValidationException(dataValidationErrors);
-    }
     boolean isClientExist =
         this.selfServiceRegistrationReadPlatformService.isClientExist(
             accountNumber,
@@ -428,7 +364,8 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
 
   @Transactional(rollbackFor = Exception.class)
   @Override
-  public AppSelfServiceUser createSelfServiceUser(String apiRequestBodyAsJson) {
+  public AppSelfServiceUser createSelfServiceUser(
+      String apiRequestBodyAsJson, HttpServletRequest httpRequest) {
     JsonCommand command = null;
     String username = null;
     try {
@@ -451,6 +388,8 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
 
       command = JsonCommand.fromJsonElement(selfServiceRegistration.getId(), element);
       username = selfServiceRegistration.getUsername();
+      // Another request with the same username may have been confirmed after this one was made
+      validateForDuplicateUsername(username);
       Client client = selfServiceRegistration.getClient();
       final boolean passwordNeverExpire = true;
       final boolean isSelfServiceUser = true;
@@ -469,15 +408,28 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
           new User(
               selfServiceRegistration.getUsername(),
               selfServiceRegistration.getPassword(),
+              true, // enabled, the registration token was already checked in this step
+              true, // accountNonExpired
+              true, // credentialsNonExpired
+              true, // accountNonLocked
               authorities);
+
+      // Safe names for person and entity (entity clients often have null firstname/lastname)
+      String userFirstName =
+          StringUtils.isNotBlank(client.getFirstname())
+              ? client.getFirstname()
+              : StringUtils.defaultIfBlank(client.getDisplayName(), username);
+      String userLastName =
+          StringUtils.isNotBlank(client.getLastname()) ? client.getLastname() : "";
+
       AppSelfServiceUser appUser =
           new AppSelfServiceUser(
               client.getOffice(),
               user,
               allRoles,
               selfServiceRegistration.getEmail(),
-              client.getFirstname(),
-              client.getLastname(),
+              userFirstName,
+              userLastName,
               null,
               passwordNeverExpire,
               isSelfServiceUser,
@@ -488,6 +440,20 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
       this.selfServiceRegistrationRepository.saveAndFlush(selfServiceRegistration);
       this.appSelfServiceUserRepository.saveAndFlush(appUser);
       this.appUserClientMappingRepository.saveClientUserMapping(appUser.getId(), client.getId());
+      try {
+        JsonObject body = JsonParser.parseString(apiRequestBodyAsJson).getAsJsonObject();
+        DeviceSignals signals = DeviceFingerprintUtil.from(httpRequest, body);
+        deviceFingerprintService.registerOrTouch(appUser.getId(), signals, true);
+      } catch (Exception e) {
+        log.warn(
+            "Self-enrollment: could not persist device fingerprint for userId={}",
+            appUser.getId(),
+            e);
+      }
+
+      initOnboardingThroughConfirmation(appUser.getId());
+
+      publishUserCreatedEvent(appUser, selfServiceRegistration);
       return appUser;
 
     } catch (final JpaSystemException | DataIntegrityViolationException dve) {
@@ -500,30 +466,26 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
     }
   }
 
-  /**
-   * Chooses between the legacy token-confirmation flow and the one-shot enrollment flow based on
-   * the request payload.
-   *
-   * @param apiRequestBodyAsJson JSON request body containing either confirmation fields or
-   *     self-enrollment data
-   * @return the created self-service user
-   */
   @Transactional(rollbackFor = Exception.class)
   @Override
-  public AppSelfServiceUser createSelfServiceUserOrEnroll(String apiRequestBodyAsJson) {
-    return createSelfServiceUser(apiRequestBodyAsJson);
+  public AppSelfServiceUser createSelfServiceUserOrEnroll(
+      String apiRequestBodyAsJson, HttpServletRequest httpRequest) {
+    return createSelfServiceUser(apiRequestBodyAsJson, httpRequest);
   }
 
   private void handleDataIntegrityIssues(
       final JsonCommand command, final Throwable realCause, final Exception dve, String username) {
-    if (realCause.getMessage().contains("'username_org'")) {
-      final StringBuilder defaultMessageBuilder =
-          new StringBuilder("User with username ").append(username).append(" already exists.");
-      throw new PlatformDataIntegrityException(
-          "error.msg.user.duplicate.username",
-          defaultMessageBuilder.toString(),
-          "username",
-          username);
+    // Broaden the check to catch any DB constraint violation related to "username"
+    if (realCause != null && realCause.getMessage() != null) {
+      String normalizedMessage = realCause.getMessage().toLowerCase();
+      if (normalizedMessage.contains("username") || normalizedMessage.contains("username_org")) {
+        throw buildDuplicateUsernameConflict(username);
+      }
+      // A registration created before the client got its user, or two registrations for the same
+      // client at once, pass the check in createRegistrationRequest and only fail here.
+      if (normalizedMessage.contains(CLIENT_MAPPING_UNIQUE_CONSTRAINT)) {
+        throw buildClientAlreadyRegisteredConflict();
+      }
     }
     throw ErrorHandler.getMappable(
         dve,
@@ -531,16 +493,11 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
         "Unknown data integrity issue with resource.");
   }
 
-  /**
-   * Creates a client and linked self-service user in a single transaction using the configured
-   * audit user for privileged client creation.
-   *
-   * @param apiRequestBodyAsJson JSON request body containing self-enrollment data
-   * @return the created self-service user linked to the newly created client
-   */
   @Transactional(rollbackFor = Exception.class)
   @Override
-  public SelfServiceRegistration selfEnroll(String apiRequestBodyAsJson) {
+  public SelfServiceRegistration selfEnroll(
+      String apiRequestBodyAsJson, HttpServletRequest httpRequest) {
+    // The request body is not logged: it holds the password and the person's details
     Gson gson = new Gson();
     final Type typeOfMap = new TypeToken<Map<String, Object>>() {}.getType();
     final List<ApiParameterError> dataValidationErrors = new ArrayList<>();
@@ -569,6 +526,8 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
         .reset()
         .parameter(SelfServiceApiConstants.passwordParamName)
         .value(password)
+        // matchesRegularExpression() skips null, so without this a missing password ends in a 500
+        .notBlank()
         .matchesRegularExpression(validationPolicy.getRegex(), validationPolicy.getDescription())
         .notExceedingLengthOf(100);
 
@@ -596,9 +555,6 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
     boolean isEmailAuthenticationMode =
         authenticationMode != null
             && authenticationMode.equalsIgnoreCase(SelfServiceApiConstants.emailModeParamName);
-    boolean isAnyAuthenticationMode =
-        authenticationMode != null
-            && authenticationMode.equalsIgnoreCase(SelfServiceApiConstants.anyModeParamName);
     if (isEmailAuthenticationMode) {
       baseDataValidator
           .reset()
@@ -611,7 +567,6 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
         this.fromApiJsonHelper.extractStringNamed(
             SelfServiceApiConstants.mobileNumberParamName, element);
     if (!isEmailAuthenticationMode) {
-      // Mobile auth: phone is required and must be valid
       baseDataValidator
           .reset()
           .parameter(SelfServiceApiConstants.mobileNumberParamName)
@@ -619,8 +574,6 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
           .notBlank()
           .validatePhoneNumber();
     } else if (mobileNumber != null) {
-      // Email auth: phone is optional but must be valid if provided,
-      // because Fineract's ClientDataValidator always validates mobileNo format.
       baseDataValidator
           .reset()
           .parameter(SelfServiceApiConstants.mobileNumberParamName)
@@ -635,6 +588,8 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
     validateForDuplicateUsernameForEnrollment(username);
 
     JsonObject originalJson = JsonParser.parseString(apiRequestBodyAsJson).getAsJsonObject();
+    // CRITICAL: normalize + force tenant dates (override any client-submitted submittedOnDate /
+    // activationDate). Supports both Person (legalFormId=1) and Entity (legalFormId=2).
     JsonObject sanitizedJson = normalizeSelfEnrollmentClientPayload(originalJson);
     JsonElement parsedSanitizedElement = sanitizedJson;
 
@@ -662,6 +617,7 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
           JsonCommand.fromJsonElement(null, parsedSanitizedElement, this.fromApiJsonHelper);
       CommandProcessingResult result = clientWritePlatformService.createClient(command);
       Long newClientId = result.getResourceId();
+      createClientIdentifierFromEnrollment(newClientId, originalJson);
 
       Client client = clientRepository.findOneWithNotFoundDetection(newClientId);
       Role ssRole = roleRepository.getRoleByName(SelfServiceApiConstants.SELF_SERVICE_USER_ROLE);
@@ -672,16 +628,24 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
       authorities.add(
           new SimpleGrantedAuthority("DUMMY_ROLE_NOT_USED_OR_PERSISTED_TO_AVOID_EXCEPTION"));
 
-      // Create user as DISABLED — will be enabled on enrollment confirmation
       User springConfigUser = new User(username, password, false, true, true, true, authorities);
+
+      // Safe names: entity clients (legalFormId=2) typically have null firstname/lastname
+      String userFirstName =
+          StringUtils.isNotBlank(client.getFirstname())
+              ? client.getFirstname()
+              : StringUtils.defaultIfBlank(client.getDisplayName(), username);
+      String userLastName =
+          StringUtils.isNotBlank(client.getLastname()) ? client.getLastname() : "";
+
       AppSelfServiceUser appUser =
           new AppSelfServiceUser(
               client.getOffice(),
               springConfigUser,
               Collections.singleton(ssRole),
               email,
-              client.getFirstname(),
-              client.getLastname(),
+              userFirstName,
+              userLastName,
               null,
               true,
               true,
@@ -690,17 +654,37 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
 
       userDomainService.create(appUser, false);
       appUserClientMappingRepository.saveClientUserMapping(appUser.getId(), client.getId());
+      try {
+        JsonObject body = JsonParser.parseString(apiRequestBodyAsJson).getAsJsonObject();
+        DeviceSignals signals = DeviceFingerprintUtil.from(httpRequest, body);
+        deviceFingerprintService.registerOrTouch(appUser.getId(), signals, true);
+      } catch (Exception e) {
+        log.warn(
+            "Self-enrollment: could not persist device fingerprint for userId={}",
+            appUser.getId(),
+            e);
+      }
 
-      // Create enrollment confirmation token
+      initOnboardingThroughPassword(appUser.getId());
+
       String authenticationToken = selfServiceAuthorizationTokenService.generateToken();
-      LocalDateTime createdAt = DateUtils.getLocalDateTimeOfSystem();
+      LocalDateTime createdAt = transactionDateUtil.getCurrentTenantLocalDateTime();
+
+      // Prefer person names; fall back to displayName for entities
+      String regFirstName =
+          StringUtils.isNotBlank(client.getFirstname())
+              ? client.getFirstname()
+              : StringUtils.defaultIfBlank(client.getDisplayName(), username);
+      String regMiddleName = client.getMiddlename();
+      String regLastName = StringUtils.isNotBlank(client.getLastname()) ? client.getLastname() : "";
+
       SelfServiceRegistration registration =
           SelfServiceRegistration.instance(
               client,
               client.getAccountNumber(),
-              client.getFirstname(),
-              client.getMiddlename(),
-              client.getLastname(),
+              regFirstName,
+              regMiddleName,
+              regLastName,
               mobileNumber,
               email,
               authenticationToken,
@@ -709,17 +693,10 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
               encodePassword(password),
               SelfServiceRequestType.ENROLLMENT,
               selfServiceAuthorizationTokenService.calculateExpiry(createdAt));
+
       this.selfServiceRegistrationRepository.saveAndFlush(registration);
-      try {
-        sendAuthorizationToken(registration, isEmailAuthenticationMode, isAnyAuthenticationMode);
-      } catch (RuntimeException e) {
-        log.error(
-            "Failed to deliver enrollment confirmation token for clientId={}, userId={}",
-            newClientId,
-            appUser.getId(),
-            e);
-        // The enrollment record is already persisted and can be retried or inspected by operators.
-      }
+
+      publishEnrollmentTokenEvent(registration, isEmailAuthenticationMode);
 
       log.info(
           "Self-enrollment created (pending confirmation): clientId={}, userId={}",
@@ -727,28 +704,28 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
           appUser.getId());
       return registration;
 
-    } catch (PlatformDataIntegrityException pde) {
-      throw translateEnrollmentConflict(pde);
+    } catch (PlatformDataIntegrityException pie) {
+      throw translateEnrollmentConflict(pie, username);
     } catch (DataIntegrityViolationException dve) {
-      throw translateEnrollmentFailure(dve);
+      throw translateEnrollmentFailure(dve, username);
     } catch (PersistenceException dve) {
-      throw translateEnrollmentFailure(dve);
+      throw translateEnrollmentFailure(dve, username);
     }
   }
 
   /**
-   * Confirms a pending self-enrollment by validating the provided authentication token, enabling
-   * the associated user account, and publishing a {@code USER_ACTIVATED} notification event after
-   * the transaction commits.
+   * Confirms a pending self-enrollment (or a password-reset token for a not-yet-activated user).
    *
-   * <p>The JSON payload must contain either an {@code externalAuthenticationToken} or the legacy
-   * {@code requestId}/{@code authenticationToken} pair.
+   * <p>Accepted token types:
    *
-   * @param apiRequestBodyAsJson confirmation request JSON
-   * @return the enabled {@link AppSelfServiceUser}
-   * @throws PlatformApiDataValidationException if required parameters are missing or invalid
-   * @throws SelfServiceRegistrationNotFoundException if no matching enrollment request exists
-   * @throws PlatformDataIntegrityException if the token is expired or already used
+   * <ul>
+   *   <li>{@link SelfServiceRequestType#ENROLLMENT}
+   *   <li>{@link SelfServiceRequestType#REGISTRATION}
+   *   <li>{@link SelfServiceRequestType#PASSWORD_RESET} — only if the user is still disabled
+   * </ul>
+   *
+   * <p>For PASSWORD_RESET the endpoint only activates the user; it does not change the password.
+   * Use {@code /self/password/renew} to set a new password for an already-activated user.
    */
   @Transactional(rollbackFor = Exception.class)
   @Override
@@ -780,8 +757,23 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
           request.getUsername());
     }
 
-    // Claim the token atomically before mutating user state so the optimistic
-    // lock fires before any irreversible changes are made.
+    // PASSWORD_RESET is only valid on this endpoint when the user has not been activated yet
+    if (request.getRequestType() == SelfServiceRequestType.PASSWORD_RESET) {
+      if (appUser.isEnabled()) {
+        final List<ApiParameterError> errors = new ArrayList<>();
+        errors.add(
+            ApiParameterError.parameterError(
+                "error.msg.password.reset.confirm.user.already.activated",
+                "Password-reset token cannot be used on confirm-enrollment because the user is"
+                    + " already activated. Use /self/password/renew instead.",
+                SelfServiceApiConstants.externalAuthenticationTokenParamName));
+        throw new PlatformApiDataValidationException(errors);
+      }
+      log.info(
+          "Confirm-enrollment accepting PASSWORD_RESET token for not-yet-activated user '{}'",
+          appUser.getUsername());
+    }
+
     try {
       request.markConsumed();
       this.selfServiceRegistrationRepository.saveAndFlush(request);
@@ -795,30 +787,17 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
     appUser.enable();
     this.appSelfServiceUserRepository.saveAndFlush(appUser);
 
-    org.apache.fineract.infrastructure.core.domain.FineractPlatformTenant capturedTenant = null;
+    FineractPlatformTenant capturedTenant = null;
     try {
-      capturedTenant =
-          org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil.getTenant();
+      capturedTenant = ThreadLocalContextUtil.getTenant();
     } catch (IllegalStateException ignored) {
     }
-    final org.apache.fineract.infrastructure.core.domain.FineractPlatformTenant tenantSnapshot =
-        capturedTenant;
-    final java.util.HashMap<
-            org.apache.fineract.infrastructure.businessdate.domain.BusinessDateType,
-            java.time.LocalDate>
-        businessDatesSnapshot;
-    java.util.HashMap<
-            org.apache.fineract.infrastructure.businessdate.domain.BusinessDateType,
-            java.time.LocalDate>
-        tempDates = null;
+    final FineractPlatformTenant tenantSnapshot = capturedTenant;
+    final HashMap<BusinessDateType, LocalDate> businessDatesSnapshot;
+    HashMap<BusinessDateType, LocalDate> tempDates = null;
     try {
-      java.util.HashMap<
-              org.apache.fineract.infrastructure.businessdate.domain.BusinessDateType,
-              java.time.LocalDate>
-          dates =
-              org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil
-                  .getBusinessDates();
-      tempDates = dates != null ? new java.util.HashMap<>(dates) : null;
+      Map<BusinessDateType, LocalDate> dates = BusinessDatesContext.get();
+      tempDates = dates != null ? new HashMap<>(dates) : null;
     } catch (IllegalArgumentException e) {
     }
     businessDatesSnapshot = tempDates;
@@ -828,22 +807,31 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
           @Override
           public void afterCommit() {
             try {
-              applicationEventPublisher.publishEvent(
-                  new org.apache.fineract.selfservice.notification.SelfServiceNotificationEvent(
-                      SelfServiceRegistrationWritePlatformServiceImpl.this,
-                      org.apache.fineract.selfservice.notification.SelfServiceNotificationEvent.Type
-                          .USER_ACTIVATED,
-                      appUser.getId(),
-                      appUser.getFirstname(),
-                      appUser.getLastname(),
-                      appUser.getUsername(),
-                      request.getEmail(),
-                      request.getMobileNumber(),
-                      isEmailMode(request),
-                      null,
-                      LocaleContextHolder.getLocale(),
-                      tenantSnapshot,
-                      businessDatesSnapshot));
+
+              OnboardingProgressData onboardingData =
+                  onboardingStepService.getOrInitProgress(appUser.getId());
+
+              if (onboardingData != null && onboardingData.isOnboardingComplete()) {
+                applicationEventPublisher.publishEvent(
+                    new SelfServiceNotificationEvent(
+                        SelfServiceRegistrationWritePlatformServiceImpl.this,
+                        SelfServiceNotificationEvent.Type.USER_ACTIVATED,
+                        appUser.getId(),
+                        appUser.getFirstname(),
+                        appUser.getLastname(),
+                        appUser.getUsername(),
+                        request.getEmail(),
+                        request.getMobileNumber(),
+                        isEmailMode(request),
+                        null,
+                        LocaleContextHolder.getLocale(),
+                        tenantSnapshot,
+                        businessDatesSnapshot));
+              } else {
+                log.info(
+                    "USER_ACTIVATED notification skipped for userId={}: Onboarding is not complete",
+                    appUser.getId());
+              }
             } catch (Exception e) {
               log.warn(
                   "Failed to publish USER_ACTIVATED notification for userId={}",
@@ -853,10 +841,144 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
           }
         });
 
-    log.info("Self-enrollment confirmed: userId={}", appUser.getId());
+    initOnboardingThroughConfirmation(appUser.getId());
+
+    log.info(
+        "Self-enrollment confirmed: userId={}, requestType={}",
+        appUser.getId(),
+        request.getRequestType());
     return appUser;
   }
 
+  private void publishUserCreatedEvent(
+      AppSelfServiceUser appUser, SelfServiceRegistration registration) {
+    FineractPlatformTenant capturedTenant = null;
+    try {
+      capturedTenant = ThreadLocalContextUtil.getTenant();
+    } catch (IllegalStateException ignored) {
+    }
+    final FineractPlatformTenant tenantSnapshot = capturedTenant;
+
+    final HashMap<BusinessDateType, LocalDate> businessDatesSnapshot;
+    HashMap<BusinessDateType, LocalDate> tempDates = null;
+    try {
+      Map<BusinessDateType, LocalDate> dates = BusinessDatesContext.get();
+      tempDates = dates != null ? new HashMap<>(dates) : null;
+    } catch (IllegalArgumentException e) {
+    }
+    businessDatesSnapshot = tempDates;
+
+    Runnable publishTask =
+        () -> {
+          try {
+            applicationEventPublisher.publishEvent(
+                new SelfServiceNotificationEvent(
+                    SelfServiceRegistrationWritePlatformServiceImpl.this,
+                    SelfServiceNotificationEvent.Type.USER_CREATED,
+                    appUser.getId(),
+                    appUser.getFirstname(),
+                    appUser.getLastname(),
+                    appUser.getUsername(),
+                    registration.getEmail(),
+                    registration.getMobileNumber(),
+                    isEmailMode(registration),
+                    null,
+                    LocaleContextHolder.getLocale(),
+                    tenantSnapshot,
+                    businessDatesSnapshot));
+          } catch (Exception e) {
+            log.warn(
+                "Failed to publish USER_CREATED notification for userId={}", appUser.getId(), e);
+          }
+        };
+
+    if (TransactionSynchronizationManager.isSynchronizationActive()) {
+      TransactionSynchronizationManager.registerSynchronization(
+          new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+              publishTask.run();
+            }
+          });
+    } else {
+      publishTask.run();
+    }
+  }
+
+  private void publishEnrollmentTokenEvent(
+      SelfServiceRegistration registration, boolean isEmailMode) {
+    FineractPlatformTenant capturedTenant = null;
+    try {
+      capturedTenant = ThreadLocalContextUtil.getTenant();
+    } catch (IllegalStateException ignored) {
+    }
+    final FineractPlatformTenant tenantSnapshot = capturedTenant;
+
+    final HashMap<BusinessDateType, LocalDate> businessDatesSnapshot;
+    HashMap<BusinessDateType, LocalDate> tempDates = null;
+    try {
+      Map<BusinessDateType, LocalDate> dates = BusinessDatesContext.get();
+      tempDates = dates != null ? new HashMap<>(dates) : null;
+    } catch (IllegalArgumentException e) {
+    }
+    businessDatesSnapshot = tempDates;
+
+    Map<String, Object> contextData = new HashMap<>();
+    contextData.put("requestId", String.valueOf(registration.getId()));
+    contextData.put("authCode", registration.getAuthenticationToken());
+
+    Runnable publishTask =
+        () -> {
+          try {
+            applicationEventPublisher.publishEvent(
+                new SelfServiceNotificationEvent(
+                    SelfServiceRegistrationWritePlatformServiceImpl.this,
+                    SelfServiceNotificationEvent.Type.ENROLLMENT_TOKEN,
+                    registration.getId(),
+                    registration.getFirstName(),
+                    registration.getLastName(),
+                    registration.getUsername(),
+                    registration.getEmail(),
+                    registration.getMobileNumber(),
+                    isEmailMode,
+                    null,
+                    LocaleContextHolder.getLocale(),
+                    tenantSnapshot,
+                    businessDatesSnapshot,
+                    contextData));
+          } catch (Exception e) {
+            log.warn(
+                "Failed to publish ENROLLMENT_TOKEN notification for registrationId={}",
+                registration.getId(),
+                e);
+          }
+        };
+
+    if (TransactionSynchronizationManager.isSynchronizationActive()) {
+      TransactionSynchronizationManager.registerSynchronization(
+          new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+              publishTask.run();
+            }
+          });
+    } else {
+      publishTask.run();
+    }
+  }
+
+  /**
+   * Resolves the audit/OTP row for confirm-enrollment.
+   *
+   * <p>Lookup order for {@code externalAuthenticationToken}:
+   *
+   * <ol>
+   *   <li>{@link SelfServiceRequestType#ENROLLMENT}
+   *   <li>{@link SelfServiceRequestType#REGISTRATION}
+   *   <li>{@link SelfServiceRequestType#PASSWORD_RESET} (activation-only; enforced in {@link
+   *       #confirmEnrollment})
+   * </ol>
+   */
   private SelfServiceRegistration resolveEnrollmentRequest(
       JsonElement element,
       DataValidatorBuilder baseDataValidator,
@@ -874,13 +996,31 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
       if (!dataValidationErrors.isEmpty()) {
         return null;
       }
+
+      // 1) ENROLLMENT (self-enroll flow)
       SelfServiceRegistration request =
           this.selfServiceRegistrationRepository.getRequestByExternalAuthorizationToken(
               externalToken, SelfServiceRequestType.ENROLLMENT);
+
+      // 2) REGISTRATION (legacy / create-registration-request flow)
+      if (request == null) {
+        request =
+            this.selfServiceRegistrationRepository.getRequestByExternalAuthorizationToken(
+                externalToken, SelfServiceRequestType.REGISTRATION);
+      }
+
+      // 3) PASSWORD_RESET — only for not-yet-activated users (checked in confirmEnrollment)
+      if (request == null) {
+        request =
+            this.selfServiceRegistrationRepository.getRequestByExternalAuthorizationToken(
+                externalToken, SelfServiceRequestType.PASSWORD_RESET);
+      }
+
       validateRequestState(request, externalToken);
       return request;
     }
 
+    // Legacy requestId + authenticationToken path (ENROLLMENT only)
     Long id =
         this.fromApiJsonHelper.extractLongNamed(
             SelfServiceApiConstants.requestIdParamName, element);
@@ -903,7 +1043,6 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
     if (!dataValidationErrors.isEmpty()) {
       return null;
     }
-
     SelfServiceRegistration request =
         this.selfServiceRegistrationRepository.getRequestByIdAndAuthenticationToken(
             id, authenticationToken, SelfServiceRequestType.ENROLLMENT);
@@ -916,12 +1055,11 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
       Long auditUserId =
           jdbcTemplate.queryForObject(
               "SELECT id FROM m_appuser WHERE username = ?", Long.class, auditUsername);
-      if (auditUserId == null) {
+      if (auditUserId == null)
         throw new IllegalStateException(
             "Self-enrollment audit user '"
                 + auditUsername
                 + "' is configured but no matching m_appuser id was returned.");
-      }
       return appUserRepository
           .findById(auditUserId)
           .orElseThrow(
@@ -929,22 +1067,21 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
                   new IllegalStateException(
                       "Self-enrollment audit user '"
                           + auditUsername
-                          + "' was found in m_appuser lookup but could not be loaded from the repository."));
+                          + "' was found in m_appuser lookup but could not be loaded from the"
+                          + " repository."));
     } catch (EmptyResultDataAccessException e) {
       throw new IllegalStateException(
           "Configured self-enrollment audit user '"
               + auditUsername
-              + "' does not exist. Set fineract.selfservice.enrollment.audit-user to a valid username.",
+              + "' does not exist. Set fineract.selfservice.enrollment.audit-user to a valid"
+              + " username.",
           e);
     }
   }
 
   private void validateForDuplicateUsernameForEnrollment(String username) {
     boolean isDuplicateUserName = this.appUserReadPlatformService.isUsernameExist(username);
-    if (isDuplicateUserName) {
-      throw enrollmentConflict(
-          "error.msg.user.duplicate.username", "Username already exists", "username");
-    }
+    if (isDuplicateUserName) throw buildDuplicateUsernameConflict(username);
   }
 
   private SelfServiceEnrollmentConflictException enrollmentConflict(
@@ -952,7 +1089,46 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
     return new SelfServiceEnrollmentConflictException(code, message, parameterName);
   }
 
-  private RuntimeException translateEnrollmentConflict(PlatformDataIntegrityException exception) {
+  /**
+   * Resolves an existing Fineract client id by externalId (person or entity). Used when entity
+   * self-enrollment hits a duplicate externalId so the API can return clientId for the legal
+   * representative and let the caller continue registration.
+   */
+  private Long resolveClientIdByExternalId(String externalId) {
+    if (StringUtils.isBlank(externalId)) {
+      return null;
+    }
+    try {
+      return jdbcTemplate.queryForObject(
+          "SELECT id FROM m_client WHERE external_id = ? LIMIT 1", Long.class, externalId.trim());
+    } catch (EmptyResultDataAccessException e) {
+      return null;
+    } catch (Exception e) {
+      log.warn(
+          "Self-enrollment: could not resolve client by externalId={} (non-fatal): {}",
+          externalId,
+          e.getMessage());
+      return null;
+    }
+  }
+
+  /**
+   * Builds a structured conflict for duplicate externalId, including the existing clientId when
+   * found (typical case: legal representative already registered as a person).
+   */
+  private SelfServiceEnrollmentConflictException buildDuplicateExternalIdConflict(
+      String externalId) {
+    Long clientId = resolveClientIdByExternalId(externalId);
+    log.info(
+        "Self-enrollment: duplicate externalId='{}' → existing clientId={} (legal representative /"
+            + " prior client)",
+        externalId,
+        clientId);
+    return SelfServiceEnrollmentConflictException.duplicateExternalId(externalId, clientId);
+  }
+
+  private RuntimeException translateEnrollmentConflict(
+      PlatformDataIntegrityException exception, String username) {
     String code = exception.getGlobalisationMessageCode();
     if ("error.msg.client.duplicate.mobileNo".equals(code)) {
       return enrollmentConflict(code, exception.getDefaultUserMessage(), "mobileNo");
@@ -960,13 +1136,21 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
     if ("error.msg.client.duplicate.email".equals(code)) {
       return enrollmentConflict(code, exception.getDefaultUserMessage(), "email");
     }
+    if ("error.msg.client.duplicate.externalId".equals(code)
+        || "error.msg.client.duplicate.externalid".equalsIgnoreCase(code)) {
+      String externalId = extractExternalIdFromIntegrityException(exception);
+      if (StringUtils.isBlank(externalId)) {
+        externalId = extractQuotedValue(exception.getDefaultUserMessage());
+      }
+      return buildDuplicateExternalIdConflict(externalId);
+    }
     if ("error.msg.user.duplicate.username".equals(code)) {
-      return enrollmentConflict(code, exception.getDefaultUserMessage(), "username");
+      return buildDuplicateUsernameConflict(username);
     }
     return exception;
   }
 
-  private RuntimeException translateEnrollmentFailure(Exception exception) {
+  private RuntimeException translateEnrollmentFailure(Exception exception, String username) {
     Throwable rootCause = ExceptionUtils.getRootCause(exception);
     Throwable mostSpecificCause = rootCause != null ? rootCause : exception;
     String message = mostSpecificCause.getMessage();
@@ -974,46 +1158,162 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
       return ErrorHandler.getMappable(
           exception, "error.msg.unknown.data.integrity.issue", "Unknown data integrity issue");
     }
-
     String normalized = message.toLowerCase();
     if (normalized.contains("username") || normalized.contains("username_org")) {
-      return enrollmentConflict(
-          "error.msg.user.duplicate.username", "Username already exists", "username");
+      return buildDuplicateUsernameConflict(username);
     }
     if (normalized.contains("mobile_no") || normalized.contains("mobileno")) {
       return enrollmentConflict(
           "error.msg.client.duplicate.mobileNo", "Mobile number already exists", "mobileNo");
     }
-    if (normalized.contains("email")) {
+    if (normalized.contains("email")
+        && !normalized.contains("external_id")
+        && !normalized.contains("externalid")) {
       return enrollmentConflict(
           "error.msg.client.duplicate.email", "Email already exists", "email");
     }
-
+    // Duplicate external_id — legal representative or prior client already exists
+    if (normalized.contains("external_id")
+        || normalized.contains("externalid")
+        || normalized.contains("external id")) {
+      String externalId = extractQuotedValue(message);
+      return buildDuplicateExternalIdConflict(externalId);
+    }
     return ErrorHandler.getMappable(
         exception, "error.msg.unknown.data.integrity.issue", "Unknown data integrity issue");
   }
 
+  /**
+   * Best-effort extraction of externalId from {@link PlatformDataIntegrityException}.
+   *
+   * <p>This Fineract build does not expose {@code getArgs()} on the exception type, so we parse the
+   * default user message (e.g. {@code Client with externalId `111050918` already exists}).
+   */
+  private String extractExternalIdFromIntegrityException(PlatformDataIntegrityException exception) {
+    if (exception == null) {
+      return null;
+    }
+    String fromMessage = extractQuotedValue(exception.getDefaultUserMessage());
+    if (StringUtils.isNotBlank(fromMessage)) {
+      return fromMessage;
+    }
+    // Some wrappers put the detail only in getMessage()
+    return extractQuotedValue(exception.getMessage());
+  }
+
+  /** Pulls the first backtick- or single-quoted token from a message, e.g. `111050918`. */
+  private String extractQuotedValue(String message) {
+    if (StringUtils.isBlank(message)) {
+      return null;
+    }
+    // Prefer backticks as used by Fineract: Client with externalId `111050918` already exists
+    int start = message.indexOf('`');
+    if (start >= 0) {
+      int end = message.indexOf('`', start + 1);
+      if (end > start) {
+        return message.substring(start + 1, end).trim();
+      }
+    }
+    start = message.indexOf('\'');
+    if (start >= 0) {
+      int end = message.indexOf('\'', start + 1);
+      if (end > start) {
+        return message.substring(start + 1, end).trim();
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Builds the Fineract client-create payload for self-enrollment.
+   *
+   * <p>Supports both:
+   *
+   * <ul>
+   *   <li><b>Person</b> ({@code legalFormId = 1}): firstname / middlename / lastname
+   *   <li><b>Entity</b> ({@code legalFormId = 2}): fullname + clientNonPersonDetails
+   * </ul>
+   *
+   * <p><b>Date policy (centralized, multi-tenant):</b>
+   *
+   * <ul>
+   *   <li>{@code submittedOnDate} and {@code activationDate} are <em>always</em> set from the
+   *       tenant clock via {@link TransactionDateUtil} / {@link TransactionDateManagementService}.
+   *       Any value submitted by the REST client for those fields is discarded.
+   *   <li>Personal attributes such as {@code dateOfBirth} remain client-supplied (not overridden).
+   * </ul>
+   */
   private JsonObject normalizeSelfEnrollmentClientPayload(JsonObject originalJson) {
     JsonObject sanitizedJson = new JsonObject();
 
-    copyFirstPresent(
-        originalJson,
-        sanitizedJson,
-        SelfServiceApiConstants.firstnameParamName,
-        SelfServiceApiConstants.firstnameParamName,
-        SelfServiceApiConstants.firstNameParamName);
-    copyFirstPresent(
-        originalJson,
-        sanitizedJson,
-        SelfServiceApiConstants.middlenameParamName,
-        SelfServiceApiConstants.middlenameParamName,
-        SelfServiceApiConstants.middleNameParamName);
-    copyFirstPresent(
-        originalJson,
-        sanitizedJson,
-        SelfServiceApiConstants.lastnameParamName,
-        SelfServiceApiConstants.lastnameParamName,
-        SelfServiceApiConstants.lastNameParamName);
+    int legalFormId =
+        originalJson.has(SelfServiceApiConstants.legalFormIdParamName)
+            ? originalJson.get(SelfServiceApiConstants.legalFormIdParamName).getAsInt()
+            : Integer.parseInt(
+                env.getProperty("fineract.selfservice.enrollment.default-legal-form-id", "1"));
+    sanitizedJson.addProperty(SelfServiceApiConstants.legalFormIdParamName, legalFormId);
+
+    final boolean isEntity = legalFormId == LEGAL_FORM_ENTITY;
+
+    if (isEntity) {
+      // Entity / non-person: Fineract ClientDataValidator requires non-blank "fullname"
+      // and must NOT receive firstname/middlename/lastname (or it fails with
+      // .no.name.details.passed when both styles are mixed / neither is present).
+      String entityFullName =
+          firstNonBlankString(
+              originalJson,
+              SelfServiceApiConstants.fullnameParamName,
+              SelfServiceApiConstants.firstnameParamName,
+              SelfServiceApiConstants.firstNameParamName,
+              "displayName");
+      if (StringUtils.isBlank(entityFullName)) {
+        final List<ApiParameterError> nameErrors = new ArrayList<>();
+        nameErrors.add(
+            ApiParameterError.parameterError(
+                "validation.msg.client.fullname.cannot.be.blank",
+                "Entity self-enrollment requires non-blank fullname (company / sociedad name).",
+                SelfServiceApiConstants.fullnameParamName));
+        throw new PlatformApiDataValidationException(nameErrors);
+      }
+      sanitizedJson.addProperty(SelfServiceApiConstants.fullnameParamName, entityFullName.trim());
+      copyIfPresent(
+          originalJson,
+          sanitizedJson,
+          SelfServiceApiConstants.clientNonPersonDetailsParamName,
+          SelfServiceApiConstants.clientNonPersonDetailsParamName);
+      log.info(
+          "Self-enrollment ENTITY payload: legalFormId=2, fullname='{}',"
+              + " hasClientNonPersonDetails={}",
+          entityFullName.trim(),
+          originalJson.has(SelfServiceApiConstants.clientNonPersonDetailsParamName));
+    } else {
+      // Person: firstname required by Fineract; do not send fullname
+      copyFirstPresent(
+          originalJson,
+          sanitizedJson,
+          SelfServiceApiConstants.firstnameParamName,
+          SelfServiceApiConstants.firstnameParamName,
+          SelfServiceApiConstants.firstNameParamName);
+      copyFirstPresent(
+          originalJson,
+          sanitizedJson,
+          SelfServiceApiConstants.middlenameParamName,
+          SelfServiceApiConstants.middlenameParamName,
+          SelfServiceApiConstants.middleNameParamName);
+      copyFirstPresent(
+          originalJson,
+          sanitizedJson,
+          SelfServiceApiConstants.lastnameParamName,
+          SelfServiceApiConstants.lastnameParamName,
+          SelfServiceApiConstants.lastNameParamName);
+      log.info(
+          "Self-enrollment PERSON payload: legalFormId={}, firstname present={}, lastname"
+              + " present={}",
+          legalFormId,
+          sanitizedJson.has(SelfServiceApiConstants.firstnameParamName),
+          sanitizedJson.has(SelfServiceApiConstants.lastnameParamName));
+    }
+
     copyIfPresent(
         originalJson, sanitizedJson, "mobileNo", SelfServiceApiConstants.mobileNumberParamName);
     copyIfPresent(
@@ -1028,6 +1328,7 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
         sanitizedJson,
         SelfServiceApiConstants.clientClassificationIdParamName,
         SelfServiceApiConstants.clientClassificationIdParamName);
+    // dateOfBirth is a personal attribute — do NOT override with tenant business date
     copyIfPresent(
         originalJson,
         sanitizedJson,
@@ -1060,30 +1361,34 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
         SelfServiceApiConstants.externalIdParamName,
         SelfServiceApiConstants.externalIDParamName);
 
-    long officeId =
-        Long.parseLong(env.getProperty("fineract.selfservice.enrollment.default-office-id", "1"));
+    // officeId: prefer request value, else configured default
+    long officeId;
+    if (originalJson.has(SelfServiceApiConstants.officeIdParamName)
+        && !originalJson.get(SelfServiceApiConstants.officeIdParamName).isJsonNull()) {
+      officeId = originalJson.get(SelfServiceApiConstants.officeIdParamName).getAsLong();
+    } else {
+      officeId =
+          Long.parseLong(env.getProperty("fineract.selfservice.enrollment.default-office-id", "1"));
+    }
     sanitizedJson.addProperty(SelfServiceApiConstants.officeIdParamName, officeId);
 
-    int legalFormId =
-        originalJson.has(SelfServiceApiConstants.legalFormIdParamName)
-            ? originalJson.get(SelfServiceApiConstants.legalFormIdParamName).getAsInt()
-            : Integer.parseInt(
-                env.getProperty("fineract.selfservice.enrollment.default-legal-form-id", "1"));
-    sanitizedJson.addProperty(SelfServiceApiConstants.legalFormIdParamName, legalFormId);
+    // Self-service customers are never staff, so a value sent by the caller is ignored
+    sanitizedJson.addProperty(SelfServiceApiConstants.isStaffParamName, false);
 
-    String submittedOnDate =
-        stringValueOrDefault(originalJson, SelfServiceApiConstants.submittedOnDateParamName, null);
-    String dateFormat =
+    String clientDateFormat =
         stringValueOrDefault(originalJson, SelfServiceApiConstants.dateFormatParamName, null);
-    if (StringUtils.isBlank(dateFormat)) {
-      if (looksIsoDate(submittedOnDate)) {
-        dateFormat = "yyyy-MM-dd";
+    String clientSubmittedOnDate =
+        stringValueOrDefault(originalJson, SelfServiceApiConstants.submittedOnDateParamName, null);
+
+    if (StringUtils.isBlank(clientDateFormat)) {
+      if (looksIsoDate(clientSubmittedOnDate)) {
+        clientDateFormat = "yyyy-MM-dd";
       } else {
-        dateFormat =
+        clientDateFormat =
             env.getProperty("fineract.selfservice.enrollment.default-date-format", "yyyy-MM-dd");
       }
     }
-    sanitizedJson.addProperty(SelfServiceApiConstants.dateFormatParamName, dateFormat);
+    sanitizedJson.addProperty(SelfServiceApiConstants.dateFormatParamName, clientDateFormat);
 
     String locale =
         stringValueOrDefault(
@@ -1095,24 +1400,51 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
     boolean isActive =
         Boolean.parseBoolean(
             env.getProperty("fineract.selfservice.enrollment.default-active", "false"));
+    if (originalJson.has(SelfServiceApiConstants.activeParamName)
+        && !originalJson.get(SelfServiceApiConstants.activeParamName).isJsonNull()) {
+      log.debug(
+          "Self-enrollment: client sent active={}, policy defaultActive={}",
+          originalJson.get(SelfServiceApiConstants.activeParamName),
+          isActive);
+    }
     sanitizedJson.addProperty(SelfServiceApiConstants.activeParamName, isActive);
 
-    String today = java.time.LocalDate.now(java.time.ZoneId.of("UTC")).toString();
-    sanitizedJson.addProperty(
-        SelfServiceApiConstants.submittedOnDateParamName,
-        StringUtils.defaultIfBlank(submittedOnDate, today));
-    if (isActive) {
-      sanitizedJson.addProperty(SelfServiceApiConstants.activationDateParamName, today);
+    // --- Centralized date override (ignore any date submitted by the REST API) ---
+    if (StringUtils.isNotBlank(clientSubmittedOnDate)) {
+      log.info(
+          "Self-enrollment: discarding client-submitted submittedOnDate='{}' in favour of tenant"
+              + " date",
+          clientSubmittedOnDate);
+      TransactionDateRequest dateRequest =
+          new TransactionDateRequest(clientSubmittedOnDate, clientDateFormat, locale);
+      OffsetDateTime processed =
+          transactionDateManagementService.processAndValidateTransactionDate(dateRequest);
+      log.debug("Client date processed via TransactionDateManagementService → {}", processed);
     }
+
+    final String tenantToday =
+        transactionDateUtil.getCurrentDateForFineract(clientDateFormat, locale);
+
+    sanitizedJson.addProperty(SelfServiceApiConstants.submittedOnDateParamName, tenantToday);
+    if (isActive) {
+      sanitizedJson.addProperty(SelfServiceApiConstants.activationDateParamName, tenantToday);
+    }
+
+    log.info(
+        "Self-enrollment client payload dates forced to tenant date='{}' (format='{}', locale='{}',"
+            + " legalFormId={}, isEntity={})",
+        tenantToday,
+        clientDateFormat,
+        locale,
+        legalFormId,
+        isEntity);
 
     return sanitizedJson;
   }
 
   private void copyIfPresent(
       JsonObject source, JsonObject target, String targetKey, String sourceKey) {
-    if (source.has(sourceKey)) {
-      target.add(targetKey, source.get(sourceKey));
-    }
+    if (source.has(sourceKey)) target.add(targetKey, source.get(sourceKey));
   }
 
   private void copyFirstPresent(
@@ -1125,10 +1457,32 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
     }
   }
 
-  private String stringValueOrDefault(JsonObject json, String key, String defaultValue) {
-    if (json.has(key) && !json.get(key).isJsonNull()) {
-      return json.get(key).getAsString();
+  /**
+   * Returns the first non-blank string value among the given keys on {@code json}, or null if none
+   * are present / blank. Used to resolve entity {@code fullname} from several aliases.
+   */
+  private String firstNonBlankString(JsonObject json, String... keys) {
+    if (json == null || keys == null) {
+      return null;
     }
+    for (String key : keys) {
+      if (!json.has(key) || json.get(key).isJsonNull()) {
+        continue;
+      }
+      try {
+        String value = json.get(key).getAsString();
+        if (StringUtils.isNotBlank(value)) {
+          return value.trim();
+        }
+      } catch (Exception e) {
+        log.debug("firstNonBlankString: key={} not a string: {}", key, e.getMessage());
+      }
+    }
+    return null;
+  }
+
+  private String stringValueOrDefault(JsonObject json, String key, String defaultValue) {
+    if (json.has(key) && !json.get(key).isJsonNull()) return json.get(key).getAsString();
     return defaultValue;
   }
 
@@ -1150,16 +1504,13 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
           .value(externalToken)
           .notBlank()
           .notExceedingLengthOf(100);
-      if (!dataValidationErrors.isEmpty()) {
-        return null;
-      }
+      if (!dataValidationErrors.isEmpty()) return null;
       SelfServiceRegistration request =
           this.selfServiceRegistrationRepository.getRequestByExternalAuthorizationToken(
               externalToken, SelfServiceRequestType.REGISTRATION);
       validateRequestState(request, externalToken);
       return request;
     }
-
     Long id =
         this.fromApiJsonHelper.extractLongNamed(
             SelfServiceApiConstants.requestIdParamName, element);
@@ -1179,10 +1530,7 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
         .notBlank()
         .notNull()
         .notExceedingLengthOf(100);
-    if (!dataValidationErrors.isEmpty()) {
-      return null;
-    }
-
+    if (!dataValidationErrors.isEmpty()) return null;
     SelfServiceRegistration request =
         this.selfServiceRegistrationRepository.getRequestByIdAndAuthenticationToken(
             id, authenticationToken, SelfServiceRequestType.REGISTRATION);
@@ -1191,30 +1539,27 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
   }
 
   private void validateRequestState(SelfServiceRegistration request, String externalToken) {
-    if (request == null) {
-      throw new SelfServiceRegistrationNotFoundException(externalToken);
-    }
-    if (request.isConsumed() || request.isExpired(DateUtils.getLocalDateTimeOfSystem())) {
+    if (request == null) throw new SelfServiceRegistrationNotFoundException(externalToken);
+    if (request.isConsumed()
+        || request.isExpired(transactionDateUtil.getCurrentTenantLocalDateTime()))
       throw new PlatformDataIntegrityException(
           "error.msg.self.service.request.token.invalid",
           "The supplied self-service token is expired or already used.",
           SelfServiceApiConstants.externalAuthenticationTokenParamName,
           externalToken);
-    }
   }
 
   private void validateRequestState(
       SelfServiceRegistration request, Long requestId, String authenticationToken) {
-    if (request == null) {
+    if (request == null)
       throw new SelfServiceRegistrationNotFoundException(requestId, authenticationToken);
-    }
-    if (request.isConsumed() || request.isExpired(DateUtils.getLocalDateTimeOfSystem())) {
+    if (request.isConsumed()
+        || request.isExpired(transactionDateUtil.getCurrentTenantLocalDateTime()))
       throw new PlatformDataIntegrityException(
           "error.msg.self.service.request.token.invalid",
           "The supplied self-service token is expired or already used.",
           SelfServiceApiConstants.authenticationTokenParamName,
           authenticationToken);
-    }
   }
 
   private String encodePassword(String rawPassword) {
@@ -1225,12 +1570,222 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
   private boolean isEmailMode(SelfServiceRegistration request) {
     boolean hasEmail = StringUtils.isNotBlank(request.getEmail());
     boolean hasMobile = StringUtils.isNotBlank(request.getMobileNumber());
-
     if (hasEmail && !hasMobile) return true;
     if (hasMobile && !hasEmail) return false;
-
     String pref =
         env.getProperty("fineract.selfservice.notification.login.delivery-preference", "email");
     return "email".equalsIgnoreCase(pref);
+  }
+
+  private void createClientIdentifierFromEnrollment(Long clientId, JsonObject originalJson) {
+    if (clientId == null || originalJson == null) {
+      return;
+    }
+
+    String documentKey = resolveDocumentKey(originalJson);
+    if (StringUtils.isBlank(documentKey)) {
+      log.debug(
+          "Self-enrollment: skipping client identifier (clientId={}): no documentKey/externalID",
+          clientId);
+      return;
+    }
+
+    Long documentTypeId =
+        extractLong(originalJson, SelfServiceApiConstants.documentTypeIdParamName);
+
+    if (documentTypeId == null || !isValidDocumentTypeId(documentTypeId)) {
+      Long resolved = resolveDefaultDocumentTypeId();
+      if (resolved != null) {
+        log.info(
+            "Self-enrollment: documentTypeId missing/invalid, using resolved Customer Identifier"
+                + " id={}",
+            resolved);
+        documentTypeId = resolved;
+      } else {
+        log.warn(
+            "Self-enrollment: no active Customer Identifier code value found for tenant – "
+                + "skipping client identifier for clientId={}, documentKey={}",
+            clientId,
+            documentKey);
+        return;
+      }
+    }
+
+    tryAddClientIdentifier(clientId, documentTypeId, documentKey);
+  }
+
+  private boolean tryAddClientIdentifier(Long clientId, Long documentTypeId, String documentKey) {
+    if (!isValidDocumentTypeId(documentTypeId)) {
+      log.warn(
+          "Self-enrollment: documentTypeId={} is not a valid active code value – skipping",
+          documentTypeId);
+      return false;
+    }
+
+    try {
+      ClientIdentifierCreateRequest request =
+          ClientIdentifierCreateRequest.builder()
+              .clientId(clientId)
+              .documentTypeId(documentTypeId)
+              .documentKey(documentKey)
+              .status("Active")
+              .description("")
+              .build();
+
+      ClientIdentifierCreateCommand command = new ClientIdentifierCreateCommand();
+      command.setPayload(request);
+
+      ClientIdentifierCreateResponse response =
+          (ClientIdentifierCreateResponse) commandDispatcher.dispatch(command).get();
+
+      log.info(
+          "Self-enrollment: client identifier created clientId={}, documentTypeId={},"
+              + " documentKey={}, resourceId={}",
+          clientId,
+          documentTypeId,
+          documentKey,
+          response != null ? response.getResourceId() : null);
+      return true;
+    } catch (Exception e) {
+      log.error(
+          "Self-enrollment: failed to create client identifier for clientId={}, documentTypeId={},"
+              + " documentKey={}",
+          clientId,
+          documentTypeId,
+          documentKey,
+          e);
+      return false;
+    }
+  }
+
+  private Long resolveDefaultDocumentTypeId() {
+    try {
+      Long id =
+          jdbcTemplate.queryForObject(
+              """
+              SELECT cv.id
+              FROM m_code_value cv
+              INNER JOIN m_code c ON c.id = cv.code_id
+              WHERE c.code_name = ?
+                AND cv.is_active = true
+              ORDER BY cv.order_position ASC, cv.id ASC
+              LIMIT 1
+              """,
+              Long.class,
+              CUSTOMER_IDENTIFIER_CODE_NAME);
+      return id;
+    } catch (EmptyResultDataAccessException e) {
+      if (isValidDocumentTypeId(FALLBACK_DOCUMENT_TYPE_ID)) {
+        return FALLBACK_DOCUMENT_TYPE_ID;
+      }
+      return null;
+    } catch (Exception e) {
+      log.warn(
+          "Self-enrollment: could not resolve Customer Identifier code value (non-fatal): {}",
+          e.getMessage());
+      return null;
+    }
+  }
+
+  private boolean isValidDocumentTypeId(Long documentTypeId) {
+    if (documentTypeId == null || documentTypeId <= 0) {
+      return false;
+    }
+    try {
+      Integer count =
+          jdbcTemplate.queryForObject(
+              """
+              SELECT COUNT(1)
+              FROM m_code_value cv
+              INNER JOIN m_code c ON c.id = cv.code_id
+              WHERE cv.id = ?
+                AND c.code_name = ?
+                AND cv.is_active = true
+              """,
+              Integer.class,
+              documentTypeId,
+              CUSTOMER_IDENTIFIER_CODE_NAME);
+      return count != null && count > 0;
+    } catch (Exception e) {
+      log.warn(
+          "Self-enrollment: documentTypeId validity check failed for id={}: {}",
+          documentTypeId,
+          e.getMessage());
+      return false;
+    }
+  }
+
+  private String resolveDocumentKey(JsonObject originalJson) {
+    String explicitKey =
+        stringValueOrDefault(originalJson, SelfServiceApiConstants.documentKeyParamName, null);
+    if (StringUtils.isNotBlank(explicitKey)) {
+      return explicitKey.trim();
+    }
+    String externalId =
+        stringValueOrDefault(originalJson, SelfServiceApiConstants.externalIdParamName, null);
+    if (StringUtils.isBlank(externalId)) {
+      externalId =
+          stringValueOrDefault(originalJson, SelfServiceApiConstants.externalIDParamName, null);
+    }
+    return StringUtils.isNotBlank(externalId) ? externalId.trim() : null;
+  }
+
+  private Long extractLong(JsonObject json, String key) {
+    if (json == null || !json.has(key) || json.get(key).isJsonNull()) {
+      return null;
+    }
+    try {
+      if (json.get(key).isJsonPrimitive() && json.get(key).getAsJsonPrimitive().isNumber()) {
+        return json.get(key).getAsLong();
+      }
+      String asString = json.get(key).getAsString();
+      if (StringUtils.isBlank(asString)) {
+        return null;
+      }
+      return Long.valueOf(asString.trim());
+    } catch (Exception e) {
+      log.warn("Could not parse long for key '{}': {}", key, e.getMessage());
+      return null;
+    }
+  }
+
+  private void initOnboardingThroughPassword(Long appUserId) {
+    if (appUserId == null || onboardingStepService == null) {
+      return;
+    }
+    try {
+      onboardingStepService.initializeSteps(appUserId);
+      onboardingStepService.completeStepsUpTo(appUserId, ONBOARDING_UP_TO_PASSWORD);
+      log.info(
+          "Onboarding: steps through {} marked for userId={}",
+          ONBOARDING_UP_TO_PASSWORD,
+          appUserId);
+    } catch (Exception e) {
+      log.warn(
+          "Onboarding: failed to init/complete steps through {} for userId={} (non-fatal)",
+          ONBOARDING_UP_TO_PASSWORD,
+          appUserId,
+          e);
+    }
+  }
+
+  private void initOnboardingThroughConfirmation(Long appUserId) {
+    if (appUserId == null || onboardingStepService == null) {
+      return;
+    }
+    try {
+      onboardingStepService.initializeSteps(appUserId);
+      onboardingStepService.completeStepsUpTo(appUserId, ONBOARDING_UP_TO_CONFIRMATION);
+      log.info(
+          "Onboarding: steps through {} marked for userId={}",
+          ONBOARDING_UP_TO_CONFIRMATION,
+          appUserId);
+    } catch (Exception e) {
+      log.warn(
+          "Onboarding: failed to complete steps through {} for userId={} (non-fatal)",
+          ONBOARDING_UP_TO_CONFIRMATION,
+          appUserId,
+          e);
+    }
   }
 }

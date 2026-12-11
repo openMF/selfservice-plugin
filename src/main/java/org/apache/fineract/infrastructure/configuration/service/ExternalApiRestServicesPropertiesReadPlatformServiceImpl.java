@@ -1,16 +1,8 @@
 /**
- * Licensed to the Apache Software Foundation (ASF) under one or more contributor license
- * agreements. See the NOTICE file distributed with this work for additional information regarding
- * copyright ownership. The ASF licenses this file to you under the Apache License, Version 2.0 (the
- * "License"); you may not use this file except in compliance with the License. You may obtain a
- * copy of the License at
+ * Copyright since 2026 Mifos Initiative
  *
- * <p>http://www.apache.org/licenses/LICENSE-2.0
- *
- * <p>Unless required by applicable law or agreed to in writing, software distributed under the
- * License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either
- * express or implied. See the License for the specific language governing permissions and
- * limitations under the License.
+ * <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
+ * of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
  */
 package org.apache.fineract.infrastructure.configuration.service;
 
@@ -49,25 +41,26 @@ public class ExternalApiRestServicesPropertiesReadPlatformServiceImpl
       String headerValue = null;
       String httpMethod = null;
       String parameterName = null;
-      Boolean isEnabled = null;
+      boolean isEnabled = false;
       while (rs.next()) {
-        if (rs.getString("name")
-            .equalsIgnoreCase(ExternalApiRestServicesConstants.NATIONAL_ID_HOST)) {
+        final String name = rs.getString("name");
+        if (name == null) {
+          continue;
+        }
+        if (name.equalsIgnoreCase(ExternalApiRestServicesConstants.NATIONAL_ID_HOST)) {
           host = rs.getString("value");
-        } else if (rs.getString("name")
-            .equalsIgnoreCase(ExternalApiRestServicesConstants.NATIONAL_ID_HEADER)) {
+        } else if (name.equalsIgnoreCase(ExternalApiRestServicesConstants.NATIONAL_ID_HEADER)) {
           header = rs.getString("value");
-        } else if (rs.getString("name")
-            .equalsIgnoreCase(ExternalApiRestServicesConstants.NATIONAL_ID_HEADER_VALUE)) {
+        } else if (name.equalsIgnoreCase(
+            ExternalApiRestServicesConstants.NATIONAL_ID_HEADER_VALUE)) {
           headerValue = rs.getString("value");
-        } else if (rs.getString("name")
-            .equalsIgnoreCase(ExternalApiRestServicesConstants.NATIONAL_ID_HTTP_METHOD)) {
+        } else if (name.equalsIgnoreCase(
+            ExternalApiRestServicesConstants.NATIONAL_ID_HTTP_METHOD)) {
           httpMethod = rs.getString("value");
-        } else if (rs.getString("name")
-            .equalsIgnoreCase(ExternalApiRestServicesConstants.NATIONAL_ID_PARAMETER_NAME)) {
+        } else if (name.equalsIgnoreCase(
+            ExternalApiRestServicesConstants.NATIONAL_ID_PARAMETER_NAME)) {
           parameterName = rs.getString("value");
-        } else if (rs.getString("name")
-            .equalsIgnoreCase(ExternalApiRestServicesConstants.NATIONAL_ID_IS_ENABLED)) {
+        } else if (name.equalsIgnoreCase(ExternalApiRestServicesConstants.NATIONAL_ID_IS_ENABLED)) {
           isEnabled = rs.getBoolean("value");
         }
       }
@@ -91,34 +84,37 @@ public class ExternalApiRestServicesPropertiesReadPlatformServiceImpl
       String header = null;
       String headerValue = null;
       String httpMethod = null;
-      Boolean isEmail = null;
-      Boolean isSms = null;
-      Boolean isWhatsapp = null;
-      Boolean isEnabled = null;
+      boolean isEmail = false;
+      boolean isSms = false;
+      boolean isInApp = false;
+      boolean isWhatsapp = false;
+      boolean isEnabled = false;
       while (rs.next()) {
-        if (rs.getString("name")
-            .equalsIgnoreCase(ExternalApiRestServicesConstants.NOTIFICATION_HOST)) {
+        final String name = rs.getString("name");
+        if (name == null) {
+          continue;
+        }
+        if (name.equalsIgnoreCase(ExternalApiRestServicesConstants.NOTIFICATION_HOST)) {
           host = rs.getString("value");
-        } else if (rs.getString("name")
-            .equalsIgnoreCase(ExternalApiRestServicesConstants.NOTIFICATION_HEADER)) {
+        } else if (name.equalsIgnoreCase(ExternalApiRestServicesConstants.NOTIFICATION_HEADER)) {
           header = rs.getString("value");
-        } else if (rs.getString("name")
-            .equalsIgnoreCase(ExternalApiRestServicesConstants.NOTIFICATION_HEADER_VALUE)) {
+        } else if (name.equalsIgnoreCase(
+            ExternalApiRestServicesConstants.NOTIFICATION_HEADER_VALUE)) {
           headerValue = rs.getString("value");
-        } else if (rs.getString("name")
-            .equalsIgnoreCase(ExternalApiRestServicesConstants.NOTIFICATION_HTTP_METHOD)) {
+        } else if (name.equalsIgnoreCase(
+            ExternalApiRestServicesConstants.NOTIFICATION_HTTP_METHOD)) {
           httpMethod = rs.getString("value");
-        } else if (rs.getString("name")
-            .equalsIgnoreCase(ExternalApiRestServicesConstants.NOTIFICATION_IS_EMAIL)) {
+        } else if (name.equalsIgnoreCase(ExternalApiRestServicesConstants.NOTIFICATION_IS_EMAIL)) {
           isEmail = rs.getBoolean("value");
-        } else if (rs.getString("name")
-            .equalsIgnoreCase(ExternalApiRestServicesConstants.NOTIFICATION_IS_SMS)) {
+        } else if (name.equalsIgnoreCase(ExternalApiRestServicesConstants.NOTIFICATION_IS_SMS)) {
           isSms = rs.getBoolean("value");
-        } else if (rs.getString("name")
-            .equalsIgnoreCase(ExternalApiRestServicesConstants.NOTIFICATION_IS_WHATSAPP)) {
+        } else if (name.equalsIgnoreCase(ExternalApiRestServicesConstants.NOTIFICATION_IS_IN_APP)) {
+          isInApp = rs.getBoolean("value");
+        } else if (name.equalsIgnoreCase(
+            ExternalApiRestServicesConstants.NOTIFICATION_IS_WHATSAPP)) {
           isWhatsapp = rs.getBoolean("value");
-        } else if (rs.getString("name")
-            .equalsIgnoreCase(ExternalApiRestServicesConstants.NATIONAL_ID_IS_ENABLED)) {
+        } else if (name.equalsIgnoreCase(
+            ExternalApiRestServicesConstants.NOTIFICATION_IS_ENABLED)) {
           isEnabled = rs.getBoolean("value");
         }
       }
@@ -129,6 +125,7 @@ public class ExternalApiRestServicesPropertiesReadPlatformServiceImpl
           .setHttpMethod(httpMethod)
           .setEmail(isEmail)
           .setSms(isSms)
+          .setInApp(isInApp)
           .setWhatsapp(isWhatsapp)
           .setEnabled(isEnabled);
     }
@@ -164,7 +161,8 @@ public class ExternalApiRestServicesPropertiesReadPlatformServiceImpl
     final ResultSetExtractor<NationalIdCredentialsData> resultSetExtractor =
         new NationalIdCredentialsDataExtractor();
     final String sql =
-        "SELECT esp.name, esp.value FROM c_external_service_properties esp inner join c_external_service es on esp.external_service_id = es.id where es.name = '"
+        "SELECT esp.name, esp.value FROM c_external_service_properties esp inner join"
+            + " c_external_service es on esp.external_service_id = es.id where es.name = '"
             + ExternalApiRestServicesConstants.NATIONAL_ID_SERVICE_NAME
             + "'";
     final NationalIdCredentialsData NationalIdCredentialsData =
@@ -178,7 +176,8 @@ public class ExternalApiRestServicesPropertiesReadPlatformServiceImpl
     final ResultSetExtractor<NotificationCredentialsData> resultSetExtractor =
         new NotificationCredentialsDataExtractor();
     final String sql =
-        "SELECT esp.name, esp.value FROM c_external_service_properties esp inner join c_external_service es on esp.external_service_id = es.id where es.name = '"
+        "SELECT esp.name, esp.value FROM c_external_service_properties esp inner join"
+            + " c_external_service es on esp.external_service_id = es.id where es.name = '"
             + ExternalApiRestServicesConstants.NOTIFICATION_SERVICE_NAME
             + "'";
     final NotificationCredentialsData smtpCredentialsData =
@@ -203,7 +202,8 @@ public class ExternalApiRestServicesPropertiesReadPlatformServiceImpl
     }
     final ExternalServiceMapper mapper = new ExternalServiceMapper();
     final String sql =
-        "SELECT esp.name, esp.value FROM c_external_service_properties esp inner join c_external_service es on esp.external_service_id = es.id where es.name = '"
+        "SELECT esp.name, esp.value FROM c_external_service_properties esp inner join"
+            + " c_external_service es on esp.external_service_id = es.id where es.name = '"
             + serviceNameToUse
             + "'";
     return this.jdbcTemplate.query(sql, mapper); // NOSONAR

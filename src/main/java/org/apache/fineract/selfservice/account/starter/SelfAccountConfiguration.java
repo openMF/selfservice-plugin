@@ -14,16 +14,22 @@
  */
 package org.apache.fineract.selfservice.account.starter;
 
+import org.apache.fineract.portfolio.loanaccount.domain.LoanRepository;
 import org.apache.fineract.portfolio.loanaccount.domain.LoanRepositoryWrapper;
+import org.apache.fineract.portfolio.savings.domain.SavingsAccountRepository;
 import org.apache.fineract.portfolio.savings.domain.SavingsAccountRepositoryWrapper;
 import org.apache.fineract.selfservice.account.data.SelfBeneficiariesTPTDataValidator;
 import org.apache.fineract.selfservice.account.domain.SelfBeneficiariesTPTRepository;
+import org.apache.fineract.selfservice.account.domain.SelfServiceSameBankTransferAuditRepository;
+import org.apache.fineract.selfservice.account.service.PinExternalTransferService;
 import org.apache.fineract.selfservice.account.service.SelfAccountTransferReadService;
 import org.apache.fineract.selfservice.account.service.SelfAccountTransferReadServiceImpl;
 import org.apache.fineract.selfservice.account.service.SelfBeneficiariesTPTReadPlatformService;
 import org.apache.fineract.selfservice.account.service.SelfBeneficiariesTPTReadPlatformServiceImpl;
 import org.apache.fineract.selfservice.account.service.SelfBeneficiariesTPTWritePlatformService;
 import org.apache.fineract.selfservice.account.service.SelfBeneficiariesTPTWritePlatformServiceImpl;
+import org.apache.fineract.selfservice.account.service.SinpeExternalApiClient;
+import org.apache.fineract.selfservice.security.guard.SelfServiceOwnershipGuard;
 import org.apache.fineract.selfservice.security.service.PlatformSelfServiceSecurityContext;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.context.annotation.Bean;
@@ -35,8 +41,22 @@ public class SelfAccountConfiguration {
 
   @Bean
   @ConditionalOnMissingBean(SelfAccountTransferReadService.class)
-  public SelfAccountTransferReadService selfAccountTransferReadService(JdbcTemplate jdbcTemplate) {
-    return new SelfAccountTransferReadServiceImpl(jdbcTemplate);
+  public SelfAccountTransferReadService selfAccountTransferReadService(
+      JdbcTemplate jdbcTemplate,
+      PlatformSelfServiceSecurityContext context,
+      SavingsAccountRepositoryWrapper savingsAccountRepositoryWrapper,
+      SelfServiceSameBankTransferAuditRepository sameBankTransferAuditRepository,
+      PinExternalTransferService pinExternalTransferService,
+      SinpeExternalApiClient sinpeExternalApiClient,
+      SelfServiceOwnershipGuard ownershipGuard) {
+    return new SelfAccountTransferReadServiceImpl(
+        jdbcTemplate,
+        context,
+        savingsAccountRepositoryWrapper,
+        sameBankTransferAuditRepository,
+        pinExternalTransferService,
+        sinpeExternalApiClient,
+        ownershipGuard);
   }
 
   @Bean
@@ -53,8 +73,17 @@ public class SelfAccountConfiguration {
       SelfBeneficiariesTPTRepository repository,
       SelfBeneficiariesTPTDataValidator validator,
       LoanRepositoryWrapper loanRepositoryWrapper,
-      SavingsAccountRepositoryWrapper savingRepositoryWrapper) {
+      SavingsAccountRepositoryWrapper savingRepositoryWrapper,
+      LoanRepository loanRepository,
+      SavingsAccountRepository savingsAccountRepository) {
+
     return new SelfBeneficiariesTPTWritePlatformServiceImpl(
-        context, repository, validator, loanRepositoryWrapper, savingRepositoryWrapper);
+        context,
+        repository,
+        validator,
+        loanRepositoryWrapper,
+        savingRepositoryWrapper,
+        loanRepository,
+        savingsAccountRepository);
   }
 }

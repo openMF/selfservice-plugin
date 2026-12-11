@@ -14,7 +14,6 @@
  */
 package org.apache.fineract.selfservice.security.api;
 
-import com.google.gson.reflect.TypeToken;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -23,20 +22,21 @@ import io.swagger.v3.oas.annotations.parameters.RequestBody;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.ws.rs.PUT;
 import jakarta.ws.rs.Path;
-import java.lang.reflect.Type;
-import java.util.Arrays;
-import java.util.HashSet;
-import java.util.Map;
-import java.util.Set;
+import jakarta.ws.rs.core.Context;
 import lombok.RequiredArgsConstructor;
-import org.apache.commons.lang3.StringUtils;
-import org.apache.fineract.infrastructure.core.exception.InvalidJsonException;
-import org.apache.fineract.infrastructure.core.serialization.FromJsonHelper;
+import org.apache.fineract.selfservice.activity.domain.ActivityOutcome;
+import org.apache.fineract.selfservice.activity.domain.ActivityType;
+import org.apache.fineract.selfservice.activity.service.ActivityLogService;
 import org.apache.fineract.selfservice.security.service.PlatformSelfServiceSecurityContext;
+import org.apache.fineract.selfservice.security.service.SelfUserPasswordChangeService;
+import org.apache.fineract.selfservice.stepup.domain.StepUpAction;
+import org.apache.fineract.selfservice.stepup.service.StepUpGuard;
+import org.apache.fineract.selfservice.stepup.service.StepUpPayloadHasher;
+import org.apache.fineract.selfservice.stepup.service.StepUpSettingsProvider;
 import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUser;
-import org.apache.fineract.useradministration.api.UsersApiResource;
 import org.springframework.stereotype.Component;
 
 @Path("/v1/self/user")
@@ -45,17 +45,18 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 public class SelfUserApiResource {
 
-  private final UsersApiResource usersApiResource;
   private final PlatformSelfServiceSecurityContext context;
-  private final FromJsonHelper fromApiJsonHelper;
-  private static final Set<String> SUPPORTED_PARAMETERS =
-      new HashSet<>(Arrays.asList("password", "repeatPassword"));
+  private final SelfUserPasswordChangeService passwordChangeService;
+  private final StepUpGuard stepUpGuard;
+  private final StepUpSettingsProvider stepUpSettingsProvider;
+  private final ActivityLogService activityLogService;
 
   @PUT
   @Operation(
       summary = "Update User",
       description =
-          "This API can be used by Self Service user to update their own user information. Currently, \"password\" and \"repeatPassword\" are the only parameters accepted.")
+          "This API can be used by Self Service user to update their own user information."
+              + " Currently, \"password\" and \"repeatPassword\" are the only parameters accepted.")
   @RequestBody(
       required = true,
       content =
@@ -71,16 +72,32 @@ public class SelfUserApiResource {
                 schema =
                     @Schema(implementation = SelfUserApiResourceSwagger.PutSelfUserResponse.class)))
   })
-  public String update(@Parameter(hidden = true) final String apiRequestBodyAsJson) {
-    if (StringUtils.isBlank(apiRequestBodyAsJson)) {
-      throw new InvalidJsonException();
-    }
-
-    final Type typeOfMap = new TypeToken<Map<String, Object>>() {}.getType();
-    this.fromApiJsonHelper.checkForUnsupportedParameters(
-        typeOfMap, apiRequestBodyAsJson, SUPPORTED_PARAMETERS);
-
+  public String update(
+      @Parameter(hidden = true) final String apiRequestBodyAsJson,
+      @Context final HttpServletRequest httpRequest) {
     final AppSelfServiceUser appUser = this.context.authenticatedSelfServiceUser();
-    return this.usersApiResource.update(appUser.getId(), apiRequestBodyAsJson);
+
+    // A malformed request must not use up a one-time step-up token.
+    this.passwordChangeService.validateRequest(apiRequestBodyAsJson);
+
+    // MX-488: a password change needs a fresh step-up verification when the tenant enabled it.
+    // The token is bound to the action only: the password is never hashed, stored or logged.
+    this.stepUpGuard.requireIfProtected(
+        StepUpAction.CHANGE_PASSWORD,
+        httpRequest,
+        () -> StepUpPayloadHasher.hash(StepUpAction.CHANGE_PASSWORD, java.util.Map.of()));
+
+    // US-E01-03: the password change forces a re-login. Read the setting strictly: a failed read
+    // must not silently skip the revocation. The revocation itself runs inside changePassword()'s
+    // transaction, so the new hash and the token deletion commit together and no refresh can mint
+    // a session in between.
+    final boolean invalidateSessions =
+        this.stepUpSettingsProvider.currentStrict().invalidateSessionsOnPasswordChange();
+    final String response =
+        this.passwordChangeService.changePassword(
+            appUser, apiRequestBodyAsJson, invalidateSessions);
+    this.activityLogService.record(
+        ActivityType.PASSWORD_CHANGED, ActivityOutcome.SUCCESS, appUser.getId(), null, null);
+    return response;
   }
 }

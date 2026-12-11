@@ -1,16 +1,8 @@
 /**
- * Licensed to the Apache Software Foundation (ASF) under one or more contributor license
- * agreements. See the NOTICE file distributed with this work for additional information regarding
- * copyright ownership. The ASF licenses this file to you under the Apache License, Version 2.0 (the
- * "License"); you may not use this file except in compliance with the License. You may obtain a
- * copy of the License at
+ * Copyright since 2026 Mifos Initiative
  *
- * <p>http://www.apache.org/licenses/LICENSE-2.0
- *
- * <p>Unless required by applicable law or agreed to in writing, software distributed under the
- * License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either
- * express or implied. See the License for the specific language governing permissions and
- * limitations under the License.
+ * <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
+ * of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
  */
 package org.apache.fineract.infrastructure.core.service;
 
@@ -98,7 +90,8 @@ public class SelfServicePluginEmailService implements PlatformEmailService {
             + "password: "
             + unencodedPassword
             + "\n"
-            + "You must change this password upon first log in using Uppercase, Lowercase, number and character.\n"
+            + "You must change this password upon first log in using Uppercase, Lowercase, number"
+            + " and character.\n"
             + "Thank you and welcome to the organisation.";
 
     final EmailDetail emailDetail = new EmailDetail(subject, body, address, contactName);
@@ -137,6 +130,26 @@ public class SelfServicePluginEmailService implements PlatformEmailService {
     } catch (Exception e) {
       throw new PlatformEmailSendException(e);
     }
+  }
+
+  @Override
+  public void sendForgotPasswordEmail(
+      String organisationName,
+      String contactName,
+      String address,
+      String username,
+      String temporaryPassword) {
+    // Reuse the same SMTP path as sendToUserAccount; adjust subject/body for password reset
+    final String subject = organisationName + " - Password Reset";
+    final String body =
+        "Hello "
+            + contactName
+            + ",\n\nYour temporary password is: "
+            + temporaryPassword
+            + "\nUsername: "
+            + username
+            + "\n\nPlease change it after login.";
+    sendDefinedEmail(new EmailDetail(subject, body, address, contactName));
   }
 
   /**
@@ -203,9 +216,10 @@ public class SelfServicePluginEmailService implements PlatformEmailService {
 
     if (StringUtils.isBlank(host) || StringUtils.isBlank(fromEmail)) {
       throw new SmtpConfigurationUnavailableException(
-          "SMTP configuration unavailable: the Fineract core table 'c_external_service_properties' "
-              + "does not exist and the required Spring properties 'fineract.selfservice.smtp.host' and "
-              + "'fineract.selfservice.smtp.from-email' are not configured.",
+          "SMTP configuration unavailable: the Fineract core table 'c_external_service_properties'"
+              + " does not exist and the required Spring properties"
+              + " 'fineract.selfservice.smtp.host' and 'fineract.selfservice.smtp.from-email' are"
+              + " not configured.",
           originalCause);
     }
 

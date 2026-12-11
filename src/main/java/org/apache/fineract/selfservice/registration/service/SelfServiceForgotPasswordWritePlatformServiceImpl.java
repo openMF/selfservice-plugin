@@ -1,474 +1,310 @@
 /**
- * Licensed to the Apache Software Foundation (ASF) under one or more contributor license
- * agreements. See the NOTICE file distributed with this work for additional information regarding
- * copyright ownership. The ASF licenses this file to you under the Apache License, Version 2.0 (the
- * "License"); you may not use this file except in compliance with the License. You may obtain a
- * copy of the License at
+ * Copyright since 2026 Mifos Initiative
  *
- * <p>http://www.apache.org/licenses/LICENSE-2.0
- *
- * <p>Unless required by applicable law or agreed to in writing, software distributed under the
- * License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either
- * express or implied. See the License for the specific language governing permissions and
- * limitations under the License.
+ * <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
+ * of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
  */
 package org.apache.fineract.selfservice.registration.service;
 
-import com.google.gson.Gson;
-import com.google.gson.JsonElement;
-import com.google.gson.reflect.TypeToken;
-import java.lang.reflect.Type;
+import java.time.Duration;
 import java.time.LocalDateTime;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Collection;
-import java.util.List;
-import java.util.Locale;
+import java.util.HashMap;
 import java.util.Map;
+import java.util.Objects;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
-import org.apache.fineract.infrastructure.campaigns.sms.data.SmsProviderData;
-import org.apache.fineract.infrastructure.campaigns.sms.domain.SmsCampaign;
-import org.apache.fineract.infrastructure.campaigns.sms.service.SmsCampaignDropdownReadPlatformService;
-import org.apache.fineract.infrastructure.core.data.ApiParameterError;
 import org.apache.fineract.infrastructure.core.data.CommandProcessingResult;
 import org.apache.fineract.infrastructure.core.data.CommandProcessingResultBuilder;
-import org.apache.fineract.infrastructure.core.data.DataValidatorBuilder;
-import org.apache.fineract.infrastructure.core.domain.EmailDetail;
-import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidationException;
-import org.apache.fineract.infrastructure.core.exception.PlatformDataIntegrityException;
-import org.apache.fineract.infrastructure.core.serialization.FromJsonHelper;
-import org.apache.fineract.infrastructure.core.service.DateUtils;
-import org.apache.fineract.infrastructure.core.service.SelfServicePluginEmailService;
+import org.apache.fineract.infrastructure.core.util.TransactionDateUtil;
 import org.apache.fineract.infrastructure.security.service.PlatformPasswordEncoder;
-import org.apache.fineract.infrastructure.sms.domain.SmsMessage;
-import org.apache.fineract.infrastructure.sms.domain.SmsMessageRepository;
-import org.apache.fineract.infrastructure.sms.domain.SmsMessageStatusType;
-import org.apache.fineract.infrastructure.sms.scheduler.SmsMessageScheduledJobService;
-import org.apache.fineract.organisation.staff.domain.Staff;
 import org.apache.fineract.portfolio.client.domain.Client;
-import org.apache.fineract.portfolio.client.domain.ClientRepositoryWrapper;
-import org.apache.fineract.portfolio.group.domain.Group;
-import org.apache.fineract.selfservice.registration.SelfServiceApiConstants;
+import org.apache.fineract.selfservice.notification.NotificationCooldownCache;
+import org.apache.fineract.selfservice.notification.SelfServiceNotificationEvent;
+import org.apache.fineract.selfservice.notification.util.NotificationDeliveryModeUtil;
+import org.apache.fineract.selfservice.registration.data.SelfServiceForgotPasswordDataValidator;
+import org.apache.fineract.selfservice.registration.data.SelfServiceForgotPasswordDataValidator.RenewPasswordData;
 import org.apache.fineract.selfservice.registration.domain.SelfServiceRegistration;
 import org.apache.fineract.selfservice.registration.domain.SelfServiceRegistrationRepository;
 import org.apache.fineract.selfservice.registration.domain.SelfServiceRequestType;
-import org.apache.fineract.selfservice.registration.exception.SelfServiceRegistrationNotFoundException;
+import org.apache.fineract.selfservice.registration.exception.SelfServicePasswordResetNoContactException;
+import org.apache.fineract.selfservice.registration.exception.SelfServicePasswordResetTokenException;
+import org.apache.fineract.selfservice.registration.exception.SelfServiceUserNotFoundException;
+import org.apache.fineract.selfservice.security.service.SelfServiceAuthenticationTokenService;
+import org.apache.fineract.selfservice.stepup.service.StepUpSettingsProvider;
 import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUser;
 import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUserClientMapping;
-import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUserClientMappingRepository;
 import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUserRepository;
-import org.apache.fineract.selfservice.useradministration.domain.SelfServiceUserDomainService;
-import org.apache.fineract.selfservice.useradministration.service.AppSelfServiceUserReadPlatformService;
-import org.apache.fineract.useradministration.domain.AppUserRepository;
 import org.apache.fineract.useradministration.domain.PasswordValidationPolicy;
 import org.apache.fineract.useradministration.domain.PasswordValidationPolicyRepository;
-import org.apache.fineract.useradministration.domain.RoleRepository;
-import org.springframework.context.MessageSource;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.core.env.Environment;
-import org.springframework.dao.OptimisticLockingFailureException;
-import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.thymeleaf.ITemplateEngine;
-import org.thymeleaf.context.Context;
 
+/**
+ * Self-service forgot-password / renew-password flows.
+ *
+ * <p><b>Date/time policy (multi-tenant):</b> token creation and expiry always use {@link
+ * TransactionDateUtil#getCurrentTenantLocalDateTime()} so that each tenant's configured timezone is
+ * respected.
+ *
+ * <p>All input validation is performed by {@link SelfServiceForgotPasswordDataValidator} and
+ * surfaced via {@code PlatformApiDataValidationException}. Business-rule failures use {@code
+ * AbstractPlatformDomainRuleException} subclasses.
+ */
 @Slf4j
+@Service
 @RequiredArgsConstructor
 public class SelfServiceForgotPasswordWritePlatformServiceImpl
-    implements SelfServiceForgotPassworWritePlatformService {
+    implements SelfServiceForgotPasswordWritePlatformService {
 
-  private final SelfServiceRegistrationRepository selfServiceRegistrationRepository;
-  private final FromJsonHelper fromApiJsonHelper;
-  private final SelfServiceRegistrationReadPlatformService
-      selfServiceRegistrationReadPlatformService;
-  private final ClientRepositoryWrapper clientRepository;
-  private final PasswordValidationPolicyRepository passwordValidationPolicy;
-  private final SelfServiceUserDomainService userDomainService;
-  private final SelfServicePluginEmailService selfServicePluginEmailService;
-  private final SmsMessageRepository smsMessageRepository;
-  private final SmsMessageScheduledJobService smsMessageScheduledJobService;
-  private final SmsCampaignDropdownReadPlatformService smsCampaignDropdownReadPlatformService;
-  private final AppSelfServiceUserReadPlatformService appUserReadPlatformService;
-  private final RoleRepository roleRepository;
-  private final AppSelfServiceUserClientMappingRepository appUserClientMappingRepository;
-  private final JdbcTemplate jdbcTemplate;
-  private final AppUserRepository appUserRepository;
-  private final Environment env;
-  private final PlatformPasswordEncoder platformPasswordEncoder;
+  private final SelfServiceForgotPasswordDataValidator dataValidator;
   private final AppSelfServiceUserRepository appSelfServiceUserRepository;
+  private final SelfServiceRegistrationRepository selfServiceRegistrationRepository;
+  private final PasswordValidationPolicyRepository passwordValidationPolicyRepository;
+  private final PlatformPasswordEncoder platformPasswordEncoder;
   private final SelfServiceAuthorizationTokenService selfServiceAuthorizationTokenService;
-  private final ITemplateEngine registrationTemplateEngine;
-  private final MessageSource registrationMessageSource;
+  private final ApplicationEventPublisher applicationEventPublisher;
+  private final Environment env;
+
+  /** Centralized multi-tenant date/time utility for token expiry and validation. */
+  private final TransactionDateUtil transactionDateUtil;
+
+  private final NotificationDeliveryModeUtil notificationDeliveryModeUtil;
+
+  /** Cache manager to bypass notification rate-limits for critical security alerts. */
+  private final NotificationCooldownCache notificationCooldownCache;
+
+  private final StepUpSettingsProvider stepUpSettingsProvider;
+  private final SelfServiceAuthenticationTokenService authenticationTokenService;
+
+  // -------------------------------------------------------------------------
+  // Request password reset
+  // -------------------------------------------------------------------------
 
   @Override
-  public SelfServiceRegistration createForgotPasswordRequest(String apiRequestBodyAsJson) {
-    Gson gson = new Gson();
-    final Type typeOfMap = new TypeToken<Map<String, Object>>() {}.getType();
-    final List<ApiParameterError> dataValidationErrors = new ArrayList<>();
-    final DataValidatorBuilder baseDataValidator =
-        new DataValidatorBuilder(dataValidationErrors).resource("user");
-    this.fromApiJsonHelper.checkForUnsupportedParameters(
-        typeOfMap,
-        apiRequestBodyAsJson,
-        SelfServiceApiConstants.FORGOT_PASSWORD_REQUEST_DATA_PARAMETERS);
-    JsonElement element = gson.fromJson(apiRequestBodyAsJson, JsonElement.class);
+  @Transactional
+  public SelfServiceRegistration createForgotPasswordRequest(final String apiRequestBodyAsJson) {
 
-    String username =
-        this.fromApiJsonHelper.extractStringNamed(
-            SelfServiceApiConstants.usernameParamName, element);
-    baseDataValidator
-        .reset()
-        .parameter(SelfServiceApiConstants.usernameParamName)
-        .value(username)
-        .notBlank()
-        .notExceedingLengthOf(100);
+    // Fineract-style validation → PlatformApiDataValidationException on failure
+    final String username = dataValidator.validateAndExtractUsername(apiRequestBodyAsJson);
 
-    String externalId = extractExternalId(element);
-    if (externalId != null) {
-      baseDataValidator
-          .reset()
-          .parameter(SelfServiceApiConstants.externalIdParamName)
-          .value(externalId)
-          .notBlank()
-          .notExceedingLengthOf(100);
+    // Multi-tenant: repository query runs against the current tenant's datasource
+    final AppSelfServiceUser user =
+        appSelfServiceUserRepository.findAppSelfServiceUserByName(username);
+    if (user == null) {
+      log.warn("Password reset request rejected: user '{}' not found", username);
+      throw new SelfServiceUserNotFoundException(username);
     }
 
-    String authenticationMode =
-        this.fromApiJsonHelper.extractStringNamed(
-            SelfServiceApiConstants.authenticationModeParamName, element);
-    baseDataValidator
-        .reset()
-        .parameter(SelfServiceApiConstants.authenticationModeParamName)
-        .value(authenticationMode)
-        .notBlank()
-        .isOneOfTheseStringValues(
-            SelfServiceApiConstants.emailModeParamName,
-            SelfServiceApiConstants.mobileModeParamName);
+    final String email = user.getEmail();
+    final String mobileNumber = extractMobileNumber(user);
 
-    if (!dataValidationErrors.isEmpty()) {
-      throw new PlatformApiDataValidationException(dataValidationErrors);
+    if (StringUtils.isBlank(email) && StringUtils.isBlank(mobileNumber)) {
+      log.warn(
+          "Password reset request for user '{}' cannot be processed: no email or mobile number"
+              + " available",
+          username);
+      throw new SelfServicePasswordResetNoContactException(username);
     }
 
-    AppSelfServiceUserClientMapping mapping = resolveUserMapping(username);
-    if (mapping == null) {
-      return null;
-    }
-    Client client = mapping.getClient();
-    AppSelfServiceUser appUser = mapping.getAppUser();
-    if (!matchesExternalId(externalId, client)) {
-      return null;
-    }
+    final String token = selfServiceAuthorizationTokenService.generateToken();
+    // Tenant-aware clock — never LocalDateTime.now() or system DateUtils
+    final LocalDateTime createdAt = transactionDateUtil.getCurrentTenantLocalDateTime();
+    final LocalDateTime expiry = selfServiceAuthorizationTokenService.calculateExpiry(createdAt);
 
-    boolean isEmailAuthenticationMode =
-        SelfServiceApiConstants.emailModeParamName.equalsIgnoreCase(authenticationMode);
-    String email = appUser.getEmail();
-    String mobileNumber = client.getMobileNo();
-    if (isEmailAuthenticationMode && StringUtils.isBlank(email)) {
-      return null;
-    }
-    if (!isEmailAuthenticationMode && StringUtils.isBlank(mobileNumber)) {
-      return null;
-    }
+    final Client client =
+        user.getAppUserClientMappings() != null && !user.getAppUserClientMappings().isEmpty()
+            ? user.getAppUserClientMappings().iterator().next().getClient()
+            : null;
 
-    LocalDateTime createdAt = DateUtils.getLocalDateTimeOfSystem();
-    String token = selfServiceAuthorizationTokenService.generateToken();
-    SelfServiceRegistration request =
+    final SelfServiceRegistration request =
         SelfServiceRegistration.instance(
             client,
-            client.getAccountNumber(),
-            client.getFirstname(),
-            client.getMiddlename(),
-            client.getLastname(),
+            client != null ? client.getAccountNumber() : null,
+            user.getFirstname(),
+            null, // middlename not available on AppSelfServiceUser
+            user.getLastname(),
             mobileNumber,
             email,
             token,
             token,
             username,
-            SelfServiceRegistration.PASSWORD_RESET_SENTINEL,
+            "PASSWORD_RESET",
             SelfServiceRequestType.PASSWORD_RESET,
-            selfServiceAuthorizationTokenService.calculateExpiry(createdAt));
+            expiry,
+            createdAt);
+
     selfServiceRegistrationRepository.saveAndFlush(request);
-    trySendAuthorizationToken(request, isEmailAuthenticationMode);
+
+    final Map<String, Object> contextData = new HashMap<>();
+    contextData.put("authCode", token);
+    // MX-529: tell the user the real lifetime of the code (mifos.self.service.token.expiry.time,
+    // in seconds), rounded up to whole minutes like the step-up messages do.
+    final long expirySeconds = Duration.between(createdAt, expiry).getSeconds();
+    contextData.put("expirationMinutes", (int) Math.max(1, (expirySeconds + 59) / 60));
+    contextData.put("username", username);
+
+    final boolean emailMode =
+        notificationDeliveryModeUtil.determineMode(user.getEmail(), mobileNumber);
+
+    // Release cooldown so the critical reset token is delivered immediately
+    releasePasswordResetRequestedCooldown(user);
+
+    applicationEventPublisher.publishEvent(
+        SelfServiceNotificationEvent.withTenantContext(
+            this,
+            SelfServiceNotificationEvent.Type.PASSWORD_RESET_REQUESTED,
+            user.getId(),
+            user.getFirstname(),
+            user.getLastname(),
+            user.getUsername(),
+            email,
+            mobileNumber,
+            emailMode,
+            null,
+            LocaleContextHolder.getLocale(),
+            contextData));
+
+    log.info(
+        "Password reset token generated for user '{}'. Token will be delivered through enabled"
+            + " channels. createdAt={}, expiresAt={}",
+        username,
+        createdAt,
+        expiry);
+
     return request;
   }
 
-  @Transactional(rollbackFor = Exception.class)
+  // -------------------------------------------------------------------------
+  // Renew password
+  // -------------------------------------------------------------------------
+
   @Override
-  public CommandProcessingResult renewPassword(String apiRequestBodyAsJson) {
-    Gson gson = new Gson();
-    final Type typeOfMap = new TypeToken<Map<String, Object>>() {}.getType();
-    final List<ApiParameterError> dataValidationErrors = new ArrayList<>();
-    final DataValidatorBuilder baseDataValidator =
-        new DataValidatorBuilder(dataValidationErrors).resource("user");
-    this.fromApiJsonHelper.checkForUnsupportedParameters(
-        typeOfMap,
-        apiRequestBodyAsJson,
-        SelfServiceApiConstants.FORGOT_PASSWORD_RENEW_DATA_PARAMETERS);
-    JsonElement element = gson.fromJson(apiRequestBodyAsJson, JsonElement.class);
+  @Transactional
+  public CommandProcessingResult renewPassword(final String apiRequestBodyAsJson) {
 
-    String password =
-        this.fromApiJsonHelper.extractStringNamed(
-            SelfServiceApiConstants.passwordParamName, element);
-    String repeatPassword =
-        this.fromApiJsonHelper.extractStringNamed(
-            SelfServiceApiConstants.repeatPasswordParamName, element);
-    baseDataValidator
-        .reset()
-        .parameter(SelfServiceApiConstants.passwordParamName)
-        .value(password)
-        .notBlank()
-        .notExceedingLengthOf(100);
-    baseDataValidator
-        .reset()
-        .parameter(SelfServiceApiConstants.repeatPasswordParamName)
-        .value(repeatPassword)
-        .notBlank()
-        .notExceedingLengthOf(100);
+    // Fineract-style validation → PlatformApiDataValidationException on failure
+    final RenewPasswordData data = dataValidator.validateForRenew(apiRequestBodyAsJson);
 
-    final PasswordValidationPolicy validationPolicy =
-        this.passwordValidationPolicy.findActivePasswordValidationPolicy();
-    baseDataValidator
-        .reset()
-        .parameter(SelfServiceApiConstants.passwordParamName)
-        .value(password)
-        .matchesRegularExpression(validationPolicy.getRegex(), validationPolicy.getDescription())
-        .notExceedingLengthOf(100);
+    final PasswordValidationPolicy policy =
+        passwordValidationPolicyRepository.findActivePasswordValidationPolicy();
+    dataValidator.validatePasswordAgainstPolicy(data.password(), policy);
 
-    if (password != null && !password.equals(repeatPassword)) {
-      dataValidationErrors.add(
-          ApiParameterError.parameterError(
-              "error.msg.password.confirmation.mismatch",
-              "Password and repeatPassword must match.",
-              SelfServiceApiConstants.repeatPasswordParamName,
-              repeatPassword));
+    final SelfServiceRegistration request =
+        selfServiceRegistrationRepository.getRequestByExternalAuthorizationToken(
+            data.externalAuthenticationToken(), SelfServiceRequestType.PASSWORD_RESET);
+
+    if (request == null) {
+      throw SelfServicePasswordResetTokenException.invalid();
+    }
+    if (request.isConsumed()) {
+      throw SelfServicePasswordResetTokenException.consumed();
+    }
+    if (request.isExpired(transactionDateUtil.getCurrentTenantLocalDateTime())) {
+      throw SelfServicePasswordResetTokenException.expired();
     }
 
-    SelfServiceRegistration request =
-        resolvePasswordResetRequest(element, baseDataValidator, dataValidationErrors);
-    if (!dataValidationErrors.isEmpty()) {
-      throw new PlatformApiDataValidationException(dataValidationErrors);
+    final AppSelfServiceUser userByUsername =
+        appSelfServiceUserRepository.findAppSelfServiceUserByName(request.getUsername());
+    if (userByUsername == null) {
+      // Extremely rare – token exists but user was deleted
+      throw new SelfServiceUserNotFoundException(request.getUsername());
     }
 
-    AppSelfServiceUser appUser =
-        this.appSelfServiceUserRepository.findAppSelfServiceUserByName(request.getUsername());
-    if (appUser == null) {
-      throw new PlatformDataIntegrityException(
-          "error.msg.user.notfound.username",
-          "User with username " + request.getUsername() + " not found.",
-          SelfServiceApiConstants.usernameParamName,
-          request.getUsername());
-    }
+    // Take the same pessimistic user lock as login, refresh and session revocation before the
+    // password hash changes. A login that already verified the old password will then acquire the
+    // lock after this reset and reject the stale credentials instead of issuing new tokens.
+    final AppSelfServiceUser user =
+        appSelfServiceUserRepository
+            .findByIdForUpdate(userByUsername.getId())
+            .orElseThrow(() -> new SelfServiceUserNotFoundException(request.getUsername()));
 
-    appUser.updatePassword(encodePassword(password));
-    appUser.updatePasswordResetRequired(false);
-    appSelfServiceUserRepository.saveAndFlush(appUser);
+    user.updatePassword(data.password());
+    final String encodedPassword = platformPasswordEncoder.encode(user);
+    user.updatePassword(encodedPassword);
+    user.updatePasswordResetRequired(false);
+    appSelfServiceUserRepository.saveAndFlush(user);
+
     request.markConsumed();
+    selfServiceRegistrationRepository.saveAndFlush(request);
+
+    // MX-528: same as PUT /v1/self/user, a reset revokes every session of the user so a stolen
+    // access or refresh token stops working once the password is reset. The strict read fails the
+    // reset when the settings can't be read, instead of silently skipping the revocation.
+    if (stepUpSettingsProvider.currentStrict().invalidateSessionsOnPasswordChange()) {
+      authenticationTokenService.invalidateAllForUser(user.getId());
+    }
+
+    final Map<String, Object> contextData = new HashMap<>();
+    contextData.put("username", user.getUsername());
+
+    final boolean emailMode =
+        notificationDeliveryModeUtil.determineMode(user.getEmail(), extractMobileNumber(user));
+
+    releasePasswordRenewedCooldown(user);
+
+    applicationEventPublisher.publishEvent(
+        SelfServiceNotificationEvent.withTenantContext(
+            this,
+            SelfServiceNotificationEvent.Type.PASSWORD_RENEWED,
+            user.getId(),
+            user.getFirstname(),
+            user.getLastname(),
+            user.getUsername(),
+            user.getEmail(),
+            extractMobileNumber(user),
+            emailMode,
+            null,
+            LocaleContextHolder.getLocale(),
+            contextData));
+
+    log.info("Password successfully renewed for user '{}'", user.getUsername());
+
+    return new CommandProcessingResultBuilder().withEntityId(user.getId()).build();
+  }
+
+  // -------------------------------------------------------------------------
+  // helpers
+  // -------------------------------------------------------------------------
+
+  private void releasePasswordResetRequestedCooldown(final AppSelfServiceUser user) {
     try {
-      selfServiceRegistrationRepository.saveAndFlush(request);
-    } catch (OptimisticLockingFailureException e) {
-      throw new PlatformDataIntegrityException(
-          "error.msg.self.service.request.token.invalid",
-          "The supplied self-service token is expired or already used.",
-          SelfServiceApiConstants.externalAuthenticationTokenParamName);
-    }
-
-    return new CommandProcessingResultBuilder().withEntityId(appUser.getId()).build();
-  }
-
-  private SelfServiceRegistration resolvePasswordResetRequest(
-      JsonElement element,
-      DataValidatorBuilder baseDataValidator,
-      List<ApiParameterError> dataValidationErrors) {
-    String externalToken =
-        this.fromApiJsonHelper.extractStringNamed(
-            SelfServiceApiConstants.externalAuthenticationTokenParamName, element);
-    if (externalToken != null) {
-      baseDataValidator
-          .reset()
-          .parameter(SelfServiceApiConstants.externalAuthenticationTokenParamName)
-          .value(externalToken)
-          .notBlank()
-          .notExceedingLengthOf(100);
-      if (!dataValidationErrors.isEmpty()) {
-        return null;
-      }
-      SelfServiceRegistration request =
-          selfServiceRegistrationRepository.getRequestByExternalAuthorizationToken(
-              externalToken, SelfServiceRequestType.PASSWORD_RESET);
-      validateRequestState(request, externalToken);
-      return request;
-    }
-
-    Long requestId =
-        this.fromApiJsonHelper.extractLongNamed(
-            SelfServiceApiConstants.requestIdParamName, element);
-    String authenticationToken =
-        this.fromApiJsonHelper.extractStringNamed(
-            SelfServiceApiConstants.authenticationTokenParamName, element);
-    baseDataValidator
-        .reset()
-        .parameter(SelfServiceApiConstants.requestIdParamName)
-        .value(requestId)
-        .notNull()
-        .integerGreaterThanZero();
-    baseDataValidator
-        .reset()
-        .parameter(SelfServiceApiConstants.authenticationTokenParamName)
-        .value(authenticationToken)
-        .notBlank()
-        .notNull()
-        .notExceedingLengthOf(100);
-    if (!dataValidationErrors.isEmpty()) {
-      return null;
-    }
-    SelfServiceRegistration request =
-        selfServiceRegistrationRepository.getRequestByIdAndAuthenticationToken(
-            requestId, authenticationToken, SelfServiceRequestType.PASSWORD_RESET);
-    validateRequestState(request, requestId, authenticationToken);
-    return request;
-  }
-
-  private AppSelfServiceUserClientMapping resolveUserMapping(String username) {
-    if (!this.appUserReadPlatformService.isUsernameExist(username)) {
-      return null;
-    }
-    return this.appUserClientMappingRepository.fetchByAppuserUsername(username);
-  }
-
-  private boolean matchesExternalId(String externalId, Client client) {
-    if (externalId == null) {
-      return true;
-    }
-    String clientExternalId =
-        client.getExternalId() == null ? null : client.getExternalId().getValue();
-    return externalId.equals(clientExternalId);
-  }
-
-  private String extractExternalId(JsonElement element) {
-    String externalId =
-        this.fromApiJsonHelper.extractStringNamed(
-            SelfServiceApiConstants.externalIdParamName, element);
-    if (externalId != null) {
-      return externalId;
-    }
-    return this.fromApiJsonHelper.extractStringNamed(
-        SelfServiceApiConstants.externalIDParamName, element);
-  }
-
-  private void validateRequestState(SelfServiceRegistration request, String externalToken) {
-    if (request == null) {
-      throw new SelfServiceRegistrationNotFoundException(externalToken);
-    }
-    if (request.isConsumed() || request.isExpired(DateUtils.getLocalDateTimeOfSystem())) {
-      throw new PlatformDataIntegrityException(
-          "error.msg.self.service.request.token.invalid",
-          "The supplied self-service token is expired or already used.",
-          SelfServiceApiConstants.externalAuthenticationTokenParamName,
-          externalToken);
-    }
-  }
-
-  private void validateRequestState(
-      SelfServiceRegistration request, Long requestId, String authenticationToken) {
-    if (request == null) {
-      throw new SelfServiceRegistrationNotFoundException(requestId, authenticationToken);
-    }
-    if (request.isConsumed() || request.isExpired(DateUtils.getLocalDateTimeOfSystem())) {
-      throw new PlatformDataIntegrityException(
-          "error.msg.self.service.request.token.invalid",
-          "The supplied self-service token is expired or already used.",
-          SelfServiceApiConstants.authenticationTokenParamName,
-          authenticationToken);
-    }
-  }
-
-  private String encodePassword(String rawPassword) {
-    return platformPasswordEncoder.encode(new RawPlatformUser(rawPassword));
-  }
-
-  public void sendAuthorizationToken(
-      SelfServiceRegistration selfServiceRegistration, Boolean isEmailAuthenticationMode) {
-    if (isEmailAuthenticationMode) {
-      sendAuthorizationMail(selfServiceRegistration);
-    } else {
-      sendAuthorizationMessage(selfServiceRegistration);
-    }
-  }
-
-  private void trySendAuthorizationToken(
-      SelfServiceRegistration selfServiceRegistration, boolean isEmailAuthenticationMode) {
-    try {
-      sendAuthorizationToken(selfServiceRegistration, isEmailAuthenticationMode);
-    } catch (RuntimeException e) {
-      log.error(
-          "Failed to deliver self-service {} token for request {}",
-          selfServiceRegistration.getRequestType(),
-          selfServiceRegistration.getId(),
-          e);
-      // Swallowed intentionally: the request is persisted for audit/retry, and the API
-      // must always return 200 to avoid leaking user-existence information.
-    }
-  }
-
-  private void sendAuthorizationMessage(SelfServiceRegistration selfServiceRegistration) {
-    Collection<SmsProviderData> smsProviders =
-        this.smsCampaignDropdownReadPlatformService.retrieveSmsProviders();
-    if (smsProviders.isEmpty()) {
-      throw new PlatformDataIntegrityException(
-          "error.msg.mobile.service.provider.not.available",
-          "Mobile service provider not available.");
-    }
-    Long providerId = new ArrayList<>(smsProviders).get(0).getId();
-    final String message =
-        "Hola  "
-            + selfServiceRegistration.getFirstName()
-            + ","
-            + "\n\nCódigo de Autorización : "
-            + selfServiceRegistration.getExternalAuthorizationToken();
-    String externalId = null;
-    Group group = null;
-    Staff staff = null;
-    SmsCampaign smsCampaign = null;
-    boolean isNotification = false;
-    SmsMessage smsMessage =
-        SmsMessage.instance(
-            externalId,
-            group,
-            selfServiceRegistration.getClient(),
-            staff,
-            SmsMessageStatusType.PENDING,
-            message,
-            selfServiceRegistration.getMobileNumber(),
-            smsCampaign,
-            isNotification);
-    smsMessage = this.smsMessageRepository.save(smsMessage);
-    try {
-      this.smsMessageScheduledJobService.sendTriggeredMessage(
-          new ArrayList<>(Arrays.asList(smsMessage)), providerId);
-      smsMessage.setStatusType(SmsMessageStatusType.SENT.getValue());
-      this.smsMessageRepository.save(smsMessage);
+      final String cacheKey =
+          NotificationCooldownCache.keyFor(
+              SelfServiceNotificationEvent.Type.PASSWORD_RESET_REQUESTED, user.getId());
+      notificationCooldownCache.release(cacheKey);
+      log.info(
+          "FORGOT PASSWORD: Released PASSWORD_RESET_REQUESTED cooldown for user {}", user.getId());
     } catch (Exception e) {
-      smsMessage.setStatusType(SmsMessageStatusType.FAILED.getValue());
-      this.smsMessageRepository.save(smsMessage);
-      throw e;
+      log.warn("Failed to release PASSWORD_RESET_REQUESTED cooldown (non-fatal)", e);
     }
   }
 
-  private void sendAuthorizationMail(SelfServiceRegistration selfServiceRegistration) {
-    Locale locale = LocaleContextHolder.getLocale();
-    final String subject = this.registrationMessageSource.getMessage("email.subject", null, locale);
-    Context ctx = new Context(locale);
-    ctx.setVariable("firstName", selfServiceRegistration.getFirstName());
-    ctx.setVariable("authToken", selfServiceRegistration.getExternalAuthorizationToken());
-    final String htmlBody = this.registrationTemplateEngine.process("authorization-email", ctx);
-    final EmailDetail emailDetail =
-        new EmailDetail(
-            subject,
-            htmlBody,
-            selfServiceRegistration.getEmail(),
-            selfServiceRegistration.getFirstName());
-    this.selfServicePluginEmailService.sendFormattedEmail(emailDetail);
+  private void releasePasswordRenewedCooldown(final AppSelfServiceUser user) {
+    try {
+      final String cacheKey =
+          NotificationCooldownCache.keyFor(
+              SelfServiceNotificationEvent.Type.PASSWORD_RENEWED, user.getId());
+      notificationCooldownCache.release(cacheKey);
+      log.info("FORGOT PASSWORD: Released PASSWORD_RENEWED cooldown for user {}", user.getId());
+    } catch (Exception e) {
+      log.warn("Failed to release PASSWORD_RENEWED cooldown (non-fatal)", e);
+    }
+  }
+
+  private String extractMobileNumber(final AppSelfServiceUser user) {
+    if (user == null || user.getAppUserClientMappings() == null) {
+      return null;
+    }
+    return user.getAppUserClientMappings().stream()
+        .map(AppSelfServiceUserClientMapping::getClient)
+        .filter(Objects::nonNull)
+        .map(Client::getMobileNo)
+        .filter(StringUtils::isNotBlank)
+        .findFirst()
+        .orElse(null);
   }
 }

@@ -1,36 +1,33 @@
 /**
- * Licensed to the Apache Software Foundation (ASF) under one or more contributor license
- * agreements. See the NOTICE file distributed with this work for additional information regarding
- * copyright ownership. The ASF licenses this file to you under the Apache License, Version 2.0 (the
- * "License"); you may not use this file except in compliance with the License. You may obtain a
- * copy of the License at
+ * Copyright since 2026 Mifos Initiative
  *
- * <p>http://www.apache.org/licenses/LICENSE-2.0
- *
- * <p>Unless required by applicable law or agreed to in writing, software distributed under the
- * License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either
- * express or implied. See the License for the specific language governing permissions and
- * limitations under the License.
+ * <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
+ * of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
  */
 package org.apache.fineract.selfservice.registration.starter;
 
-import org.apache.fineract.infrastructure.campaigns.sms.service.SmsCampaignDropdownReadPlatformService;
+import org.apache.fineract.command.core.CommandDispatcher;
 import org.apache.fineract.infrastructure.core.serialization.FromJsonHelper;
-import org.apache.fineract.infrastructure.core.service.SelfServicePluginEmailService;
+import org.apache.fineract.infrastructure.core.service.TransactionDateManagementService;
+import org.apache.fineract.infrastructure.core.util.TransactionDateUtil;
 import org.apache.fineract.infrastructure.security.service.PlatformPasswordEncoder;
-import org.apache.fineract.infrastructure.sms.domain.SmsMessageRepository;
-import org.apache.fineract.infrastructure.sms.scheduler.SmsMessageScheduledJobService;
+import org.apache.fineract.onboarding.service.SelfServiceOnboardingStepService;
 import org.apache.fineract.portfolio.client.domain.ClientRepositoryWrapper;
 import org.apache.fineract.portfolio.client.service.ClientWritePlatformService;
-import org.apache.fineract.selfservice.external.client.ExternalNotificationSystemClient;
+import org.apache.fineract.selfservice.notification.NotificationCooldownCache;
+import org.apache.fineract.selfservice.notification.util.NotificationDeliveryModeUtil;
+import org.apache.fineract.selfservice.registration.data.SelfServiceForgotPasswordDataValidator;
 import org.apache.fineract.selfservice.registration.domain.SelfServiceRegistrationRepository;
 import org.apache.fineract.selfservice.registration.service.SelfServiceAuthorizationTokenService;
-import org.apache.fineract.selfservice.registration.service.SelfServiceForgotPassworWritePlatformService;
+import org.apache.fineract.selfservice.registration.service.SelfServiceForgotPasswordWritePlatformService;
 import org.apache.fineract.selfservice.registration.service.SelfServiceForgotPasswordWritePlatformServiceImpl;
 import org.apache.fineract.selfservice.registration.service.SelfServiceRegistrationReadPlatformService;
 import org.apache.fineract.selfservice.registration.service.SelfServiceRegistrationReadPlatformServiceImpl;
 import org.apache.fineract.selfservice.registration.service.SelfServiceRegistrationWritePlatformService;
 import org.apache.fineract.selfservice.registration.service.SelfServiceRegistrationWritePlatformServiceImpl;
+import org.apache.fineract.selfservice.security.service.SelfServiceAuthenticationTokenService;
+import org.apache.fineract.selfservice.security.service.SelfServiceDeviceFingerprintService;
+import org.apache.fineract.selfservice.stepup.service.StepUpSettingsProvider;
 import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUserClientMappingRepository;
 import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUserRepository;
 import org.apache.fineract.selfservice.useradministration.domain.SelfServiceUserDomainService;
@@ -39,17 +36,11 @@ import org.apache.fineract.useradministration.domain.AppUserRepository;
 import org.apache.fineract.useradministration.domain.PasswordValidationPolicyRepository;
 import org.apache.fineract.useradministration.domain.RoleRepository;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
-import jakarta.annotation.Nullable;
 import org.springframework.context.ApplicationEventPublisher;
-import org.springframework.context.MessageSource;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.context.support.ResourceBundleMessageSource;
 import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.thymeleaf.spring6.SpringTemplateEngine;
-import org.thymeleaf.templatemode.TemplateMode;
-import org.thymeleaf.templateresolver.ClassLoaderTemplateResolver;
 
 @Configuration
 public class SelfRegistrationConfiguration {
@@ -69,34 +60,6 @@ public class SelfRegistrationConfiguration {
   }
 
   @Bean
-  public MessageSource registrationMessageSource() {
-    ResourceBundleMessageSource messageSource = new ResourceBundleMessageSource();
-    messageSource.setBasename("i18n/messages");
-    messageSource.setDefaultEncoding("UTF-8");
-    messageSource.setFallbackToSystemLocale(false);
-    return messageSource;
-  }
-
-  /**
-   * Provides the Thymeleaf engine for rendering registration email templates.
-   *
-   * @return configured template engine
-   */
-  @Bean
-  public SpringTemplateEngine registrationTemplateEngine() {
-    ClassLoaderTemplateResolver templateResolver = new ClassLoaderTemplateResolver();
-    templateResolver.setPrefix("mail-templates/");
-    templateResolver.setSuffix(".html");
-    templateResolver.setTemplateMode(TemplateMode.HTML);
-    templateResolver.setCharacterEncoding("UTF-8");
-
-    SpringTemplateEngine templateEngine = new SpringTemplateEngine();
-    templateEngine.setTemplateResolver(templateResolver);
-    templateEngine.setTemplateEngineMessageSource(registrationMessageSource());
-    return templateEngine;
-  }
-
-  @Bean
   @ConditionalOnMissingBean(SelfServiceRegistrationWritePlatformService.class)
   public SelfServiceRegistrationWritePlatformService selfServiceRegistrationWritePlatformService(
       SelfServiceRegistrationRepository selfServiceRegistrationRepository,
@@ -105,10 +68,6 @@ public class SelfRegistrationConfiguration {
       ClientRepositoryWrapper clientRepository,
       PasswordValidationPolicyRepository passwordValidationPolicy,
       SelfServiceUserDomainService userDomainService,
-      SelfServicePluginEmailService selfServicePluginEmailService,
-      SmsMessageRepository smsMessageRepository,
-      SmsMessageScheduledJobService smsMessageScheduledJobService,
-      SmsCampaignDropdownReadPlatformService smsCampaignDropdownReadPlatformService,
       AppSelfServiceUserReadPlatformService appUserReadPlatformService,
       RoleRepository roleRepository,
       AppSelfServiceUserClientMappingRepository appUserClientMappingRepository,
@@ -120,7 +79,12 @@ public class SelfRegistrationConfiguration {
       AppSelfServiceUserRepository appSelfServiceUserRepository,
       SelfServiceAuthorizationTokenService selfServiceAuthorizationTokenService,
       ApplicationEventPublisher applicationEventPublisher,
-      @Nullable ExternalNotificationSystemClient externalNotificationSystemClient) {
+      TransactionDateUtil transactionDateUtil,
+      TransactionDateManagementService transactionDateManagementService,
+      CommandDispatcher commandDispatcher,
+      SelfServiceDeviceFingerprintService deviceFingerprintService,
+      SelfServiceOnboardingStepService onboardingStepService) {
+
     return new SelfServiceRegistrationWritePlatformServiceImpl(
         selfServiceRegistrationRepository,
         fromApiJsonHelper,
@@ -128,10 +92,6 @@ public class SelfRegistrationConfiguration {
         clientRepository,
         passwordValidationPolicy,
         userDomainService,
-        selfServicePluginEmailService,
-        smsMessageRepository,
-        smsMessageScheduledJobService,
-        smsCampaignDropdownReadPlatformService,
         appUserReadPlatformService,
         roleRepository,
         appUserClientMappingRepository,
@@ -142,55 +102,44 @@ public class SelfRegistrationConfiguration {
         platformPasswordEncoder,
         appSelfServiceUserRepository,
         selfServiceAuthorizationTokenService,
-        registrationTemplateEngine(),
-        registrationMessageSource(),
         applicationEventPublisher,
-        externalNotificationSystemClient);
+        transactionDateUtil,
+        transactionDateManagementService,
+        commandDispatcher,
+        deviceFingerprintService,
+        onboardingStepService);
   }
 
   @Bean
-  @ConditionalOnMissingBean(SelfServiceForgotPassworWritePlatformService.class)
-  public SelfServiceForgotPassworWritePlatformService selfServiceForgotPassworWritePlatformService(
-      SelfServiceRegistrationRepository selfServiceRegistrationRepository,
-      FromJsonHelper fromApiJsonHelper,
-      SelfServiceRegistrationReadPlatformService selfServiceRegistrationReadPlatformService,
-      ClientRepositoryWrapper clientRepository,
-      PasswordValidationPolicyRepository passwordValidationPolicy,
-      SelfServiceUserDomainService userDomainService,
-      SelfServicePluginEmailService selfServicePluginEmailService,
-      SmsMessageRepository smsMessageRepository,
-      SmsMessageScheduledJobService smsMessageScheduledJobService,
-      SmsCampaignDropdownReadPlatformService smsCampaignDropdownReadPlatformService,
-      AppSelfServiceUserReadPlatformService appUserReadPlatformService,
-      RoleRepository roleRepository,
-      AppSelfServiceUserClientMappingRepository appUserClientMappingRepository,
-      JdbcTemplate jdbcTemplate,
-      AppUserRepository appUserRepository,
-      Environment env,
-      PlatformPasswordEncoder platformPasswordEncoder,
+  @ConditionalOnMissingBean(SelfServiceForgotPasswordWritePlatformService.class)
+  public SelfServiceForgotPasswordWritePlatformService selfServiceForgotPassworWritePlatformService(
+      SelfServiceForgotPasswordDataValidator dataValidator,
       AppSelfServiceUserRepository appSelfServiceUserRepository,
-      SelfServiceAuthorizationTokenService selfServiceAuthorizationTokenService) {
+      SelfServiceRegistrationRepository selfServiceRegistrationRepository,
+      PasswordValidationPolicyRepository passwordValidationPolicyRepository,
+      PlatformPasswordEncoder platformPasswordEncoder,
+      SelfServiceAuthorizationTokenService selfServiceAuthorizationTokenService,
+      ApplicationEventPublisher applicationEventPublisher,
+      Environment env,
+      TransactionDateUtil transactionDateUtil,
+      NotificationDeliveryModeUtil notificationDeliveryModeUtil,
+      NotificationCooldownCache notificationCooldownCache,
+      StepUpSettingsProvider stepUpSettingsProvider,
+      SelfServiceAuthenticationTokenService authenticationTokenService) {
+
     return new SelfServiceForgotPasswordWritePlatformServiceImpl(
-        selfServiceRegistrationRepository,
-        fromApiJsonHelper,
-        selfServiceRegistrationReadPlatformService,
-        clientRepository,
-        passwordValidationPolicy,
-        userDomainService,
-        selfServicePluginEmailService,
-        smsMessageRepository,
-        smsMessageScheduledJobService,
-        smsCampaignDropdownReadPlatformService,
-        appUserReadPlatformService,
-        roleRepository,
-        appUserClientMappingRepository,
-        jdbcTemplate,
-        appUserRepository,
-        env,
-        platformPasswordEncoder,
+        dataValidator,
         appSelfServiceUserRepository,
+        selfServiceRegistrationRepository,
+        passwordValidationPolicyRepository,
+        platformPasswordEncoder,
         selfServiceAuthorizationTokenService,
-        registrationTemplateEngine(),
-        registrationMessageSource());
+        applicationEventPublisher,
+        env,
+        transactionDateUtil,
+        notificationDeliveryModeUtil,
+        notificationCooldownCache,
+        stepUpSettingsProvider,
+        authenticationTokenService);
   }
 }

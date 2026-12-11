@@ -19,6 +19,7 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 import lombok.experimental.Accessors;
 import org.apache.fineract.infrastructure.core.data.EnumOptionData;
+import org.apache.fineract.onboarding.domain.OnboardingProgressData;
 import org.apache.fineract.useradministration.data.RoleData;
 
 /** Immutable data object for authentication. */
@@ -67,15 +68,39 @@ public class SelfServiceAuthenticatedUserData {
 
   @SuppressWarnings("unused")
   private boolean isTwoFactorAuthenticationRequired;
-  
+
   /**
-   * The country name derived from the office address of the client's associated office.
-   * Empty string when no country is available (fallback).
-  */
+   * The country name derived from the office address of the client's associated office. Empty
+   * string when no country is available (fallback).
+   */
   @SuppressWarnings("unused")
   private String country;
-  
+
   @SuppressWarnings("unused")
   private SelfServiceAuthenticatedUserKycData kycValidations;
-  
+
+  @SuppressWarnings("unused")
+  private String refreshToken;
+
+  @SuppressWarnings("unused")
+  private OnboardingProgressData onboarding;
+
+  // Add getter and setter (or rely on Lombok if applicable)
+  public String getRefreshToken() {
+    return refreshToken;
+  }
+
+  public SelfServiceAuthenticatedUserData setRefreshToken(String refreshToken) {
+    this.refreshToken = refreshToken;
+    return this;
+  }
+
+  public SelfServiceAuthenticatedUserData setOnboarding(OnboardingProgressData onboarding) {
+    this.onboarding = onboarding;
+    return this; // must return this for chaining
+  }
+
+  public OnboardingProgressData getOnboarding() {
+    return onboarding;
+  }
 }

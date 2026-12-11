@@ -17,6 +17,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -35,6 +36,10 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.sql.ResultSet;
+import java.util.Collection;
+import java.util.List;
+import java.util.Map;
 import org.apache.fineract.infrastructure.core.domain.FineractPlatformTenant;
 import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
 import org.apache.fineract.organisation.office.domain.Office;
@@ -573,5 +578,138 @@ class SelfServiceOfficeReadPlatformServiceImplTest {
 
     // Only 2 JDBC metadata checks total (1 per tenant), not 3
     verify(jdbcTemplate, times(2)).execute(any(ConnectionCallback.class));
+  void retrieveOfficeAddresses_singleRow_returnsAddressData() throws Exception {
+    mockAuthenticatedUser();
+    when(jdbcTemplate.execute(any(ConnectionCallback.class))).thenReturn(true);
+
+    ResultSet resultSet = mock(ResultSet.class);
+    when(resultSet.getLong("office_id")).thenReturn(OFFICE_ID);
+    when(resultSet.getString("street")).thenReturn("Main Street");
+    when(resultSet.getString("postal_code")).thenReturn("10001");
+    when(resultSet.getString("city")).thenReturn("New York");
+    when(resultSet.getString("state_province")).thenReturn("NY");
+    when(resultSet.getString("country_name")).thenReturn("USA");
+
+    doAnswer(
+            invocation -> {
+              RowCallbackHandler callback = invocation.getArgument(1);
+              callback.processRow(resultSet);
+              return null;
+            })
+        .when(jdbcTemplate)
+        .query(anyString(), any(RowCallbackHandler.class), any(Object[].class));
+
+    Map<Long, SelfOfficeAddressData> result = service.retrieveOfficeAddresses(List.of(OFFICE_ID));
+
+    assertEquals("NY", result.get(OFFICE_ID).getState());
+    assertEquals("USA", result.get(OFFICE_ID).getCountry());
+  }
+
+  @Test
+  void retrieveOfficeSchedule_outsideHierarchy_throws() {
+    mockOfficeNotInHierarchy();
+
+    assertThrows(OfficeNotFoundException.class, () -> service.retrieveOfficeSchedule(OFFICE_ID));
+  }
+
+  @Test
+  void retrieveOfficeGeolocation_withoutOfficePinUsesActiveAddress() {
+    mockOfficeExistsInHierarchy();
+    when(jdbcTemplate.execute(any(ConnectionCallback.class))).thenReturn(true);
+    when(jdbcTemplate.queryForObject(
+            contains("FROM m_selfservice_office_geolocation"),
+            any(RowMapper.class),
+            eq(OFFICE_ID),
+            anyString()))
+        .thenThrow(new EmptyResultDataAccessException(1));
+    BigDecimal latitude = new BigDecimal("19.43");
+    BigDecimal longitude = new BigDecimal("-99.13");
+    when(jdbcTemplate.queryForObject(
+            contains("FROM m_office_address"), any(RowMapper.class), eq(OFFICE_ID), anyString()))
+        .thenReturn(
+            new SelfOfficeAddressData(
+                null, null, null, null, null, null, null, null, null, null, null, latitude,
+                longitude));
+
+    OfficeGeolocationData result = service.retrieveOfficeGeolocation(OFFICE_ID);
+
+    assertEquals(latitude, result.getLatitude());
+    assertEquals(longitude, result.getLongitude());
+    assertEquals(OfficeGeolocationData.Source.OFFICE_ADDRESS, result.getSource());
+  }
+
+  @Test
+  void retrieveOfficeGeolocations_singleRow_returnsGeolocationData() throws Exception {
+    mockAuthenticatedUser();
+
+    ResultSet resultSet = mock(ResultSet.class);
+    when(resultSet.getLong("office_id")).thenReturn(OFFICE_ID);
+    when(resultSet.getBigDecimal("latitude")).thenReturn(new BigDecimal("19.4326077"));
+    when(resultSet.getBigDecimal("longitude")).thenReturn(new BigDecimal("-99.1332080"));
+
+    doAnswer(
+            invocation -> {
+              RowCallbackHandler callback = invocation.getArgument(1);
+              callback.processRow(resultSet);
+              return null;
+            })
+        .when(jdbcTemplate)
+        .query(anyString(), any(RowCallbackHandler.class), any(Object[].class));
+
+    Map<Long, OfficeGeolocationData> result =
+        service.retrieveOfficeGeolocations(List.of(OFFICE_ID));
+
+    assertNotNull(result.get(OFFICE_ID));
+    assertEquals(new BigDecimal("19.4326077"), result.get(OFFICE_ID).getLatitude());
+    assertEquals(new BigDecimal("-99.1332080"), result.get(OFFICE_ID).getLongitude());
+  }
+
+  @Test
+  void retrieveOfficeFullNames_usesTheAuthenticatedOfficeHierarchy() throws Exception {
+    mockAuthenticatedUser();
+    when(jdbcTemplate.execute(any(ConnectionCallback.class))).thenReturn(true);
+    ResultSet row = mock(ResultSet.class);
+    when(row.getLong("office_id")).thenReturn(OFFICE_ID);
+    when(row.getString("full_name")).thenReturn("Oficina de Servicios Administrativos");
+    doAnswer(
+            invocation -> {
+              invocation.<RowCallbackHandler>getArgument(1).processRow(row);
+              return null;
+            })
+        .when(jdbcTemplate)
+        .query(
+            contains("WHERE o.hierarchy LIKE ? AND p.office_id IN (?)"),
+            any(RowCallbackHandler.class),
+            eq(HIERARCHY + "%"),
+            eq(OFFICE_ID));
+
+    assertEquals(
+        Map.of(OFFICE_ID, "Oficina de Servicios Administrativos"),
+        service.retrieveOfficeFullNames(List.of(OFFICE_ID)));
+  }
+
+  @Test
+  void officeAddressAvailabilityIsTenantSpecificAndRetriesAfterMissingTable() {
+    FineractPlatformTenant migratedTenant = mock(FineractPlatformTenant.class);
+    when(migratedTenant.getTenantIdentifier()).thenReturn("migrated");
+    FineractPlatformTenant otherTenant = mock(FineractPlatformTenant.class);
+    when(otherTenant.getTenantIdentifier()).thenReturn("other");
+    when(jdbcTemplate.execute(any(ConnectionCallback.class))).thenReturn(false, true, false);
+
+    try {
+      ThreadLocalContextUtil.setTenant(migratedTenant);
+      assertFalse(service.isOfficeAddressTableAvailable());
+      assertTrue(service.isOfficeAddressTableAvailable());
+
+      ThreadLocalContextUtil.setTenant(otherTenant);
+      assertFalse(service.isOfficeAddressTableAvailable());
+
+      ThreadLocalContextUtil.setTenant(migratedTenant);
+      assertTrue(service.isOfficeAddressTableAvailable());
+    } finally {
+      ThreadLocalContextUtil.clearTenant();
+    }
+
+    verify(jdbcTemplate, times(3)).execute(any(ConnectionCallback.class));
   }
 }

@@ -9,13 +9,15 @@ package org.apache.fineract.selfservice.security;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
+import org.apache.fineract.selfservice.security.service.SelfServiceAuthenticationTokenService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultMatcher;
 
@@ -29,6 +31,8 @@ import org.springframework.test.web.servlet.ResultMatcher;
 class SelfServiceSecurityFilterChainIntegrationTest {
 
   @Autowired private MockMvc mockMvc;
+
+  @MockitoBean private SelfServiceAuthenticationTokenService selfServiceAuthenticationTokenService;
 
   @Test
   void registrationEndpoint_isPublicAndReturns200() throws Exception {
@@ -56,7 +60,8 @@ class SelfServiceSecurityFilterChainIntegrationTest {
           int status = result.getResponse().getStatus();
           if (status == 401 || status == 403 || status == 404 || (status >= 500 && status < 600)) {
             throw new AssertionError(
-                "Expected forgot-password endpoint to be reachable and not blocked by auth, but was "
+                "Expected forgot-password endpoint to be reachable and not blocked by auth, but was"
+                    + " "
                     + status);
           }
         };
@@ -90,6 +95,21 @@ class SelfServiceSecurityFilterChainIntegrationTest {
     mockMvc
         .perform(get("/v1/self/clients").header("Fineract-Platform-TenantId", "default"))
         .andExpect(unauthorizedOrForbidden);
+  }
+
+  @Test
+  void selfServiceUserAdminEndpoint_isNotHandledBySelfServiceSecurityChain() throws Exception {
+    ResultMatcher notHandledBySelfServiceChain =
+        result -> {
+          int status = result.getResponse().getStatus();
+          if (status != 404) {
+            throw new AssertionError("Expected status to be 404, but was " + status);
+          }
+        };
+
+    mockMvc
+        .perform(get("/v1/selfservice/users").header("Fineract-Platform-TenantId", "default"))
+        .andExpect(notHandledBySelfServiceChain);
   }
 
   @Test

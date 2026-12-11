@@ -1,20 +1,14 @@
 /**
- * Licensed to the Apache Software Foundation (ASF) under one or more contributor license
- * agreements. See the NOTICE file distributed with this work for additional information regarding
- * copyright ownership. The ASF licenses this file to you under the Apache License, Version 2.0 (the
- * "License"); you may not use this file except in compliance with the License. You may obtain a
- * copy of the License at
+ * Copyright since 2026 Mifos Initiative
  *
- * <p>http://www.apache.org/licenses/LICENSE-2.0
- *
- * <p>Unless required by applicable law or agreed to in writing, software distributed under the
- * License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either
- * express or implied. See the License for the specific language governing permissions and
- * limitations under the License.
+ * <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
+ * of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
  */
 package org.apache.fineract.selfservice.registration.domain;
 
 import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Modifying;
@@ -31,12 +25,13 @@ public interface SelfServiceRegistrationRepository
           + "request.authenticationToken = :authenticationToken";
 
   String FIND_BY_REQUEST_TYPE_AND_AUTHENTICATION_TOKEN =
-      "select request from SelfServiceRegistration request where request.id = :id and "
-          + "request.authenticationToken = :authenticationToken and request.requestType = :requestType";
+      "select request from SelfServiceRegistration request where request.id = :id and"
+          + " request.authenticationToken = :authenticationToken and request.requestType ="
+          + " :requestType";
 
   String FIND_BY_EXTERNAL_AUTHORIZATION_TOKEN =
-      "select request from SelfServiceRegistration request where request.externalAuthorizationToken = :externalAuthorizationToken and "
-          + "request.requestType = :requestType";
+      "select request from SelfServiceRegistration request where request.externalAuthorizationToken"
+          + " = :externalAuthorizationToken and request.requestType = :requestType";
 
   /**
    * Finds a self-service request by its identifier and authentication token.
@@ -88,6 +83,82 @@ public interface SelfServiceRegistrationRepository
   @Modifying
   @Transactional
   @Query(
-      "DELETE FROM SelfServiceRegistration r WHERE r.expiresAt IS NOT NULL AND r.expiresAt < :cutoff")
+      "DELETE FROM SelfServiceRegistration r WHERE r.expiresAt IS NOT NULL AND r.expiresAt <"
+          + " :cutoff")
   int deleteExpiredRequests(@Param("cutoff") LocalDateTime cutoff);
+
+  /**
+   * Finds the most recent self-service request for a specific client, request type, and
+   * authentication token.
+   *
+   * <p>Uses a custom JPQL query to safely order by the primary key (id) descending, avoiding
+   * potential PropertyReferenceExceptions for non-existent 'createdAt' fields.
+   *
+   * @param clientId the client identifier
+   * @param requestType the expected request type
+   * @param authenticationToken the authentication token (OTP)
+   * @return the most recent matching request, or empty if none matches
+   */
+  @Query(
+      "SELECT r FROM SelfServiceRegistration r WHERE r.client.id = :clientId AND r.requestType ="
+          + " :requestType AND r.authenticationToken = :authenticationToken ORDER BY r.id DESC")
+  Optional<SelfServiceRegistration>
+      findTopByClient_IdAndRequestTypeAndAuthenticationTokenOrderByCreatedAtDesc(
+          @Param("clientId") Long clientId,
+          @Param("requestType") SelfServiceRequestType requestType,
+          @Param("authenticationToken") String authenticationToken);
+
+  @Query(
+      "SELECT r FROM SelfServiceRegistration r WHERE r.client.id = :clientId AND r.requestType ="
+          + " :requestType AND r.consumed = false ORDER BY r.id DESC")
+  Optional<SelfServiceRegistration> findTopByClient_IdAndRequestTypeAndConsumedFalseOrderByIdDesc(
+      @Param("clientId") Long clientId, @Param("requestType") SelfServiceRequestType requestType);
+
+  /**
+   * Like {@link #findTopByClient_IdAndRequestTypeAndAuthenticationTokenOrderByCreatedAtDesc} but
+   * also scoped to the user the OTP was issued to, so users who share a client never see each
+   * other's OTPs. Transfer OTP rows store the issuing self-service user's (unique) username.
+   */
+  @Query(
+      "SELECT r FROM SelfServiceRegistration r WHERE r.client.id = :clientId AND r.username ="
+          + " :username AND r.requestType = :requestType AND r.authenticationToken ="
+          + " :authenticationToken ORDER BY r.id DESC")
+  List<SelfServiceRegistration> findUserOtps(
+      @Param("clientId") Long clientId,
+      @Param("username") String username,
+      @Param("requestType") SelfServiceRequestType requestType,
+      @Param("authenticationToken") String authenticationToken);
+
+  /**
+   * Marks as consumed the unconsumed requests of {@code requestType} issued to {@code username} on
+   * {@code clientId} and created before {@code cutoff}. Scoped to the user so one signatory's new
+   * OTP never invalidates another signatory's OTP on the same client.
+   *
+   * @return the number of rows marked consumed
+   */
+  // Bulk consumption: forzamos clearAutomatically + flushAutomatically para
+  // que el 1er y 2do nivel de caché queden consistentes tras el UPDATE directo.
+  @Modifying(clearAutomatically = true, flushAutomatically = true)
+  @Query(
+      "UPDATE SelfServiceRegistration r SET r.consumed = true "
+          + "WHERE r.client.id = :clientId "
+          + "AND r.username = :username "
+          + "AND r.requestType = :requestType "
+          + "AND r.consumed = false "
+          + "AND r.createdDate < :cutoff")
+  int markOldOtpsAsConsumed(
+      @Param("clientId") Long clientId,
+      @Param("username") String username,
+      @Param("requestType") SelfServiceRequestType requestType,
+      @Param("cutoff") LocalDateTime cutoff);
+
+  /**
+   * Unconsumed requests of {@code requestType} issued to {@code username} on {@code clientId},
+   * newest (highest id) first. Scoped to the user so signatories who share a client never see each
+   * other's OTPs. Returns a list, so several unconsumed rows never throw {@code
+   * NonUniqueResultException}.
+   */
+  List<SelfServiceRegistration>
+      findByClient_IdAndUsernameAndRequestTypeAndConsumedFalseOrderByIdDesc(
+          Long clientId, String username, SelfServiceRequestType requestType);
 }

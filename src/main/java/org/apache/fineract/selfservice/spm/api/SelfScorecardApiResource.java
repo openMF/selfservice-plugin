@@ -25,14 +25,19 @@ import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.core.MediaType;
+import java.util.ArrayList;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
-import org.apache.fineract.portfolio.client.exception.ClientNotFoundException;
-import org.apache.fineract.selfservice.client.service.AppSelfServiceUserClientMapperReadService;
+import org.apache.fineract.infrastructure.core.data.ApiParameterError;
+import org.apache.fineract.infrastructure.core.data.DataValidatorBuilder;
+import org.apache.fineract.infrastructure.core.exception.InvalidJsonException;
+import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidationException;
+import org.apache.fineract.selfservice.security.guard.SelfServiceOwnershipGuard;
 import org.apache.fineract.selfservice.security.service.PlatformSelfServiceSecurityContext;
-import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUser;
 import org.apache.fineract.spm.api.ScorecardApiResource;
+import org.apache.fineract.spm.api.SpmApiResource;
 import org.apache.fineract.spm.data.ScorecardData;
+import org.apache.fineract.spm.exception.SurveyNotFoundException;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -44,7 +49,10 @@ public class SelfScorecardApiResource {
 
   private final PlatformSelfServiceSecurityContext context;
   private final ScorecardApiResource scorecardApiResource;
-  private final AppSelfServiceUserClientMapperReadService appuserClientMapperReadService;
+  private final SelfServiceOwnershipGuard selfServiceOwnershipGuard;
+  private final SpmApiResource spmApiResource;
+
+  private static final String RESOURCE_NAME = "scorecard";
 
   @GET
   @Path("clients/{clientId}")
@@ -72,26 +80,54 @@ public class SelfScorecardApiResource {
   @Transactional
   @Operation(
       summary = "Create a Scorecard",
-      description = "Submits a scorecard entry for the specified survey.")
+      description =
+          "Submits a scorecard entry for the specified survey.\n\n" + "Mandatory Fields: clientId")
   @ApiResponses({
     @ApiResponse(responseCode = "200", description = "OK"),
+    @ApiResponse(responseCode = "400", description = "Bad Request"),
     @ApiResponse(responseCode = "403", description = "Forbidden"),
     @ApiResponse(responseCode = "404", description = "Not Found")
   })
   public void createScorecard(
       @PathParam("surveyId") final Long surveyId, final ScorecardData scorecardData) {
-    if (scorecardData.getClientId() != null) {
-      validateAppSelfServiceUserClientsMapping(scorecardData.getClientId());
-      this.scorecardApiResource.createScorecard(surveyId, scorecardData);
+    // An empty body is deserialized by JAX-RS into null; fail fast with a 400
+    // instead of crashing later with a NullPointerException.
+    if (scorecardData == null) {
+      throw new InvalidJsonException();
+    }
+
+    // clientId is mandatory: without it there is no client the scorecard belongs
+    // to, so the entry can never be stored. Report a 400 validation error rather
+    // than silently accepting the request with a 204 and saving nothing.
+    final List<ApiParameterError> dataValidationErrors = new ArrayList<>();
+    final DataValidatorBuilder baseDataValidator =
+        new DataValidatorBuilder(dataValidationErrors)
+            .resource(RESOURCE_NAME)
+            .parameter("clientId")
+            .value(scorecardData.getClientId())
+            .notNull();
+
+    if (!dataValidationErrors.isEmpty()) {
+      throw new PlatformApiDataValidationException(dataValidationErrors);
+    }
+
+    validateAppSelfServiceUserClientsMapping(scorecardData.getClientId());
+    validateSurveyIsActive(surveyId);
+    this.scorecardApiResource.createScorecard(surveyId, scorecardData);
+  }
+
+  // GET /v1/self/surveys lists only active surveys, but Fineract stores a scorecard for any
+  // survey id, including a deactivated or replaced one, so check it against the same list.
+  private void validateSurveyIsActive(final Long surveyId) {
+    final boolean active =
+        this.spmApiResource.fetchAllSurveys(true).stream()
+            .anyMatch(survey -> survey.getId().equals(surveyId));
+    if (!active) {
+      throw new SurveyNotFoundException(surveyId);
     }
   }
 
   private void validateAppSelfServiceUserClientsMapping(final Long clientId) {
-    AppSelfServiceUser user = this.context.authenticatedSelfServiceUser();
-    final boolean mappedClientId =
-        this.appuserClientMapperReadService.isClientMappedToSelfServiceUser(clientId, user.getId());
-    if (!mappedClientId) {
-      throw new ClientNotFoundException(clientId);
-    }
+    this.selfServiceOwnershipGuard.validateClientOwnership(clientId);
   }
 }

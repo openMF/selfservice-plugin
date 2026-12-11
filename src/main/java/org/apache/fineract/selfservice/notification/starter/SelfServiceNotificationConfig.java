@@ -1,16 +1,8 @@
 /**
- * Licensed to the Apache Software Foundation (ASF) under one or more contributor license
- * agreements. See the NOTICE file distributed with this work for additional information regarding
- * copyright ownership. The ASF licenses this file to you under the Apache License, Version 2.0 (the
- * "License"); you may not use this file except in compliance with the License. You may obtain a
- * copy of the License at
+ * Copyright since 2026 Mifos Initiative
  *
- * <p>http://www.apache.org/licenses/LICENSE-2.0
- *
- * <p>Unless required by applicable law or agreed to in writing, software distributed under the
- * License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either
- * express or implied. See the License for the specific language governing permissions and
- * limitations under the License.
+ * <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
+ * of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
  */
 package org.apache.fineract.selfservice.notification.starter;
 
@@ -18,6 +10,7 @@ import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.util.HashMap;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -28,6 +21,7 @@ import org.apache.fineract.infrastructure.core.domain.FineractPlatformTenant;
 import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
 import org.apache.fineract.selfservice.notification.NotificationContext;
 import org.apache.fineract.selfservice.notification.NotificationCooldownCache;
+import org.apache.fineract.selfservice.notification.util.BusinessDatesContext;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -84,7 +78,7 @@ public class SelfServiceNotificationConfig {
                 ThreadLocalContextUtil.setTenant(tenant);
               }
               if (businessDates != null) {
-                ThreadLocalContextUtil.setBusinessDates(new HashMap<>(businessDates));
+                BusinessDatesContext.set(new HashMap<>(businessDates));
               }
               runnable.run();
             } finally {
@@ -107,8 +101,7 @@ public class SelfServiceNotificationConfig {
 
   private HashMap<BusinessDateType, LocalDate> currentBusinessDates() {
     try {
-      HashMap<BusinessDateType, LocalDate> businessDates =
-          ThreadLocalContextUtil.getBusinessDates();
+      Map<BusinessDateType, LocalDate> businessDates = BusinessDatesContext.get();
       return businessDates == null ? null : new HashMap<>(businessDates);
     } catch (IllegalArgumentException ex) {
       return null;
@@ -209,14 +202,11 @@ public class SelfServiceNotificationConfig {
   @lombok.Setter
   public static class NotificationExecutorProperties {
 
-    @jakarta.validation.constraints.Min(1)
-    private int corePoolSize = 2;
+    @jakarta.validation.constraints.Min(1) private int corePoolSize = 2;
 
-    @jakarta.validation.constraints.Min(1)
-    private int maxPoolSize = 4;
+    @jakarta.validation.constraints.Min(1) private int maxPoolSize = 4;
 
-    @jakarta.validation.constraints.Min(0)
-    private int queueCapacity = 100;
+    @jakarta.validation.constraints.Min(0) private int queueCapacity = 100;
 
     private String threadNamePrefix = "notif-";
   }

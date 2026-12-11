@@ -22,17 +22,21 @@ import org.testcontainers.utility.MountableFile;
 
 public abstract class SelfServiceIntegrationTestBase {
 
+  /**
+   * Tenant HMAC secret the step-up integration test writes into the tenant settings (test value
+   * only).
+   */
+  protected static final String STEP_UP_HMAC_SECRET = "it-stepup-hmac-secret-it-stepup-hmac-1234";
+
   private static final Logger LOG = LoggerFactory.getLogger(SelfServiceIntegrationTestBase.class);
 
   private static final Network network = Network.newNetwork();
 
-  // 1. Boot Postgres with the default tenant DB
   protected static final PostgreSQLContainer<?> postgres =
       new PostgreSQLContainer<>("postgres:15-alpine")
           .withNetwork(network)
           .withNetworkAliases("db")
           .withDatabaseName("fineract_default")
-          // Use 'postgres' superuser to easily create the second DB
           .withUsername("postgres")
           .withPassword("postgres");
 
@@ -41,7 +45,6 @@ public abstract class SelfServiceIntegrationTestBase {
   static {
     postgres.start();
 
-    // 2. Pre-Initialize the Master Tenant Database
     try {
       postgres.execInContainer("psql", "-U", "postgres", "-c", "CREATE DATABASE fineract_tenants;");
     } catch (Exception e) {
@@ -49,12 +52,6 @@ public abstract class SelfServiceIntegrationTestBase {
           "Failed to initialize fineract_tenants database in Testcontainers", e);
     }
 
-    // 3. Fineract Container with Strict Env Variables
-    //
-    // Image selection (first match wins): -Dfineract.it.image, then env FINERACT_IT_IMAGE, else
-    // apache/fineract:develop (Docker Hub — tracks Fineract develop, aligned with README and
-    // mifosx/docker-compose.yml). Use FINERACT_IT_IMAGE (-Dfineract.it.image) to pin a digest or a
-    // locally built image that matches pom fineract.version exactly.
     final String fromEnv = System.getenv("FINERACT_IT_IMAGE");
     final String fromProperty = System.getProperty("fineract.it.image");
     final String defaultImage = "apache/fineract:develop";
@@ -65,70 +62,166 @@ public abstract class SelfServiceIntegrationTestBase {
     final DockerImageName dockerImageName =
         DockerImageName.parse(fineractImage).asCompatibleSubstituteFor("apache/fineract");
 
+    String buildDir = System.getProperty("project.build.directory", "target");
+    String testPluginsPath = buildDir + "/test-plugins";
+    java.io.File testPluginsDir = new java.io.File(testPluginsPath);
+    if (!testPluginsDir.exists() && !testPluginsDir.mkdirs()) {
+      throw new IllegalStateException(
+          "Failed to create test-plugins directory at: " + testPluginsPath);
+    }
+    if (!testPluginsDir.isDirectory()) {
+      throw new IllegalStateException("Path exists but is not a directory: " + testPluginsPath);
+    }
+
     fineract =
         new GenericContainer<>(dockerImageName)
             .withNetwork(network)
             .withExposedPorts(8443)
-
-            // Hikari Master Configuration (fineract_tenants)
             .withEnv("FINERACT_HIKARI_JDBC_URL", "jdbc:postgresql://db:5432/fineract_tenants")
             .withEnv("FINERACT_HIKARI_USERNAME", "postgres")
             .withEnv("FINERACT_HIKARI_PASSWORD", "postgres")
             .withEnv("FINERACT_HIKARI_DRIVER_SOURCE_CLASS_NAME", "org.postgresql.Driver")
-
-            // Default Tenant Database Properties (fineract_default)
             .withEnv("FINERACT_DEFAULT_TENANTDB_HOSTNAME", "db")
             .withEnv("FINERACT_DEFAULT_TENANTDB_PORT", "5432")
             .withEnv("FINERACT_DEFAULT_TENANTDB_UID", "postgres")
             .withEnv("FINERACT_DEFAULT_TENANTDB_PWD", "postgres")
             .withEnv("FINERACT_DEFAULT_TENANTDB_CONN_PARAMS", "")
-
-            // Enable the self-service module (matches Fineract docker-compose.override.yml)
             .withEnv("FINERACT_MODULE_SELFSERVICE_ENABLED", "true")
             .withEnv("SPRING_MAIN_ALLOW_BEAN_DEFINITION_OVERRIDING", "true")
             .withEnv("FINERACT_MODULES_SELFSERVICE_RUNREPORTS_ALLOWLIST", "Client Details")
-
-            // Timezone (Optional but highly recommended to prevent sync errors)
             .withEnv("TZ", "UTC")
             .withEnv("JAVA_TOOL_OPTIONS", "-Xmx2G")
-
-            // Keep SSL enabled (default for Fineract container images); tests use relaxed HTTPS
-            // validation.
             .withEnv("FINERACT_SERVER_SSL_ENABLED", "true")
             .withEnv("FINERACT_SERVER_PORT", "8443")
-
-            // Mount the compiled Plugin JAR into the auto-scanned /app/plugins directory
             .withCopyFileToContainer(
-                MountableFile.forHostPath("target/selfservice-plugin-1.15.0-SNAPSHOT.jar"),
+                MountableFile.forHostPath(findPluginJar(buildDir)),
                 "/app/plugins/selfservice-plugin.jar")
-
-            // Prepend the plugin JAR to the JIB container's classpath.
+            .withCopyFileToContainer(
+                MountableFile.forHostPath(testPluginsPath + "/"), "/app/test-plugins/")
             .withCreateContainerCmdModifier(
                 cmd -> {
                   cmd.withEntrypoint(
                       "sh",
                       "-c",
-                      "CLASSPATH=$(cat /app/jib-classpath-file) && "
-                          + "exec java $JAVA_TOOL_OPTIONS "
-                          + "-Duser.home=/tmp -Dfile.encoding=UTF-8 -Duser.timezone=UTC -Djava.security.egd=file:/dev/./urandom "
-                          + "-cp /app/plugins/selfservice-plugin.jar:$CLASSPATH "
+                      "CLASSPATH=$(cat /app/jib-classpath-file) && exec java $JAVA_TOOL_OPTIONS"
+                          + " -Duser.home=/tmp -Dfile.encoding=UTF-8 -Duser.timezone=UTC"
+                          + " -Djava.security.egd=file:/dev/./urandom -cp"
+                          + " /app/plugins/selfservice-plugin.jar:/app/test-plugins/*:$CLASSPATH "
                           + "org.apache.fineract.ServerApplication");
                   cmd.withCmd();
                 })
-
-            // Stream container stdout/stderr to test output for diagnostic visibility.
-            // This reveals the actual failure reason instead of generic ContainerLaunchException.
             .withLogConsumer(new Slf4jLogConsumer(LOG).withPrefix("fineract"))
-
-            // HostPortWaitStrategy still runs an internal port check that requires bash (missing in
-            // apache/fineract images). HTTPS + allowInsecure waits until the app serves actuator.
             .waitingFor(
                 Wait.forHttps("/fineract-provider/actuator/health")
                     .allowInsecure()
                     .forStatusCode(200)
-                    .withStartupTimeout(Duration.ofMinutes(7)));
+                    .withStartupTimeout(Duration.ofMinutes(15)));
 
-    fineract.start();
+    try {
+      fineract.start();
+    } catch (Exception e) {
+      String containerLogs = "";
+      try {
+        containerLogs = fineract.getLogs();
+      } catch (Exception logEx) {
+        containerLogs = "Failed to retrieve container logs: " + logEx.getMessage();
+      }
+      LOG.error(
+          "Fineract container failed to start. Image: {}. Container logs:\n{}",
+          fineract.getDockerImageName(),
+          containerLogs);
+      throw new ExceptionInInitializerError(e);
+    }
+
+    // Fail fast if the container exited during or right after startup.
+    if (!fineract.isRunning()) {
+      String containerLogs = "";
+      try {
+        containerLogs = fineract.getLogs();
+      } catch (Exception logEx) {
+        containerLogs = "Failed to retrieve container logs: " + logEx.getMessage();
+      }
+      if (containerLogs.contains("Application run failed")) {
+        LOG.error(
+            "Fineract container crashed during startup (Application run failed). Image: {}."
+                + " Container logs:\n"
+                + "{}",
+            fineract.getDockerImageName(),
+            containerLogs);
+      } else {
+        LOG.error(
+            "Fineract container is not running after startup. Image: {}. Container logs:\n{}",
+            fineract.getDockerImageName(),
+            containerLogs);
+      }
+      throw new ExceptionInInitializerError(
+          new IllegalStateException("Fineract container is not running after startup"));
+    }
+  }
+
+  /**
+   * Locates the plugin jar built by the {@code package} phase for the CURRENT build. The file name
+   * carries the project version, which changes with every release, so it is not hard-coded. It
+   * never falls back to another version: stale jars must not be tested by accident.
+   */
+  private static String findPluginJar(String buildDir) {
+    final java.nio.file.Path dir = java.nio.file.Path.of(buildDir);
+    try {
+      final java.nio.file.Path pomProperties = dir.resolve("maven-archiver/pom.properties");
+      return java.nio.file.Files.isRegularFile(pomProperties)
+          ? jarNamedBy(pomProperties, dir)
+          : onlyPluginJarIn(dir);
+    } catch (java.io.IOException e) {
+      throw new IllegalStateException("Cannot look for the plugin jar in " + buildDir, e);
+    }
+  }
+
+  /** The jar that the package phase says it built; it must exist. */
+  private static String jarNamedBy(java.nio.file.Path pomProperties, java.nio.file.Path dir)
+      throws java.io.IOException {
+    final java.util.Properties properties = new java.util.Properties();
+    try (java.io.InputStream in = java.nio.file.Files.newInputStream(pomProperties)) {
+      properties.load(in);
+    }
+    final java.nio.file.Path jar =
+        dir.resolve(
+            properties.getProperty("artifactId")
+                + "-"
+                + properties.getProperty("version")
+                + ".jar");
+    if (!java.nio.file.Files.isRegularFile(jar)) {
+      throw new IllegalStateException(
+          "The build metadata names "
+              + jar
+              + " but it does not exist. Run 'mvn clean package' first.");
+    }
+    return jar.toString();
+  }
+
+  /** Without build metadata exactly one candidate must exist. */
+  private static String onlyPluginJarIn(java.nio.file.Path dir) throws java.io.IOException {
+    try (java.util.stream.Stream<java.nio.file.Path> files = java.nio.file.Files.list(dir)) {
+      final java.util.List<String> candidates =
+          files
+              .map(path -> path.getFileName().toString())
+              .filter(
+                  name ->
+                      name.startsWith("selfservice-plugin-")
+                          && name.endsWith(".jar")
+                          && !name.endsWith("-sources.jar")
+                          && !name.endsWith("-javadoc.jar")
+                          && !name.endsWith("-tests.jar"))
+              .toList();
+      if (candidates.size() != 1) {
+        throw new IllegalStateException(
+            "Expected exactly one plugin jar in "
+                + dir
+                + " but found "
+                + candidates
+                + ". Run 'mvn clean package' first.");
+      }
+      return dir.resolve(candidates.get(0)).toString();
+    }
   }
 
   protected static int getFineractPort() {
@@ -144,10 +237,10 @@ public abstract class SelfServiceIntegrationTestBase {
     Container.ExecResult result =
         execPsql(
             """
-                BEGIN;
-                %s
-                COMMIT;
-                """
+            BEGIN;
+            %s
+            COMMIT;
+            """
                 .formatted(sql),
             false);
     if (result.getExitCode() != 0) {

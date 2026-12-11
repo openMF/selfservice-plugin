@@ -63,7 +63,7 @@ import org.springframework.security.core.userdetails.User;
     uniqueConstraints =
         @UniqueConstraint(
             columnNames = {"username"},
-            name = "username_org"))
+            name = "uk_ss_user_username"))
 public class AppSelfServiceUser extends AbstractPersistableCustom<Long>
     implements PlatformUser, PlatformSelfServiceUser {
 
@@ -265,7 +265,7 @@ public class AppSelfServiceUser extends AbstractPersistableCustom<Long>
     final String passwordParamName = PASSWORD;
     if (command.hasParameter(passwordParamName)) {
       if (command.isChangeInPasswordParameterNamed(
-          passwordParamName, this.password, platformPasswordEncoder, getId())) {
+          passwordParamName, this.password, platformPasswordEncoder)) {
         final String passwordEncodedValue =
             command.passwordValueOfParameterNamed(
                 passwordParamName, platformPasswordEncoder, getId());
@@ -426,6 +426,14 @@ public class AppSelfServiceUser extends AbstractPersistableCustom<Long>
     this.firstTimeLoginRemaining = true;
     this.username = getId() + "_DELETED_" + this.username;
     this.roles.clear();
+    // Free the client links too, so the client can register again or be linked to another user.
+    if (this.appUserClientMappings != null) {
+      this.appUserClientMappings.clear();
+    }
+  }
+
+  public void disable() {
+    this.enabled = false;
   }
 
   public boolean isDeleted() {
@@ -783,7 +791,7 @@ public class AppSelfServiceUser extends AbstractPersistableCustom<Long>
 
     if (command.hasParameter(passwordParamName)) {
       if (command.isChangeInPasswordParameterNamed(
-          passwordParamName, this.password, platformPasswordEncoder, getId())) {
+          passwordParamName, this.password, platformPasswordEncoder)) {
         passwordEncodedValue =
             command.passwordValueOfParameterNamed(
                 passwordParamName, platformPasswordEncoder, getId());

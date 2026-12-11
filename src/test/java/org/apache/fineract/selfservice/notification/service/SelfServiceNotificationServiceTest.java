@@ -29,6 +29,7 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.util.Collections;
 import java.util.HashMap;
@@ -38,18 +39,19 @@ import java.util.stream.Collectors;
 import org.apache.fineract.infrastructure.businessdate.domain.BusinessDateType;
 import org.apache.fineract.infrastructure.campaigns.sms.data.SmsProviderData;
 import org.apache.fineract.infrastructure.campaigns.sms.service.SmsCampaignDropdownReadPlatformService;
+import org.apache.fineract.infrastructure.configuration.data.NotificationCredentialsData;
 import org.apache.fineract.infrastructure.core.domain.EmailDetail;
 import org.apache.fineract.infrastructure.core.domain.FineractPlatformTenant;
 import org.apache.fineract.infrastructure.core.service.SelfServicePluginEmailService;
 import org.apache.fineract.infrastructure.core.service.SmtpConfigurationUnavailableException;
 import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
-import org.apache.fineract.infrastructure.configuration.data.NotificationCredentialsData;
 import org.apache.fineract.infrastructure.sms.domain.SmsMessage;
 import org.apache.fineract.infrastructure.sms.domain.SmsMessageRepository;
 import org.apache.fineract.infrastructure.sms.scheduler.SmsMessageScheduledJobService;
 import org.apache.fineract.selfservice.external.client.ExternalNotificationSystemClient;
 import org.apache.fineract.selfservice.notification.NotificationCooldownCache;
 import org.apache.fineract.selfservice.notification.SelfServiceNotificationEvent;
+import org.apache.fineract.selfservice.notification.SelfServiceTemplateService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -57,15 +59,13 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.slf4j.LoggerFactory;
-import org.springframework.context.MessageSource;
 import org.springframework.core.env.Environment;
-import org.thymeleaf.ITemplateEngine;
 
 @ExtendWith(MockitoExtension.class)
 class SelfServiceNotificationServiceTest {
 
-  @Mock private ITemplateEngine templateEngine;
-  @Mock private MessageSource messageSource;
+  @Mock private SelfServiceTemplateService selfServiceTemplateService;
+  // @Mock private MessageSource messageSource;
   @Mock private SelfServicePluginEmailService emailService;
   @Mock private SmsMessageRepository smsMessageRepository;
   @Mock private SmsMessageScheduledJobService smsScheduledJobService;
@@ -89,8 +89,7 @@ class SelfServiceNotificationServiceTest {
 
     service =
         new SelfServiceNotificationService(
-            templateEngine,
-            messageSource,
+            selfServiceTemplateService,
             emailService,
             smsMessageRepository,
             smsScheduledJobService,
@@ -171,10 +170,12 @@ class SelfServiceNotificationServiceTest {
     stubNotificationEnabled();
     stubExternalNotificationDisabled();
     when(cooldownCache.tryAcquire(any())).thenReturn(true);
-    when(templateEngine.process(eq("html/login-success"), any())).thenReturn("<html>body</html>");
-    when(messageSource.getMessage(
-            eq("subject.login-success"), eq(null), eq("subject.login-success"), any(Locale.class)))
-        .thenReturn("New Login");
+    when(selfServiceTemplateService.mergeTemplate(
+            eq(SelfServiceNotificationEvent.Type.LOGIN_SUCCESS), eq("EMAIL_SUBJECT"), any()))
+        .thenReturn("Security Notification: Login Successful");
+    when(selfServiceTemplateService.mergeTemplate(
+            eq(SelfServiceNotificationEvent.Type.LOGIN_SUCCESS), eq("EMAIL"), any()))
+        .thenReturn("<html>body</html>");
 
     service.handleNotification(emailEvent());
 
@@ -192,7 +193,9 @@ class SelfServiceNotificationServiceTest {
     SmsProviderData provider = mock(SmsProviderData.class);
     when(provider.getId()).thenReturn(5L);
     when(smsProviderService.retrieveSmsProviders()).thenReturn(Collections.singletonList(provider));
-    when(templateEngine.process(eq("text/login-success"), any())).thenReturn("Hello text body");
+    when(selfServiceTemplateService.mergeTemplate(
+            eq(SelfServiceNotificationEvent.Type.LOGIN_SUCCESS), eq("SMS"), any()))
+        .thenReturn("Hello text body");
     when(smsMessageRepository.save(any(SmsMessage.class))).thenAnswer(i -> i.getArgument(0));
 
     service.handleNotification(smsEvent());
@@ -254,7 +257,7 @@ class SelfServiceNotificationServiceTest {
     service.handleNotification(emailEvent());
 
     verify(emailService, never()).sendFormattedEmail(any());
-    verify(templateEngine, never()).process(any(String.class), any());
+    verify(selfServiceTemplateService, never()).mergeTemplate(any(), any(String.class), any());
   }
 
   // ---- Blank email skip ----
@@ -264,9 +267,9 @@ class SelfServiceNotificationServiceTest {
     stubNotificationEnabled();
     stubExternalNotificationDisabled();
     when(cooldownCache.tryAcquire(any())).thenReturn(true);
-    when(messageSource.getMessage(
-            eq("subject.login-success"), eq(null), eq("subject.login-success"), any(Locale.class)))
-        .thenReturn("Subject");
+
+    // REMOVED: The messageSource stubbing was removed because the service
+    // returns early when the email is blank, never reaching the code that fetches the subject.
 
     SelfServiceNotificationEvent event =
         new SelfServiceNotificationEvent(
@@ -276,7 +279,7 @@ class SelfServiceNotificationServiceTest {
             "Test",
             "User",
             "testuser",
-            "  ",
+            "  ", // Blank email triggers the early return
             "1234567890",
             true,
             "127.0.0.1",
@@ -302,10 +305,12 @@ class SelfServiceNotificationServiceTest {
     stubNotificationEnabled();
     stubExternalNotificationDisabled();
     when(cooldownCache.tryAcquire(any())).thenReturn(true);
-    when(templateEngine.process(eq("html/login-success"), any())).thenReturn("<html>body</html>");
-    when(messageSource.getMessage(
-            eq("subject.login-success"), eq(null), eq("subject.login-success"), any(Locale.class)))
-        .thenReturn("Subject");
+    when(selfServiceTemplateService.mergeTemplate(
+            eq(SelfServiceNotificationEvent.Type.LOGIN_SUCCESS), eq("EMAIL_SUBJECT"), any()))
+        .thenReturn("Mock Subject");
+    when(selfServiceTemplateService.mergeTemplate(
+            eq(SelfServiceNotificationEvent.Type.LOGIN_SUCCESS), eq("EMAIL"), any()))
+        .thenReturn("<html>body</html>");
 
     doThrow(
             new org.apache.fineract.infrastructure.core.service.PlatformEmailSendException(
@@ -316,7 +321,7 @@ class SelfServiceNotificationServiceTest {
     service.handleNotification(emailEvent());
 
     // Cooldown MUST be released so the event can be retried after config fix
-    verify(cooldownCache).release("LOGIN_SUCCESS:1");
+    verify(cooldownCache).release("default:LOGIN_SUCCESS:1");
   }
 
   @Test
@@ -324,10 +329,12 @@ class SelfServiceNotificationServiceTest {
     stubNotificationEnabled();
     stubExternalNotificationDisabled();
     when(cooldownCache.tryAcquire(any())).thenReturn(true);
-    when(templateEngine.process(eq("html/login-success"), any())).thenReturn("<html>body</html>");
-    when(messageSource.getMessage(
-            eq("subject.login-success"), eq(null), eq("subject.login-success"), any(Locale.class)))
-        .thenReturn("Subject");
+    when(selfServiceTemplateService.mergeTemplate(
+            eq(SelfServiceNotificationEvent.Type.LOGIN_SUCCESS), eq("EMAIL_SUBJECT"), any()))
+        .thenReturn("Mock Subject");
+    when(selfServiceTemplateService.mergeTemplate(
+            eq(SelfServiceNotificationEvent.Type.LOGIN_SUCCESS), eq("EMAIL"), any()))
+        .thenReturn("<html>body</html>");
 
     doThrow(
             new org.apache.fineract.infrastructure.core.service.PlatformEmailSendException(
@@ -361,10 +368,12 @@ class SelfServiceNotificationServiceTest {
     stubNotificationEnabled();
     stubExternalNotificationDisabled();
     when(cooldownCache.tryAcquire(any())).thenReturn(true);
-    when(templateEngine.process(eq("html/login-success"), any())).thenReturn("<html>body</html>");
-    when(messageSource.getMessage(
-            eq("subject.login-success"), eq(null), eq("subject.login-success"), any(Locale.class)))
-        .thenReturn("Subject");
+    when(selfServiceTemplateService.mergeTemplate(
+            eq(SelfServiceNotificationEvent.Type.LOGIN_SUCCESS), eq("EMAIL_SUBJECT"), any()))
+        .thenReturn("Mock Subject");
+    when(selfServiceTemplateService.mergeTemplate(
+            eq(SelfServiceNotificationEvent.Type.LOGIN_SUCCESS), eq("EMAIL"), any()))
+        .thenReturn("<html>body</html>");
 
     doThrow(new RuntimeException("Unexpected failure"))
         .when(emailService)
@@ -373,7 +382,7 @@ class SelfServiceNotificationServiceTest {
     service.handleNotification(emailEvent());
 
     // Cooldown MUST be released on general errors too
-    verify(cooldownCache).release("LOGIN_SUCCESS:1");
+    verify(cooldownCache).release("default:LOGIN_SUCCESS:1");
 
     List<ILoggingEvent> errors =
         logAppender.list.stream()
@@ -383,6 +392,64 @@ class SelfServiceNotificationServiceTest {
         errors.stream()
             .anyMatch(e -> e.getFormattedMessage().contains("Failed to handle notification")),
         "Should log ERROR for general exceptions");
+  }
+
+  // ---- Cooldown per tenant ----
+
+  @Test
+  void handleNotification_sameUserIdInTwoTenants_bothGetTheEmail() {
+    stubNotificationEnabled();
+    stubExternalNotificationDisabled();
+    when(selfServiceTemplateService.mergeTemplate(any(), any(), any())).thenReturn("text");
+    service = serviceWithRealCooldown();
+
+    service.handleNotification(eventInTenant("default"));
+    service.handleNotification(eventInTenant("tenant2"));
+
+    verify(emailService, times(2)).sendFormattedEmail(any(EmailDetail.class));
+  }
+
+  @Test
+  void handleNotification_sameUserIdInSameTenant_isStillBlocked() {
+    stubNotificationEnabled();
+    stubExternalNotificationDisabled();
+    when(selfServiceTemplateService.mergeTemplate(any(), any(), any())).thenReturn("text");
+    service = serviceWithRealCooldown();
+
+    service.handleNotification(eventInTenant("default"));
+    service.handleNotification(eventInTenant("default"));
+
+    verify(emailService, times(1)).sendFormattedEmail(any(EmailDetail.class));
+  }
+
+  private SelfServiceNotificationService serviceWithRealCooldown() {
+    return new SelfServiceNotificationService(
+        selfServiceTemplateService,
+        emailService,
+        smsMessageRepository,
+        smsScheduledJobService,
+        smsProviderService,
+        new NotificationCooldownCache(Duration.ofMinutes(5), 100),
+        env,
+        externalNotificationSystemClient);
+  }
+
+  /** Login event for user id 1 in the given tenant. */
+  private SelfServiceNotificationEvent eventInTenant(String tenantId) {
+    return new SelfServiceNotificationEvent(
+        this,
+        SelfServiceNotificationEvent.Type.LOGIN_SUCCESS,
+        1L,
+        "Test",
+        "User",
+        "testuser",
+        "test@example.com",
+        "1234567890",
+        true,
+        "127.0.0.1",
+        Locale.US,
+        new FineractPlatformTenant(1L, tenantId, tenantId, "UTC", null),
+        null);
   }
 
   // ---- Tenant context restoration tests ----
