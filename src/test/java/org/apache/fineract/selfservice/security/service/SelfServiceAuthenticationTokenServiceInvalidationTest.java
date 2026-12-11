@@ -8,6 +8,7 @@ package org.apache.fineract.selfservice.security.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -17,6 +18,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.lang.reflect.Method;
@@ -64,6 +66,96 @@ class SelfServiceAuthenticationTokenServiceInvalidationTest {
 
     verify(userRepository, never()).findByIdForUpdate(any());
     verify(repository, never()).deleteAllOfUser(any());
+  }
+
+  @Test
+  void invalidateToken_locksUserAndRevokesAllTokensForActiveToken() {
+    SelfServiceAuthenticationToken accessToken = new SelfServiceAuthenticationToken();
+    accessToken.setUserId(USER_ID);
+    accessToken.setUsername(USERNAME);
+    accessToken.setToken("access-token");
+    accessToken.setTokenType(TokenType.ACCESS);
+    accessToken.setExpiresAt(LocalDateTime.now().plusDays(1));
+    when(repository.findByTokenAndTokenType("access-token", TokenType.ACCESS))
+        .thenReturn(Optional.of(accessToken));
+
+    service.invalidateToken("access-token");
+
+    InOrder order = inOrder(userRepository, repository);
+    order.verify(repository).findByTokenAndTokenType("access-token", TokenType.ACCESS);
+    order.verify(userRepository).findByIdForUpdate(USER_ID);
+    order.verify(repository).deleteAllOfUser(USER_ID);
+    verify(repository, never()).deleteByToken(any());
+  }
+
+  @Test
+  void invalidateToken_withExpiredToken_stillLocksUserAndRevokesSession() {
+    SelfServiceAuthenticationToken expiredAccessToken = new SelfServiceAuthenticationToken();
+    expiredAccessToken.setUserId(USER_ID);
+    expiredAccessToken.setUsername(USERNAME);
+    expiredAccessToken.setToken("expired-access-token");
+    expiredAccessToken.setTokenType(TokenType.ACCESS);
+    expiredAccessToken.setExpiresAt(LocalDateTime.now().minusHours(1));
+    when(repository.findByTokenAndTokenType("expired-access-token", TokenType.ACCESS))
+        .thenReturn(Optional.of(expiredAccessToken));
+
+    service.invalidateToken("expired-access-token");
+
+    InOrder order = inOrder(userRepository, repository);
+    order.verify(repository).findByTokenAndTokenType("expired-access-token", TokenType.ACCESS);
+    order.verify(userRepository).findByIdForUpdate(USER_ID);
+    order.verify(repository).deleteAllOfUser(USER_ID);
+  }
+
+  @Test
+  void invalidateToken_withBlankUnknownOrNonAccessToken_isSafeNoOp() {
+    service.invalidateToken(null);
+    service.invalidateToken("");
+    service.invalidateToken("   ");
+    verify(repository, never()).findByTokenAndTokenType(any(), any());
+    verifyNoInteractions(userRepository);
+
+    when(repository.findByTokenAndTokenType("unknown-or-refresh-token", TokenType.ACCESS))
+        .thenReturn(Optional.empty());
+    service.invalidateToken("unknown-or-refresh-token");
+
+    verify(repository).findByTokenAndTokenType("unknown-or-refresh-token", TokenType.ACCESS);
+    verifyNoInteractions(userRepository);
+    verify(repository, never()).deleteAllOfUser(any());
+    verify(repository, never()).deleteByToken(any());
+  }
+
+  @Test
+  void allowExpiredAccessTokenLookups_resolveOwnerOnlyForExistingAccessTokens() {
+    SelfServiceAuthenticationToken expiredAccessToken = new SelfServiceAuthenticationToken();
+    expiredAccessToken.setUserId(USER_ID);
+    expiredAccessToken.setUsername(USERNAME);
+    expiredAccessToken.setToken("expired-access-token");
+    expiredAccessToken.setTokenType(TokenType.ACCESS);
+    expiredAccessToken.setExpiresAt(LocalDateTime.now().minusHours(1));
+    when(repository.findByTokenAndTokenType("expired-access-token", TokenType.ACCESS))
+        .thenReturn(Optional.of(expiredAccessToken));
+    when(repository.findByTokenAndTokenType("missing-or-refresh", TokenType.ACCESS))
+        .thenReturn(Optional.empty());
+
+    assertEquals(
+        USERNAME, service.getUsernameForAccessTokenAllowingExpired("expired-access-token"));
+    assertEquals(USER_ID, service.getUserIdFromAccessTokenAllowingExpired("expired-access-token"));
+    assertNull(service.getUsernameForAccessTokenAllowingExpired("missing-or-refresh"));
+    assertNull(service.getUserIdFromAccessTokenAllowingExpired("missing-or-refresh"));
+    assertNull(service.getUsernameForAccessTokenAllowingExpired(" "));
+    assertNull(service.getUserIdFromAccessTokenAllowingExpired(null));
+  }
+
+  @Test
+  void invalidateToken_isTransactionalWithRequiredPropagation() throws NoSuchMethodException {
+    Transactional transactional =
+        SelfServiceAuthenticationTokenService.class
+            .getMethod("invalidateToken", String.class)
+            .getAnnotation(Transactional.class);
+
+    assertNotNull(transactional, "invalidateToken must run inside a transaction to hold the lock");
+    assertEquals(Propagation.REQUIRED, transactional.propagation());
   }
 
   @Test
@@ -189,6 +281,55 @@ class SelfServiceAuthenticationTokenServiceInvalidationTest {
     order.verify(repository, times(2)).save(any(SelfServiceAuthenticationToken.class));
     order.verify(userRepository).findByIdForUpdate(USER_ID);
     order.verify(repository).deleteAllOfUser(USER_ID);
+  }
+
+  @Test
+  void refreshThenLogout_revokesTheReplacementPairByUserId() {
+    // Race ordering 1: refresh commits a replacement pair before logout acquires the user lock.
+    stubRefreshToken();
+    lockUser();
+    when(repository.deleteValidToken(eq(REFRESH_TOKEN), eq(TokenType.REFRESH), any()))
+        .thenReturn(1);
+    ArgumentCaptor<SelfServiceAuthenticationToken> savedTokens =
+        ArgumentCaptor.forClass(SelfServiceAuthenticationToken.class);
+
+    service.refreshTokens(REFRESH_TOKEN);
+    verify(repository, times(2)).save(savedTokens.capture());
+    assertTrue(
+        savedTokens.getAllValues().stream().allMatch(token -> USER_ID.equals(token.getUserId())));
+
+    // Logout knows the same user id from the authenticated principal and deletes that user's
+    // current tokens, including the pair the refresh just committed.
+    when(repository.deleteAllOfUser(USER_ID)).thenReturn(savedTokens.getAllValues().size());
+    service.invalidateAllForUser(USER_ID);
+
+    InOrder order = inOrder(userRepository, repository);
+    order.verify(userRepository).findByIdForUpdate(USER_ID);
+    order.verify(repository).deleteValidToken(eq(REFRESH_TOKEN), eq(TokenType.REFRESH), any());
+    order.verify(repository, times(2)).save(any(SelfServiceAuthenticationToken.class));
+    order.verify(userRepository).findByIdForUpdate(USER_ID);
+    order.verify(repository).deleteAllOfUser(USER_ID);
+  }
+
+  @Test
+  void logoutThenRefresh_rejectsTheOldRefreshTokenAndCreatesNoReplacementPair() {
+    // Race ordering 2: logout revokes everything first. The refresh then finds nothing to use up
+    // and must fail without writing a new pair.
+    lockUser();
+    service.invalidateAllForUser(USER_ID);
+
+    stubRefreshToken();
+    when(repository.deleteValidToken(eq(REFRESH_TOKEN), eq(TokenType.REFRESH), any()))
+        .thenReturn(0);
+
+    assertThrows(BadCredentialsException.class, () -> service.refreshTokens(REFRESH_TOKEN));
+
+    InOrder order = inOrder(userRepository, repository);
+    order.verify(userRepository).findByIdForUpdate(USER_ID);
+    order.verify(repository).deleteAllOfUser(USER_ID);
+    order.verify(userRepository).findByIdForUpdate(USER_ID);
+    order.verify(repository).deleteValidToken(eq(REFRESH_TOKEN), eq(TokenType.REFRESH), any());
+    verify(repository, never()).save(any());
   }
 
   @Test

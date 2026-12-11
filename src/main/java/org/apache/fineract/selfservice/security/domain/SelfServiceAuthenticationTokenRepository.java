@@ -26,6 +26,9 @@ public interface SelfServiceAuthenticationTokenRepository
   void deleteByExpiresAtBefore(LocalDateTime now);
 
   // Logout
+  Optional<SelfServiceAuthenticationToken> findByTokenAndTokenType(
+      String token, SelfServiceAuthenticationToken.TokenType tokenType);
+
   void deleteByToken(String token);
 
   // Update methods to filter by Token Type
