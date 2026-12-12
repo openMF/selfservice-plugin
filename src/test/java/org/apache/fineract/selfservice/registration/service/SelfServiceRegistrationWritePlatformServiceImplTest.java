@@ -73,6 +73,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -577,6 +579,38 @@ class SelfServiceRegistrationWritePlatformServiceImplTest {
             PlatformApiDataValidationException.class,
             () -> service.selfEnroll("{}", httpServletRequest));
     assertOnlyPasswordError(ex);
+    verify(clientWritePlatformService, never()).createClient(any());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"null", "\"abc\"", "{}", "3", "2.5", "4294967297"})
+  void selfEnroll_rejectsAnInvalidLegalFormIdWithA400(String legalFormId) {
+    // an existing username must not turn the legalFormId 400 into a 409
+    lenient().when(appUserReadPlatformService.isUsernameExist("jdoe")).thenReturn(true);
+    when(fromApiJsonHelper.extractStringNamed(eq(SelfServiceApiConstants.usernameParamName), any()))
+        .thenReturn("jdoe");
+    when(fromApiJsonHelper.extractStringNamed(eq(SelfServiceApiConstants.passwordParamName), any()))
+        .thenReturn("Strong#Abc123");
+    when(fromApiJsonHelper.extractStringNamed(
+            eq(SelfServiceApiConstants.authenticationModeParamName), any()))
+        .thenReturn("email");
+    when(fromApiJsonHelper.extractStringNamed(eq(SelfServiceApiConstants.emailParamName), any()))
+        .thenReturn("john@test.com");
+    PasswordValidationPolicy policy = mock(PasswordValidationPolicy.class);
+    when(policy.getRegex()).thenReturn(".*");
+    when(passwordValidationPolicyRepository.findActivePasswordValidationPolicy())
+        .thenReturn(policy);
+
+    PlatformApiDataValidationException ex =
+        assertThrows(
+            PlatformApiDataValidationException.class,
+            () ->
+                service.selfEnroll(
+                    "{\"legalFormId\":" + legalFormId + ",\"firstname\":\"John\"}",
+                    httpServletRequest));
+
+    assertEquals(
+        SelfServiceApiConstants.legalFormIdParamName, ex.getErrors().get(0).getParameterName());
     verify(clientWritePlatformService, never()).createClient(any());
   }
 

@@ -148,6 +148,9 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
   /** Steps completed after enrollment token confirmation. */
   private static final String ONBOARDING_UP_TO_CONFIRMATION = "CONFIRMATION_CODE";
 
+  /** Fineract legal form id for Person. */
+  private static final int LEGAL_FORM_PERSON = 1;
+
   /** Fineract legal form id for Entity (non-person). */
   private static final int LEGAL_FORM_ENTITY = 2;
 
@@ -585,9 +588,14 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
       throw new PlatformApiDataValidationException(dataValidationErrors);
     }
 
+    JsonObject originalJson = JsonParser.parseString(apiRequestBodyAsJson).getAsJsonObject();
+    // a bad legalFormId must be a 400 even when the username already exists (409)
+    if (originalJson.has(SelfServiceApiConstants.legalFormIdParamName)) {
+      legalFormIdFrom(originalJson.get(SelfServiceApiConstants.legalFormIdParamName));
+    }
+
     validateForDuplicateUsernameForEnrollment(username);
 
-    JsonObject originalJson = JsonParser.parseString(apiRequestBodyAsJson).getAsJsonObject();
     // CRITICAL: normalize + force tenant dates (override any client-submitted submittedOnDate /
     // activationDate). Supports both Person (legalFormId=1) and Entity (legalFormId=2).
     JsonObject sanitizedJson = normalizeSelfEnrollmentClientPayload(originalJson);
@@ -1224,6 +1232,28 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
     return null;
   }
 
+  /** Reads legalFormId from the request; anything but 1 (person) or 2 (entity) is a 400. */
+  private static int legalFormIdFrom(JsonElement value) {
+    try {
+      if (value.isJsonPrimitive()) {
+        // intValueExact so 2.5 or 4294967297 is refused instead of truncated to a valid id
+        final int legalFormId = value.getAsBigDecimal().intValueExact();
+        if (legalFormId == LEGAL_FORM_PERSON || legalFormId == LEGAL_FORM_ENTITY) {
+          return legalFormId;
+        }
+      }
+    } catch (NumberFormatException | ArithmeticException e) {
+      // falls through to the validation error
+    }
+    throw new PlatformApiDataValidationException(
+        List.of(
+            ApiParameterError.parameterErrorWithValue(
+                "validation.msg.user.legalFormId.is.not.one.of.expected.enumerations",
+                "The parameter `legalFormId` must be 1 (person) or 2 (entity).",
+                SelfServiceApiConstants.legalFormIdParamName,
+                value.toString())));
+  }
+
   /**
    * Builds the Fineract client-create payload for self-enrollment.
    *
@@ -1248,7 +1278,7 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
 
     int legalFormId =
         originalJson.has(SelfServiceApiConstants.legalFormIdParamName)
-            ? originalJson.get(SelfServiceApiConstants.legalFormIdParamName).getAsInt()
+            ? legalFormIdFrom(originalJson.get(SelfServiceApiConstants.legalFormIdParamName))
             : Integer.parseInt(
                 env.getProperty("fineract.selfservice.enrollment.default-legal-form-id", "1"));
     sanitizedJson.addProperty(SelfServiceApiConstants.legalFormIdParamName, legalFormId);
