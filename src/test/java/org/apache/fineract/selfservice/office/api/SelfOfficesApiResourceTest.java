@@ -224,7 +224,6 @@ class SelfOfficesApiResourceTest {
     when(office.getId()).thenReturn(OFFICE_ID);
 
     when(uriInfo.getQueryParameters()).thenReturn(queryParameters);
-    when(queryParameters.getFirst("fields")).thenReturn(null);
     when(apiRequestParameterHelper.process(queryParameters)).thenReturn(settings);
 
     List<OfficeData> offices = List.of(office);

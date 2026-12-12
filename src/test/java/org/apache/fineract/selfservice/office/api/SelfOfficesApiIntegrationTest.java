@@ -27,6 +27,8 @@ import org.apache.fineract.selfservice.testing.support.SelfServiceTestUtils;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class SelfOfficesApiIntegrationTest extends SelfServiceIntegrationTestBase {
 
@@ -529,6 +531,32 @@ VALUES (%s, %s, %s, %s);
         .containsEntry("id", nearestA)
         .containsEntry("name", "Nearest A " + nearestSuffix)
         .doesNotContainKey("parentName");
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"address", "geolocation"})
+  void listOffices_ignoresSpaceAfterFieldSeparator(String field) {
+    final Response compact =
+        customerRequest().queryParam("fields", "id," + field).get(SELF_OFFICES_PATH);
+    final Response spaced =
+        customerRequest().queryParam("fields", "id, " + field).get(SELF_OFFICES_PATH);
+
+    assertThat(compact.statusCode()).isEqualTo(200);
+    assertThat(spaced.statusCode()).isEqualTo(200);
+    final String headOfficePath = "find { it.id == " + officeId + " }";
+    final Map<String, Object> expected = compact.jsonPath().getMap(headOfficePath);
+    assertThat(expected).containsOnlyKeys("id", field).doesNotContainEntry(field, null);
+    assertThat(spaced.jsonPath().<String, Object>getMap(headOfficePath)).isEqualTo(expected);
+  }
+
+  @Test
+  void listOffices_returnsOnlyIdWhenRequested() {
+    final Response response = customerRequest().queryParam("fields", "id").get(SELF_OFFICES_PATH);
+
+    assertThat(response.statusCode()).isEqualTo(200);
+    final String headOfficePath = "find { it.id == " + officeId + " }";
+    assertThat(response.jsonPath().<String, Object>getMap(headOfficePath))
+        .isEqualTo(Map.of("id", officeId));
   }
 
   @Test
