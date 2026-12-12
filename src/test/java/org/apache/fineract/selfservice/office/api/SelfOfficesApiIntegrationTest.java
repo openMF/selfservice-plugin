@@ -495,6 +495,27 @@ VALUES (%s, %s, %s, %s);
   }
 
   @Test
+  void officeLookups_returnRequestedFullNameEvenWhenUnconfigured() {
+    final Response detail =
+        customerRequest()
+            .queryParam("fields", "id,fullName")
+            .get(SELF_OFFICES_PATH + "/" + emptyOfficeId);
+    assertThat(detail.statusCode()).isEqualTo(200);
+    assertThat(detail.jsonPath().getMap("$"))
+        .containsOnlyKeys("id", "fullName")
+        .containsEntry("id", emptyOfficeId)
+        .containsEntry("fullName", null);
+
+    final Response list =
+        customerRequest().queryParam("fields", "id,fullName").get(SELF_OFFICES_PATH);
+    assertThat(list.statusCode()).isEqualTo(200);
+    assertThat(list.jsonPath().getList("$", Map.class))
+        .isNotEmpty()
+        .allSatisfy(office -> assertThat(office).containsOnlyKeys("id", "fullName"))
+        .contains(detail.jsonPath().getMap("$"));
+  }
+
+  @Test
   void retrieveOfficeByExternalId_returnsOnlyRequestedFields() {
     final String officePath = SELF_OFFICES_PATH + "/external-id/MX712-A-" + nearestSuffix;
     final Response response = customerRequest().queryParam("fields", "id").get(officePath);

@@ -16,7 +16,6 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anySet;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -32,7 +31,10 @@ import java.util.Map;
 import org.apache.fineract.infrastructure.core.api.ApiRequestParameterHelper;
 import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidationException;
 import org.apache.fineract.infrastructure.core.serialization.ApiRequestJsonSerializationSettings;
+import org.apache.fineract.infrastructure.core.serialization.CommandProcessingResultJsonSerializer;
 import org.apache.fineract.infrastructure.core.serialization.DefaultToApiJsonSerializer;
+import org.apache.fineract.infrastructure.core.serialization.ExcludeNothingWithPrettyPrintingOffJsonSerializerGoogleGson;
+import org.apache.fineract.infrastructure.core.serialization.GoogleGsonSerializerHelper;
 import org.apache.fineract.infrastructure.core.service.SearchParameters;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
 import org.apache.fineract.infrastructure.security.service.SqlValidator;
@@ -78,16 +80,27 @@ class SelfOfficesApiResourceTest {
 
   @BeforeEach
   void setUp() {
-    resource =
-        new SelfOfficesApiResource(
-            officeSwaggerMapper,
-            context,
-            readPlatformService,
-            toApiJsonSerializer,
-            apiRequestParameterHelper,
-            sqlValidator,
-            selfServiceOfficeReadPlatformService,
-            environment);
+    resource = officeResource(toApiJsonSerializer);
+  }
+
+  private SelfOfficesApiResource officeResource(DefaultToApiJsonSerializer<OfficeData> serializer) {
+    return new SelfOfficesApiResource(
+        officeSwaggerMapper,
+        context,
+        readPlatformService,
+        serializer,
+        apiRequestParameterHelper,
+        sqlValidator,
+        selfServiceOfficeReadPlatformService,
+        environment);
+  }
+
+  private SelfOfficesApiResource officeResourceWithRealSerializer() {
+    return officeResource(
+        new DefaultToApiJsonSerializer<>(
+            new ExcludeNothingWithPrettyPrintingOffJsonSerializerGoogleGson(),
+            new CommandProcessingResultJsonSerializer(),
+            new GoogleGsonSerializerHelper()));
   }
 
   private void mockAuthenticatedUserWithPermission() {
@@ -260,27 +273,61 @@ class SelfOfficesApiResourceTest {
   void retrieveOffice_includesFullNameWhenRequested() {
     mockAuthenticatedUserWithPermission();
     UriInfo uriInfo = officeQuery("id, fullName");
-    OfficeData office = mock(OfficeData.class);
+    OfficeData office = OfficeData.testInstance(OFFICE_ID, "Head Office");
     when(readPlatformService.retrieveOffice(OFFICE_ID)).thenReturn(office);
-    when(toApiJsonSerializer.serialize(any(), eq(office), anySet())).thenReturn("{\"id\":1}");
     when(selfServiceOfficeReadPlatformService.retrieveOfficeFullNames(List.of(OFFICE_ID)))
         .thenReturn(Map.of(OFFICE_ID, FULL_NAME));
 
-    JsonNode response = new ObjectMapper().readTree(resource.retrieveOffice(OFFICE_ID, uriInfo));
+    JsonNode response =
+        new ObjectMapper()
+            .readTree(officeResourceWithRealSerializer().retrieveOffice(OFFICE_ID, uriInfo));
 
+    assertEquals(2, response.size());
+    assertEquals(OFFICE_ID.longValue(), response.get("id").asLong());
     assertEquals(FULL_NAME, response.get("fullName").asString());
+  }
+
+  @Test
+  void retrieveOffices_includesFullNameWhenRequested() {
+    mockAuthenticatedUserWithPermission();
+    UriInfo uriInfo = officeQuery("id, fullName");
+    Long otherOfficeId = 2L;
+    when(readPlatformService.retrieveAllOffices(anyBoolean(), any(SearchParameters.class)))
+        .thenReturn(
+            List.of(
+                OfficeData.testInstance(OFFICE_ID, "Head Office"),
+                OfficeData.testInstance(otherOfficeId, "Branch Office")));
+    when(selfServiceOfficeReadPlatformService.retrieveOfficeFullNames(
+            List.of(OFFICE_ID, otherOfficeId)))
+        .thenReturn(Map.of(OFFICE_ID, FULL_NAME));
+
+    JsonNode response =
+        new ObjectMapper()
+            .readTree(
+                officeResourceWithRealSerializer().retrieveOffices(uriInfo, false, null, null));
+
+    assertEquals(2, response.size());
+    assertEquals(2, response.get(0).size());
+    assertEquals(OFFICE_ID.longValue(), response.get(0).get("id").asLong());
+    assertEquals(FULL_NAME, response.get(0).get("fullName").asString());
+    assertEquals(2, response.get(1).size());
+    assertEquals(otherOfficeId.longValue(), response.get(1).get("id").asLong());
+    assertTrue(response.get(1).get("fullName").isNull());
   }
 
   @Test
   void retrieveOffice_respectsFieldSelection() {
     mockAuthenticatedUserWithPermission();
     UriInfo uriInfo = officeQuery("id");
-    OfficeData office = mock(OfficeData.class);
+    OfficeData office = OfficeData.testInstance(OFFICE_ID, "Head Office");
     when(readPlatformService.retrieveOffice(OFFICE_ID)).thenReturn(office);
-    when(toApiJsonSerializer.serialize(any(), eq(office), anySet())).thenReturn("{\"id\":1}");
 
-    assertFalse(
-        new ObjectMapper().readTree(resource.retrieveOffice(OFFICE_ID, uriInfo)).has("fullName"));
+    JsonNode response =
+        new ObjectMapper()
+            .readTree(officeResourceWithRealSerializer().retrieveOffice(OFFICE_ID, uriInfo));
+
+    assertEquals(1, response.size());
+    assertEquals(OFFICE_ID.longValue(), response.get("id").asLong());
     verify(selfServiceOfficeReadPlatformService, never()).retrieveOfficeFullNames(any());
   }
 
