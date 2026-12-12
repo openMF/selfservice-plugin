@@ -183,6 +183,21 @@ public class SelfServiceAuthenticationTokenService {
   }
 
   /**
+   * Resolves the username of a previously issued {@code ACCESS} token even if it has expired. Used
+   * solely so logout can revoke the session and its companion refresh token.
+   */
+  @Transactional(readOnly = true)
+  public String getUsernameForAccessTokenAllowingExpired(String token) {
+    if (StringUtils.isBlank(token)) {
+      return null;
+    }
+    return repository
+        .findByTokenAndTokenType(token, SelfServiceAuthenticationToken.TokenType.ACCESS)
+        .map(SelfServiceAuthenticationToken::getUsername)
+        .orElse(null);
+  }
+
+  /**
    * Retrieves the user ID associated with the given access token, if the token is valid and not
    * expired.
    *
@@ -197,6 +212,21 @@ public class SelfServiceAuthenticationTokenService {
     return repository
         .findByTokenAndTokenTypeAndExpiresAtAfter(
             token, SelfServiceAuthenticationToken.TokenType.ACCESS, LocalDateTime.now())
+        .map(SelfServiceAuthenticationToken::getUserId)
+        .orElse(null);
+  }
+
+  /**
+   * Resolves the user ID of a previously issued {@code ACCESS} token even if it has expired, so
+   * logout can identify the owner and revoke the entire session.
+   */
+  @Transactional(readOnly = true)
+  public Long getUserIdFromAccessTokenAllowingExpired(String token) {
+    if (StringUtils.isBlank(token)) {
+      return null;
+    }
+    return repository
+        .findByTokenAndTokenType(token, SelfServiceAuthenticationToken.TokenType.ACCESS)
         .map(SelfServiceAuthenticationToken::getUserId)
         .orElse(null);
   }
@@ -259,10 +289,19 @@ public class SelfServiceAuthenticationTokenService {
     }
   }
 
+  /**
+   * Revokes the entire session (all access and refresh tokens) for the user owning {@code token},
+   * using the same user-level pessimistic lock as {@link #refreshTokens} and {@link
+   * #invalidateAllForUser}. Blank, unknown, and already-expired tokens are handled safely.
+   */
   @Transactional
   public void invalidateToken(String token) {
-    if (StringUtils.isNotBlank(token)) {
-      repository.deleteByToken(token);
+    if (StringUtils.isBlank(token)) {
+      return;
     }
+    repository
+        .findByTokenAndTokenType(token, SelfServiceAuthenticationToken.TokenType.ACCESS)
+        .map(SelfServiceAuthenticationToken::getUserId)
+        .ifPresent(this::invalidateAllForUser);
   }
 }

@@ -26,6 +26,7 @@ import org.junit.jupiter.api.Test;
 class SelfAuthenticationApiResourceIntegrationTest extends SelfServiceIntegrationTestBase {
 
   private static final String REFRESH_PATH = SelfServiceTestUtils.SELF_AUTH_PATH + "/token";
+  private static final String LOGOUT_PATH = SelfServiceTestUtils.SELF_AUTH_PATH + "/logout";
 
   @Test
   @DisplayName("POST /v1/self/authentication with missing credentials returns 400")
@@ -89,6 +90,87 @@ class SelfAuthenticationApiResourceIntegrationTest extends SelfServiceIntegratio
   @DisplayName("POST /v1/self/authentication/token with an unknown token returns 401")
   void refresh_withUnknownToken_returns401() {
     assertEquals(401, refresh("{\"refreshToken\":\"bm90LWEtcmVhbC10b2tlbg==\"}").statusCode());
+  }
+
+  @Test
+  @DisplayName(
+      "POST /v1/self/authentication/logout revokes both the access token and the refresh token")
+  void logout_revokesBothAccessAndRefreshTokens() {
+    String username = insertSelfServiceUser();
+    Response login = SelfServiceTestUtils.authenticate(getFineractPort(), username, "password");
+    assertEquals(200, login.statusCode(), login.asString());
+    String accessKey = login.path("base64EncodedAuthenticationKey");
+    String refreshToken = login.path("refreshToken");
+
+    Response logout =
+        given(SelfServiceTestUtils.requestSpec(getFineractPort()))
+            .header("Authorization", "Basic " + accessKey)
+            .body("{}")
+            .when()
+            .post(LOGOUT_PATH);
+    assertEquals(200, logout.statusCode(), logout.asString());
+    assertEquals("success", logout.path("status"));
+    assertEquals("Logged out successfully", logout.path("message"));
+
+    // The old access token must be rejected.
+    given(SelfServiceTestUtils.requestSpec(getFineractPort()))
+        .header("Authorization", "Basic " + accessKey)
+        .when()
+        .get(SelfServiceTestUtils.SELF_CLIENTS_PATH)
+        .then()
+        .statusCode(401);
+
+    // The old refresh token must not mint a new token pair after logout.
+    assertEquals(401, refresh("{\"refreshToken\":\"" + refreshToken + "\"}").statusCode());
+  }
+
+  @Test
+  @DisplayName(
+      "POST /v1/self/authentication/logout accepts an expired access token and revokes its refresh"
+          + " token")
+  void logout_withExpiredAccessToken_revokesRefreshToken() {
+    String username = insertSelfServiceUser();
+    Response login = SelfServiceTestUtils.authenticate(getFineractPort(), username, "password");
+    assertEquals(200, login.statusCode(), login.asString());
+    String accessKey = login.path("base64EncodedAuthenticationKey");
+    String refreshToken = login.path("refreshToken");
+
+    executeSqlInPostgres(
+        "UPDATE self_service_auth_token SET expires_at = NOW() - INTERVAL '1 hour' "
+            + "WHERE username = %s AND token_type = 'ACCESS';",
+        username);
+
+    // Other self-service endpoints must still reject the expired access token.
+    given(SelfServiceTestUtils.requestSpec(getFineractPort()))
+        .header("Authorization", "Basic " + accessKey)
+        .when()
+        .get(SelfServiceTestUtils.SELF_CLIENTS_PATH)
+        .then()
+        .statusCode(401);
+
+    // Logout must still accept the previously issued expired access token and revoke the session.
+    Response logout =
+        given(SelfServiceTestUtils.requestSpec(getFineractPort()))
+            .header("Authorization", "Basic " + accessKey)
+            .body("{}")
+            .when()
+            .post(LOGOUT_PATH);
+    assertEquals(200, logout.statusCode(), logout.asString());
+    assertEquals("success", logout.path("status"));
+    assertEquals("Logged out successfully", logout.path("message"));
+
+    // The old refresh token must be rejected after logout.
+    assertEquals(401, refresh("{\"refreshToken\":\"" + refreshToken + "\"}").statusCode());
+
+    // Once revoked, the expired access token no longer exists in the DB and cannot authenticate
+    // logout again.
+    given(SelfServiceTestUtils.requestSpec(getFineractPort()))
+        .header("Authorization", "Basic " + accessKey)
+        .body("{}")
+        .when()
+        .post(LOGOUT_PATH)
+        .then()
+        .statusCode(401);
   }
 
   private static Response refresh(String body) {

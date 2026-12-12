@@ -107,6 +107,62 @@ class SelfServiceTokenAuthenticationProviderTest {
     assertFalse(provider.supports(UsernamePasswordAuthenticationToken.class));
   }
 
+  @Test
+  void authenticate_allowingExpired_withAccessToken_authenticatesWithoutExtendingExpiry() {
+    String token = "expired-access-token";
+    String username = "activeUser";
+    SelfServiceTokenAuthenticationToken authRequest =
+        new SelfServiceTokenAuthenticationToken(token, true);
+    authRequest.setDetails("remoteAddress");
+
+    UserDetails userDetails = mock(UserDetails.class);
+    when(userDetails.getPassword()).thenReturn("encodedPass");
+    when(userDetails.isEnabled()).thenReturn(true);
+    doReturn(Collections.singletonList(new SimpleGrantedAuthority("ROLE_USER")))
+        .when(userDetails)
+        .getAuthorities();
+
+    when(tokenService.getUsernameForAccessTokenAllowingExpired(token)).thenReturn(username);
+    when(userDetailsService.loadUserByUsername(username)).thenReturn(userDetails);
+
+    Authentication result = provider.authenticate(authRequest);
+
+    assertNotNull(result);
+    assertTrue(result instanceof UsernamePasswordAuthenticationToken);
+    assertEquals(userDetails, result.getPrincipal());
+    verify(tokenService).getUsernameForAccessTokenAllowingExpired(token);
+    verify(tokenService, never()).getUsernameForAccessToken(anyString());
+    verify(tokenService, never()).extendAccessTokenExpiry(anyString(), anyInt());
+  }
+
+  @Test
+  void authenticate_allowingExpired_withUnknownOrRefreshToken_throwsBadCredentialsException() {
+    String token = "unknown-or-refresh-token";
+    SelfServiceTokenAuthenticationToken authRequest =
+        new SelfServiceTokenAuthenticationToken(token, true);
+    when(tokenService.getUsernameForAccessTokenAllowingExpired(token)).thenReturn(null);
+
+    assertThrows(BadCredentialsException.class, () -> provider.authenticate(authRequest));
+    verify(userDetailsService, never()).loadUserByUsername(anyString());
+    verify(tokenService, never()).extendAccessTokenExpiry(anyString(), anyInt());
+  }
+
+  @Test
+  void authenticate_allowingExpired_withDisabledUser_throwsDisabledException() {
+    String token = "expired-access-token";
+    String username = "disabledUser";
+    SelfServiceTokenAuthenticationToken authRequest =
+        new SelfServiceTokenAuthenticationToken(token, true);
+    UserDetails userDetails = mock(UserDetails.class);
+
+    when(tokenService.getUsernameForAccessTokenAllowingExpired(token)).thenReturn(username);
+    when(userDetailsService.loadUserByUsername(username)).thenReturn(userDetails);
+    when(userDetails.isEnabled()).thenReturn(false);
+
+    assertThrows(DisabledException.class, () -> provider.authenticate(authRequest));
+    verify(tokenService, never()).extendAccessTokenExpiry(anyString(), anyInt());
+  }
+
   private String anyString() {
     return org.mockito.ArgumentMatchers.anyString();
   }
