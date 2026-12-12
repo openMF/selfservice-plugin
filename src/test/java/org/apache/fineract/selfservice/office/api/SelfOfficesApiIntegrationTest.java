@@ -27,6 +27,8 @@ import org.apache.fineract.selfservice.testing.support.SelfServiceTestUtils;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class SelfOfficesApiIntegrationTest extends SelfServiceIntegrationTestBase {
 
@@ -495,6 +497,78 @@ VALUES (%s, %s, %s, %s);
   }
 
   @Test
+  void retrieveOfficeById_returnsRequestedAddressAndGeolocation() {
+    final String officePath = SELF_OFFICES_PATH + "/" + officeId;
+    final Response details = customerRequest().get(officePath + "/details");
+    final Response response =
+        customerRequest().queryParam("fields", "id,address, geolocation").get(officePath);
+
+    assertThat(details.statusCode()).isEqualTo(200);
+    assertThat(response.statusCode()).isEqualTo(200);
+    assertThat(response.jsonPath().getMap("$")).containsOnlyKeys("id", "address", "geolocation");
+    assertThat(response.jsonPath().getInt("id")).isEqualTo(officeId);
+    assertThat(response.jsonPath().getString("address.state")).isEqualTo("Test State");
+    assertThat(response.jsonPath().getString("address.country")).isEqualTo("Test Country");
+    assertThat(response.jsonPath().getMap("geolocation"))
+        .containsKeys("latitude", "longitude")
+        .containsEntry("source", "OFFICE_GEOLOCATION")
+        .isEqualTo(details.jsonPath().getMap("geolocation"));
+  }
+
+  @Test
+  void retrieveOfficeById_onlyAddsExplicitlyRequestedSections() {
+    final String officePath = SELF_OFFICES_PATH + "/" + officeId;
+    final Response address = customerRequest().queryParam("fields", "id,address").get(officePath);
+    final Response geolocation =
+        customerRequest().queryParam("fields", "id,geolocation").get(officePath);
+    final Response id = customerRequest().queryParam("fields", "id").get(officePath);
+    final Response defaults = customerRequest().get(officePath);
+
+    assertThat(address.statusCode()).isEqualTo(200);
+    assertThat(address.jsonPath().getMap("$")).containsOnlyKeys("id", "address");
+    assertThat(geolocation.statusCode()).isEqualTo(200);
+    assertThat(geolocation.jsonPath().getMap("$")).containsOnlyKeys("id", "geolocation");
+    assertThat(id.statusCode()).isEqualTo(200);
+    assertThat(id.jsonPath().getMap("$")).isEqualTo(Map.of("id", officeId));
+    assertThat(defaults.statusCode()).isEqualTo(200);
+    assertThat(defaults.jsonPath().getMap("$"))
+        .containsKeys("id", "name", "fullName")
+        .doesNotContainKeys("address", "geolocation");
+  }
+
+  @Test
+  void retrieveOfficeById_omitsRequestedSectionsWhenUnconfigured() {
+    final Response response =
+        customerRequest()
+            .queryParam("fields", "id,address,geolocation")
+            .get(SELF_OFFICES_PATH + "/" + emptyOfficeId);
+
+    assertThat(response.statusCode()).isEqualTo(200);
+    assertThat(response.jsonPath().getMap("$")).isEqualTo(Map.of("id", emptyOfficeId));
+  }
+
+  @Test
+  void officeLookups_returnRequestedFullNameEvenWhenUnconfigured() {
+    final Response detail =
+        customerRequest()
+            .queryParam("fields", "id,fullName")
+            .get(SELF_OFFICES_PATH + "/" + emptyOfficeId);
+    assertThat(detail.statusCode()).isEqualTo(200);
+    assertThat(detail.jsonPath().getMap("$"))
+        .containsOnlyKeys("id", "fullName")
+        .containsEntry("id", emptyOfficeId)
+        .containsEntry("fullName", null);
+
+    final Response list =
+        customerRequest().queryParam("fields", "id,fullName").get(SELF_OFFICES_PATH);
+    assertThat(list.statusCode()).isEqualTo(200);
+    assertThat(list.jsonPath().getList("$", Map.class))
+        .isNotEmpty()
+        .allSatisfy(office -> assertThat(office).containsOnlyKeys("id", "fullName"))
+        .contains(detail.jsonPath().getMap("$"));
+  }
+
+  @Test
   void retrieveOfficeByExternalId_returnsOnlyRequestedFields() {
     final String officePath = SELF_OFFICES_PATH + "/external-id/MX712-A-" + nearestSuffix;
     final Response response = customerRequest().queryParam("fields", "id").get(officePath);
@@ -508,6 +582,32 @@ VALUES (%s, %s, %s, %s);
         .containsEntry("id", nearestA)
         .containsEntry("name", "Nearest A " + nearestSuffix)
         .doesNotContainKey("parentName");
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"address", "geolocation"})
+  void listOffices_ignoresSpaceAfterFieldSeparator(String field) {
+    final Response compact =
+        customerRequest().queryParam("fields", "id," + field).get(SELF_OFFICES_PATH);
+    final Response spaced =
+        customerRequest().queryParam("fields", "id, " + field).get(SELF_OFFICES_PATH);
+
+    assertThat(compact.statusCode()).isEqualTo(200);
+    assertThat(spaced.statusCode()).isEqualTo(200);
+    final String headOfficePath = "find { it.id == " + officeId + " }";
+    final Map<String, Object> expected = compact.jsonPath().getMap(headOfficePath);
+    assertThat(expected).containsOnlyKeys("id", field).doesNotContainEntry(field, null);
+    assertThat(spaced.jsonPath().<String, Object>getMap(headOfficePath)).isEqualTo(expected);
+  }
+
+  @Test
+  void listOffices_returnsOnlyIdWhenRequested() {
+    final Response response = customerRequest().queryParam("fields", "id").get(SELF_OFFICES_PATH);
+
+    assertThat(response.statusCode()).isEqualTo(200);
+    final String headOfficePath = "find { it.id == " + officeId + " }";
+    assertThat(response.jsonPath().<String, Object>getMap(headOfficePath))
+        .isEqualTo(Map.of("id", officeId));
   }
 
   @Test

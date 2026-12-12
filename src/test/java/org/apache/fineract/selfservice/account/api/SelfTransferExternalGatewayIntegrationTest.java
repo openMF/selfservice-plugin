@@ -27,6 +27,7 @@ import java.util.UUID;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import org.apache.fineract.selfservice.registration.SelfServiceApiConstants;
+import org.apache.fineract.selfservice.stepup.service.StepUpCrypto;
 import org.apache.fineract.selfservice.testing.support.SelfServiceIntegrationTestBase;
 import org.apache.fineract.selfservice.testing.support.SelfServiceTestUtils;
 import org.junit.jupiter.api.AfterAll;
@@ -132,6 +133,7 @@ class SelfTransferExternalGatewayIntegrationTest extends SelfServiceIntegrationT
     setServiceProperty("SELF_SERVICE_STEP_UP", "enabled", "true");
     setServiceProperty("SELF_SERVICE_STEP_UP", "challengeRateLimit", "50");
     setServiceProperty("SELF_SERVICE_STEP_UP", "protectedActions", "CONFIRM_TRANSFER");
+    setServiceProperty("SinpeService", "isEnabled", "true");
     gatewayAdmin().post("/__admin/reset").then().statusCode(200);
     stubGateway("GET", "/pin/api/v1/accounts/.*/info", destinationInfo());
   }
@@ -178,6 +180,59 @@ class SelfTransferExternalGatewayIntegrationTest extends SelfServiceIntegrationT
     assertEquals(
         "error.msg.selfservice.stepup.invalid", retry.path("userMessageGlobalisationCode"));
     assertEquals(1, gatewayCalls(SINPE_TRANSFER_PATH), "the same token must not send it again");
+  }
+
+  @Test
+  @DisplayName("SINPE accepted with an empty answer: confirmed once, never sent twice")
+  void sinpe_acceptedWithEmptyAnswer_isSentOnce() {
+    stubGateway("POST", SINPE_TRANSFER_PATH, "");
+    Session session = newUser();
+    Map<String, Object> body = sinpeConfirm(session, "40.00");
+    String token = confirmToken(session, body);
+
+    Response confirmed = confirm(session, token, body);
+    assertEquals(200, confirmed.statusCode(), confirmed.asString());
+    assertEquals("SINPE_MOVIL", confirmed.path("transferType"));
+    assertEquals(1, gatewayCalls(SINPE_TRANSFER_PATH));
+
+    Response retry = confirm(session, token, body);
+    assertEquals(403, retry.statusCode(), retry.asString());
+    assertEquals(
+        "error.msg.selfservice.stepup.invalid", retry.path("userMessageGlobalisationCode"));
+    assertEquals(1, gatewayCalls(SINPE_TRANSFER_PATH), "the same token must not send it again");
+  }
+
+  @Test
+  @DisplayName("SINPE disabled: refused before the gateway, the fee and the token")
+  void sinpe_disabled_isRefusedBeforeGatewayFeeAndTokenConsumption() {
+    Session session = newUser();
+    Map<String, Object> body = sinpeConfirm(session, "40.00");
+    String token = confirmToken(session, body);
+    BigDecimal before = balance(session.account());
+    setServiceProperty("SinpeService", "isEnabled", "false");
+
+    Response rejected = confirm(session, token, body);
+
+    assertEquals(403, rejected.statusCode(), rejected.asString());
+    assertEquals(
+        "error.msg.sinpe.service.disabled",
+        rejected.path("errors[0].userMessageGlobalisationCode"));
+    assertEquals(0, gatewayCalls(SINPE_TRANSFER_PATH));
+    assertEquals(0, before.compareTo(balance(session.account())));
+    String grantHash = StepUpCrypto.sha256Hex(token);
+    assertEquals(
+        "VERIFIED",
+        querySingleValueInPostgres(
+            "SELECT status FROM m_selfservice_stepup_challenge WHERE grant_hash = '"
+                + grantHash
+                + "'"));
+    assertEquals(
+        "true",
+        querySingleValueInPostgres(
+            "SELECT (consumed_at IS NULL)::text FROM m_selfservice_stepup_challenge WHERE"
+                + " grant_hash = '"
+                + grantHash
+                + "'"));
   }
 
   @Test
@@ -342,6 +397,18 @@ class SelfTransferExternalGatewayIntegrationTest extends SelfServiceIntegrationT
         .statusCode(200)
         .extract()
         .path("count");
+  }
+
+  private static BigDecimal balance(SeedResult account) {
+    String value =
+        given(admin())
+            .get(CP + "/savingsaccounts/" + account.savingsId())
+            .then()
+            .statusCode(200)
+            .extract()
+            .jsonPath()
+            .getString("summary.accountBalance");
+    return new BigDecimal(value).setScale(2, java.math.RoundingMode.HALF_UP);
   }
 
   // ---------------------------------------------------------------------------------------------
