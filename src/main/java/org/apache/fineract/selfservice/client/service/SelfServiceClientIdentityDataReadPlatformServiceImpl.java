@@ -90,8 +90,6 @@ public class SelfServiceClientIdentityDataReadPlatformServiceImpl
           externalId, "HTTP " + response.getStatusCode().value());
     }
 
-    log.info("PERSON DATA response {}", body);
-
     // Business-level error payload from the external system, e.g.:
     // { "status": "ERROR", "descripcion": "La cédula ..., no reporta información" }
     if (isExternalErrorPayload(body)) {

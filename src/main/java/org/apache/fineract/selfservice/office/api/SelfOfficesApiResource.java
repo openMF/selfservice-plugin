@@ -30,6 +30,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
 import org.apache.fineract.infrastructure.core.annotation.PartialResponseParameters;
 import org.apache.fineract.infrastructure.core.api.ApiRequestParameterHelper;
@@ -90,6 +91,10 @@ public class SelfOfficesApiResource {
               "allowedParents",
               "address",
               "geolocation"));
+
+  private static final Set<String> OFFICE_LOOKUP_RESPONSE_DATA_PARAMETERS =
+      Stream.concat(RESPONSE_DATA_PARAMETERS.stream(), Stream.of("fullName"))
+          .collect(Collectors.toUnmodifiableSet());
 
   private static final String RESOURCE_NAME_FOR_PERMISSIONS = "OFFICE";
 
@@ -156,19 +161,17 @@ public class SelfOfficesApiResource {
         apiRequestParameterHelper.process(uriInfo.getQueryParameters());
 
     final String serializedOffices =
-        toApiJsonSerializer.serialize(settings, offices, RESPONSE_DATA_PARAMETERS);
-
-    final String fields = uriInfo.getQueryParameters().getFirst("fields");
+        toApiJsonSerializer.serialize(settings, offices, OFFICE_LOOKUP_RESPONSE_DATA_PARAMETERS);
 
     final Set<String> requestedFields =
-        fields == null || fields.isBlank() ? null : new HashSet<>(Arrays.asList(fields.split(",")));
+        settings.isPartialResponseRequired() ? settings.getParametersForPartialResponse() : null;
 
     final boolean includeAddress = requestedFields == null || requestedFields.contains("address");
 
     final boolean includeGeolocation =
         requestedFields == null || requestedFields.contains("geolocation");
 
-    final boolean includeFullName = requestedFields == null || requestedFields.contains("fullName");
+    final boolean includeFullName = includesFullName(settings);
 
     if (!includeAddress && !includeGeolocation && !includeFullName) {
       return serializedOffices;
@@ -426,13 +429,9 @@ public class SelfOfficesApiResource {
       office = OfficeData.appendedTemplate(office, allowedParents);
     }
     final String serializedOffice =
-        toApiJsonSerializer.serialize(settings, office, RESPONSE_DATA_PARAMETERS);
-    final String fields = uriInfo.getQueryParameters().getFirst("fields");
+        toApiJsonSerializer.serialize(settings, office, OFFICE_LOOKUP_RESPONSE_DATA_PARAMETERS);
     final Set<String> requestedFields = settings.getParametersForPartialResponse();
-    final boolean includeFullName =
-        fields == null
-            || fields.isBlank()
-            || Arrays.stream(fields.split(",")).map(String::strip).anyMatch("fullName"::equals);
+    final boolean includeFullName = includesFullName(settings);
     final boolean includeAddress = requestedFields.contains("address");
     final boolean includeGeolocation = requestedFields.contains("geolocation");
     if (!includeFullName && !includeAddress && !includeGeolocation) {
@@ -464,6 +463,11 @@ public class SelfOfficesApiResource {
       return OBJECT_MAPPER.writeValueAsString(officeJson);
     }
     return serializedOffice;
+  }
+
+  private static boolean includesFullName(ApiRequestJsonSerializationSettings settings) {
+    return !settings.isPartialResponseRequired()
+        || settings.getParametersForPartialResponse().contains("fullName");
   }
 
   /** Retrieves a single office by its external identifier. */
