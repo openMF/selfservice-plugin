@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.fineract.infrastructure.core.exception.GeneralPlatformDomainRuleException;
 import org.apache.fineract.selfservice.account.data.SinpeSubscriptionEditRequest;
 import org.apache.fineract.selfservice.account.data.SinpeSubscriptionRequest;
 import org.apache.fineract.selfservice.account.data.SinpeTransferRequest;
@@ -78,6 +79,15 @@ public class SinpeExternalApiClient {
     return enabled;
   }
 
+  private Map<String, String> requireEnabledProperties() {
+    Map<String, String> props = getServiceProperties();
+    if (!isEnabled(props)) {
+      throw new GeneralPlatformDomainRuleException(
+          "error.msg.sinpe.service.disabled", "SinpeService is disabled in configuration");
+    }
+    return props;
+  }
+
   /** Retrieves the base host URL from the database configuration. */
   private String getHost(Map<String, String> props) {
     String host = props.getOrDefault("host", "");
@@ -106,14 +116,7 @@ public class SinpeExternalApiClient {
   public void createSubscription(SinpeSubscriptionRequest request) {
     log.info(
         "createSubscription START phone={}", request != null ? request.getPhoneNumber() : null);
-    Map<String, String> props = getServiceProperties();
-    if (!isEnabled(props)) {
-      log.warn(
-          "SinpeService is disabled in c_external_service. Skipping createSubscription for phone:"
-              + " {}",
-          request.getPhoneNumber());
-      return;
-    }
+    Map<String, String> props = requireEnabledProperties();
     String url = getHost(props) + "/subscription";
     log.info("createSubscription calling POST url={}", url);
     HttpEntity<SinpeSubscriptionRequest> entity = new HttpEntity<>(request, buildHeaders(props));
@@ -130,13 +133,7 @@ public class SinpeExternalApiClient {
 
   public void editSubscription(SinpeSubscriptionEditRequest request) {
     log.info("editSubscription START phone={}", request != null ? request.getPhoneNumber() : null);
-    Map<String, String> props = getServiceProperties();
-    if (!isEnabled(props)) {
-      log.warn(
-          "SinpeService is disabled in c_external_service. Skipping editSubscription for phone: {}",
-          request.getPhoneNumber());
-      return;
-    }
+    Map<String, String> props = requireEnabledProperties();
     String url = getHost(props) + "/subscription/edit";
     log.info("editSubscription calling POST url={}", url);
     HttpEntity<SinpeSubscriptionEditRequest> entity =
@@ -154,14 +151,7 @@ public class SinpeExternalApiClient {
 
   public void deleteSubscription(String phoneNumber) {
     log.info("deleteSubscription START phone={}", phoneNumber);
-    Map<String, String> props = getServiceProperties();
-    if (!isEnabled(props)) {
-      log.warn(
-          "SinpeService is disabled in c_external_service. Skipping deleteSubscription for phone:"
-              + " {}",
-          phoneNumber);
-      return;
-    }
+    Map<String, String> props = requireEnabledProperties();
     String url = getHost(props) + "/subscription/" + phoneNumber;
     log.info("deleteSubscription calling DELETE url={}", url);
     HttpEntity<Void> entity = new HttpEntity<>(buildHeaders(props));
@@ -184,13 +174,7 @@ public class SinpeExternalApiClient {
     log.info(
         "transferToPhone START destinationPhone={}",
         request != null ? request.getDestinationPhone() : null);
-    Map<String, String> props = getServiceProperties();
-    if (!isEnabled(props)) {
-      log.warn(
-          "SinpeService is disabled in c_external_service. Skipping transferToPhone for phone: {}",
-          request.getDestinationPhone());
-      return null;
-    }
+    Map<String, String> props = requireEnabledProperties();
     String url = getHost(props) + "/transfer/account-to-phone";
     log.info("transferToPhone calling POST url={}", url);
     HttpEntity<SinpeTransferRequest> entity = new HttpEntity<>(request, buildHeaders(props));

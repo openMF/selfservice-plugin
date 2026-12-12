@@ -41,6 +41,7 @@ import org.apache.fineract.infrastructure.core.data.CommandProcessingResult;
 import org.apache.fineract.infrastructure.core.data.CommandProcessingResultBuilder;
 import org.apache.fineract.infrastructure.core.domain.ExternalId;
 import org.apache.fineract.infrastructure.core.domain.FineractPlatformTenant;
+import org.apache.fineract.infrastructure.core.exception.GeneralPlatformDomainRuleException;
 import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidationException;
 import org.apache.fineract.infrastructure.core.serialization.FromJsonHelper;
 import org.apache.fineract.infrastructure.core.service.ExternalIdFactory;
@@ -691,6 +692,87 @@ class SelfAccountTransferWritePlatformServiceImplTest {
     verify(registration).markConsumed();
     verify(sinpeExternalApiClient).transferToPhone(any());
     verify(applicationEventPublisher).publishEvent(any());
+  }
+
+  /**
+   * MX-503: a null answer still means the gateway accepted the transfer. Treating it as a failure
+   * would roll back the confirm with the consumed OTP and let the same transfer be sent again.
+   */
+  @Test
+  void confirmTransfer_sinpeGatewayAcceptsNullAnswer_completesAndKeepsTheOtpConsumed()
+      throws Exception {
+    SelfServiceRegistration registration = ownSourceWithValidOtp();
+    when(sinpeExternalApiClient.transferToPhone(any())).thenReturn(null);
+
+    Object result = service.confirmTransfer(confirmRequest("SINPE_MOVIL"), httpRequest);
+
+    assertEquals("SINPE_MOVIL", ((Map<?, ?>) result).get("transferType"));
+    verify(registration).markConsumed();
+    verify(sinpeExternalApiClient).transferToPhone(any());
+    verify(feeCollectionService).collectFee(any());
+    verify(applicationEventPublisher).publishEvent(any());
+  }
+
+  /** MX-503: an empty answer is accepted too, and the response falls back to the request data. */
+  @Test
+  void confirmTransfer_sinpeGatewayAcceptsEmptyAnswer_completesAndKeepsTheOtpConsumed()
+      throws Exception {
+    SelfServiceRegistration registration = ownSourceWithValidOtp();
+    when(sinpeExternalApiClient.transferToPhone(any())).thenReturn("");
+
+    Object result = service.confirmTransfer(confirmRequest("SINPE_MOVIL"), httpRequest);
+
+    assertEquals("SINPE_MOVIL", ((Map<?, ?>) result).get("transferType"));
+    Map<?, ?> data = (Map<?, ?>) ((Map<?, ?>) result).get("data");
+    assertEquals(0, BigDecimal.TEN.compareTo((BigDecimal) data.get("debitedAmount")));
+    verify(registration).markConsumed();
+    verify(sinpeExternalApiClient).transferToPhone(any());
+    verify(feeCollectionService).collectFee(any());
+    verify(applicationEventPublisher).publishEvent(any());
+  }
+
+  @Test
+  void confirmTransfer_sinpeGatewayAcceptsJsonAnswer_returnsGatewayData() throws Exception {
+    SelfServiceRegistration registration = ownSourceWithValidOtp();
+    when(sinpeExternalApiClient.transferToPhone(any()))
+        .thenReturn("{\"operationId\":\"SINPE-OP-1\",\"debitedAmount\":10,\"currency\":\"CRC\"}");
+
+    Object result = service.confirmTransfer(confirmRequest("SINPE_MOVIL"), httpRequest);
+
+    assertEquals("SINPE_MOVIL", ((Map<?, ?>) result).get("transferType"));
+    Map<?, ?> data = (Map<?, ?>) ((Map<?, ?>) result).get("data");
+    assertEquals("SINPE-OP-1", data.get("operationId"));
+    assertEquals(0, BigDecimal.TEN.compareTo((BigDecimal) data.get("debitedAmount")));
+    verify(registration).markConsumed();
+    verify(sinpeExternalApiClient).transferToPhone(any());
+    verify(feeCollectionService).collectFee(any());
+    verify(applicationEventPublisher).publishEvent(any());
+  }
+
+  /**
+   * MX-742: a disabled SINPE service is rejected before dispatch, so no fee, OTP or notification
+   * happens. The client throws the 403 domain exception before it calls the gateway.
+   */
+  @Test
+  void confirmTransfer_sinpeDisabled_isRejectedBeforeFeeOtpOrNotification() {
+    stepUpProtectsConfirmation(true);
+    SavingsAccount ownSavings = savingsAccount(SAVINGS_ID, ownClient, new BigDecimal("100.00"));
+    numericSourceAccount(SAVINGS_ID, ownSavings);
+    when(sinpeExternalApiClient.transferToPhone(any()))
+        .thenThrow(
+            new GeneralPlatformDomainRuleException(
+                "error.msg.sinpe.service.disabled", "SinpeService is disabled in configuration"));
+
+    GeneralPlatformDomainRuleException error =
+        assertThrows(
+            GeneralPlatformDomainRuleException.class,
+            () -> service.confirmTransfer(confirmRequest("SINPE_MOVIL"), httpRequest));
+
+    assertEquals("error.msg.sinpe.service.disabled", error.getGlobalisationMessageCode());
+    verify(sinpeExternalApiClient).transferToPhone(any());
+    verify(feeCollectionService, never()).collectFee(any());
+    verify(applicationEventPublisher, never()).publishEvent(any());
+    verify(registrationRepository, never()).saveAndFlush(any());
   }
 
   @Test
