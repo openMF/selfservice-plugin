@@ -28,8 +28,11 @@ public class SelfServiceTokenAuthenticationProvider implements AuthenticationPro
         (SelfServiceTokenAuthenticationToken) authentication;
     String token = (String) authToken.getCredentials();
 
-    // 1. Validate it's an ACCESS token
-    String username = tokenService.getUsernameForAccessToken(token);
+    // 1. Validate it's an ACCESS token (expired access tokens are accepted only for logout)
+    String username =
+        authToken.isAllowExpired()
+            ? tokenService.getUsernameForAccessTokenAllowingExpired(token)
+            : tokenService.getUsernameForAccessToken(token);
     if (username == null) {
       throw new BadCredentialsException("Invalid or expired access token");
     }
@@ -39,9 +42,11 @@ public class SelfServiceTokenAuthenticationProvider implements AuthenticationPro
       throw new DisabledException("User is disabled");
     }
 
-    // 2. Sliding Expiration: Extend the token life on every successful request
-    // This ensures the current frontend never gets logged out while active
-    tokenService.extendAccessTokenExpiry(token, 7);
+    // 2. Sliding Expiration: Extend the token life on every successful non-logout request.
+    // Never extend expiry when authenticating solely for logout.
+    if (!authToken.isAllowExpired()) {
+      tokenService.extendAccessTokenExpiry(token, 7);
+    }
 
     UsernamePasswordAuthenticationToken result =
         new UsernamePasswordAuthenticationToken(

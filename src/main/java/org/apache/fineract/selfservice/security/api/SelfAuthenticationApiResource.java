@@ -80,6 +80,7 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 
 @Slf4j
@@ -645,29 +646,16 @@ public class SelfAuthenticationApiResource {
               + " WhatsApp, In-App).")
   @ApiResponse(responseCode = "200", description = "OK - User logged out successfully")
   public String logout(@Context HttpServletRequest httpRequest) {
-    String token = extractTokenFromRequest(httpRequest);
+    // The authentication filter/provider established this principal. It is the trusted owner and
+    // stays correct even if a concurrent refresh has already deleted the presented access-token row
+    // and issued a replacement pair. Never resolve the owner again from that row.
+    AppSelfServiceUser user = getAuthenticatedSelfServiceUser();
 
-    AppSelfServiceUser user = null;
-    String username = null;
-    if (token != null) {
-      try {
-        Long userId = tokenService.getUserIdFromToken(token);
-        if (userId != null) {
-          user = appUserRepository.findById(userId).orElse(null);
-          if (user != null) {
-            username = user.getUsername();
-          }
-        }
-      } catch (Exception e) {
-        log.warn("Failed to extract user information from token during logout", e);
-      }
-      tokenService.invalidateToken(token);
-    }
-
-    if (user != null) {
-      publishLogoutNotificationEvent(user, username, httpRequest);
+    if (user != null && user.getId() != null) {
+      tokenService.invalidateAllForUser(user.getId());
+      publishLogoutNotificationEvent(user, user.getUsername(), httpRequest);
     } else {
-      log.debug("Logout notification skipped: could not identify user from token");
+      log.debug("Logout skipped: no authenticated self-service user in the security context");
     }
 
     Map<String, String> response = new HashMap<>();
@@ -702,18 +690,12 @@ public class SelfAuthenticationApiResource {
     }
   }
 
-  private String extractTokenFromRequest(HttpServletRequest request) {
-    if (request == null) {
-      return null;
-    }
-    String header = request.getHeader("Authorization");
-    if (header != null && header.toLowerCase().startsWith("basic ")) {
-      String base64Token = header.substring(6).trim();
-      try {
-        return new String(Base64.getDecoder().decode(base64Token), StandardCharsets.UTF_8);
-      } catch (IllegalArgumentException e) {
-        return null;
-      }
+  private static AppSelfServiceUser getAuthenticatedSelfServiceUser() {
+    Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+    if (authentication != null
+        && authentication.isAuthenticated()
+        && authentication.getPrincipal() instanceof AppSelfServiceUser user) {
+      return user;
     }
     return null;
   }

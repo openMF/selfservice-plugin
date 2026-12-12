@@ -27,6 +27,7 @@ import java.time.LocalDateTime;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.apache.fineract.infrastructure.core.exception.InvalidJsonException;
 import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidationException;
@@ -51,6 +52,7 @@ import org.apache.fineract.selfservice.useradministration.data.AppSelfServiceUse
 import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUser;
 import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUserRepository;
 import org.apache.fineract.useradministration.domain.Role;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -63,6 +65,7 @@ import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 
 @ExtendWith(MockitoExtension.class)
 @SuppressWarnings("unchecked")
@@ -117,6 +120,11 @@ class SelfAuthenticationApiResourceTest {
             transactionDateUtil,
             deviceFingerprintService,
             onboardingStepService);
+  }
+
+  @AfterEach
+  void clearSecurityContext() {
+    SecurityContextHolder.clearContext();
   }
 
   @Test
@@ -364,5 +372,138 @@ class SelfAuthenticationApiResourceTest {
         () -> resource.authenticate(requestBody, true, httpServletRequest));
 
     verifyNoInteractions(applicationEventPublisher);
+  }
+
+  @Test
+  void logout_authenticatedPrincipal_revokesAllTokensByPrincipalUserIdAndPublishesEvent() {
+    authenticatedPrincipal(100L);
+    when(toApiJsonSerializer.serialize(any()))
+        .thenReturn("{\"status\":\"success\",\"message\":\"Logged out successfully\"}");
+
+    String response = resource.logout(httpServletRequest);
+
+    assertEquals("{\"status\":\"success\",\"message\":\"Logged out successfully\"}", response);
+    verify(selfServiceAuthenticationTokenService).invalidateAllForUser(100L);
+    verify(selfServiceAuthenticationTokenService, never()).invalidateToken(any());
+    verify(selfServiceAuthenticationTokenService, never()).getUserIdFromToken(any());
+    verify(selfServiceAuthenticationTokenService, never())
+        .getUserIdFromAccessTokenAllowingExpired(any());
+    // The owner comes from the authenticated principal, never from the access-token row.
+    verifyNoInteractions(appUserRepository);
+    ArgumentCaptor<SelfServiceNotificationEvent> eventCaptor =
+        ArgumentCaptor.forClass(SelfServiceNotificationEvent.class);
+    verify(applicationEventPublisher).publishEvent(eventCaptor.capture());
+    assertEquals(SelfServiceNotificationEvent.Type.LOGOUT, eventCaptor.getValue().getType());
+    assertEquals(100L, eventCaptor.getValue().getUserId());
+    assertEquals("jdoe", eventCaptor.getValue().getUsername());
+
+    ArgumentCaptor<Map<String, String>> payloadCaptor = ArgumentCaptor.forClass(Map.class);
+    verify(toApiJsonSerializer).serialize(payloadCaptor.capture());
+    assertEquals("success", payloadCaptor.getValue().get("status"));
+    assertEquals("Logged out successfully", payloadCaptor.getValue().get("message"));
+  }
+
+  @Test
+  void logout_accessTokenRowAlreadyDeleted_stillRevokesAllTokensForPrincipal() {
+    // A concurrent refresh committed a replacement pair and deleted the presented access-token row
+    // before logout ran. The principal established at authentication still owns userId 100.
+    authenticatedPrincipal(100L);
+    when(toApiJsonSerializer.serialize(any()))
+        .thenReturn("{\"status\":\"success\",\"message\":\"Logged out successfully\"}");
+
+    String response = resource.logout(httpServletRequest);
+
+    assertEquals("{\"status\":\"success\",\"message\":\"Logged out successfully\"}", response);
+    verify(selfServiceAuthenticationTokenService).invalidateAllForUser(100L);
+    verify(selfServiceAuthenticationTokenService, never()).invalidateToken(any());
+    verify(selfServiceAuthenticationTokenService, never()).getUserIdFromToken(any());
+    verify(selfServiceAuthenticationTokenService, never())
+        .getUserIdFromAccessTokenAllowingExpired(any());
+    verifyNoInteractions(appUserRepository);
+    verify(applicationEventPublisher).publishEvent(any(SelfServiceNotificationEvent.class));
+  }
+
+  @Test
+  void logout_replacementPairIssuedBeforeLogout_isRevokedByPrincipalUserId() {
+    // Refresh finished first and issued new tokens for user 100 while the old access-token row is
+    // already gone. Logout must revoke by the principal's user id, which covers the replacement
+    // access and refresh pair.
+    authenticatedPrincipal(100L);
+    when(toApiJsonSerializer.serialize(any()))
+        .thenReturn("{\"status\":\"success\",\"message\":\"Logged out successfully\"}");
+
+    resource.logout(httpServletRequest);
+
+    verify(selfServiceAuthenticationTokenService).invalidateAllForUser(100L);
+    verify(selfServiceAuthenticationTokenService, never()).invalidateToken(any());
+    verify(selfServiceAuthenticationTokenService, never()).getUserIdFromToken(any());
+    verify(selfServiceAuthenticationTokenService, never())
+        .getUserIdFromAccessTokenAllowingExpired(any());
+  }
+
+  @Test
+  void logout_expiredAccessTokenPrincipal_stillRevokesAndPublishes() {
+    // The logout-only provider accepts an expired access token and still sets the user principal.
+    // Revocation must not depend on the token row being valid.
+    authenticatedPrincipal(100L);
+    when(toApiJsonSerializer.serialize(any()))
+        .thenReturn("{\"status\":\"success\",\"message\":\"Logged out successfully\"}");
+
+    String response = resource.logout(httpServletRequest);
+
+    assertEquals("{\"status\":\"success\",\"message\":\"Logged out successfully\"}", response);
+    verify(selfServiceAuthenticationTokenService).invalidateAllForUser(100L);
+    verify(selfServiceAuthenticationTokenService, never()).invalidateToken(any());
+    verify(selfServiceAuthenticationTokenService, never()).getUserIdFromToken(any());
+    verify(selfServiceAuthenticationTokenService, never())
+        .getUserIdFromAccessTokenAllowingExpired(any());
+    verify(applicationEventPublisher).publishEvent(any(SelfServiceNotificationEvent.class));
+  }
+
+  @Test
+  void logout_withoutAuthenticatedPrincipal_skipsRevocationAndNotification() {
+    when(toApiJsonSerializer.serialize(any()))
+        .thenReturn("{\"status\":\"success\",\"message\":\"Logged out successfully\"}");
+
+    String response = resource.logout(httpServletRequest);
+
+    assertEquals("{\"status\":\"success\",\"message\":\"Logged out successfully\"}", response);
+    verifyNoInteractions(selfServiceAuthenticationTokenService, applicationEventPublisher);
+  }
+
+  @Test
+  void logout_nonSelfServiceOrUnauthenticatedPrincipal_skipsRevocationAndNotification() {
+    when(toApiJsonSerializer.serialize(any()))
+        .thenReturn("{\"status\":\"success\",\"message\":\"Logged out successfully\"}");
+
+    SecurityContextHolder.getContext()
+        .setAuthentication(new UsernamePasswordAuthenticationToken(new Object(), "n/a"));
+    assertEquals(
+        "{\"status\":\"success\",\"message\":\"Logged out successfully\"}",
+        resource.logout(httpServletRequest));
+
+    UsernamePasswordAuthenticationToken unauthenticated =
+        new UsernamePasswordAuthenticationToken(
+            mock(AppSelfServiceUser.class), "n/a", Collections.emptyList());
+    unauthenticated.setAuthenticated(false);
+    SecurityContextHolder.getContext().setAuthentication(unauthenticated);
+    assertEquals(
+        "{\"status\":\"success\",\"message\":\"Logged out successfully\"}",
+        resource.logout(httpServletRequest));
+
+    verifyNoInteractions(selfServiceAuthenticationTokenService, applicationEventPublisher);
+  }
+
+  private AppSelfServiceUser authenticatedPrincipal(Long userId) {
+    AppSelfServiceUser user = mock(AppSelfServiceUser.class);
+    when(user.getId()).thenReturn(userId);
+    when(user.getUsername()).thenReturn("jdoe");
+    when(user.getFirstname()).thenReturn("Jane");
+    when(user.getLastname()).thenReturn("Doe");
+    when(user.getEmail()).thenReturn("jdoe@example.com");
+    SecurityContextHolder.getContext()
+        .setAuthentication(
+            new UsernamePasswordAuthenticationToken(user, "n/a", Collections.emptyList()));
+    return user;
   }
 }
