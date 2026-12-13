@@ -56,6 +56,13 @@ class KycDocumentValidatorTest {
   }
 
   @Test
+  void rejectsAMissingFileAsAValidationError() {
+    final PlatformApiDataValidationException error =
+        assertThrows(PlatformApiDataValidationException.class, () -> validator.validate("SELFIE", null, null, null));
+    assertEquals("validation.msg.selfservice.kyc.document.file.required", error.getErrors().get(0).getUserMessageGlobalisationCode());
+  }
+
+  @Test
   void rejectsUnknownType() {
     assertThrows(PlatformApiDataValidationException.class, () -> validator.validate("TAX_FORM", "image/jpeg", in(JPEG), null));
     assertThrows(PlatformApiDataValidationException.class, () -> validator.validate(null, "image/jpeg", in(JPEG), null));

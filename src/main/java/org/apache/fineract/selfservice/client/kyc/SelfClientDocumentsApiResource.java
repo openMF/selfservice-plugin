@@ -6,8 +6,6 @@
  */
 package org.apache.fineract.selfservice.client.kyc;
 
-import static java.util.Objects.requireNonNull;
-
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
@@ -27,6 +25,7 @@ import java.time.Clock;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.Locale;
+import java.util.regex.Pattern;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.fineract.selfservice.config.SelfServiceModuleIsEnabledCondition;
 import org.apache.fineract.selfservice.security.guard.SelfServiceOwnershipGuard;
@@ -53,6 +52,7 @@ public class SelfClientDocumentsApiResource {
 
   static final String DOCUMENT_PERMISSION = "DOCUMENT";
   private static final int DESCRIPTION_MAX = 1000;
+  private static final Pattern DESCRIPTION_SEPARATORS = Pattern.compile("[;=\\p{Cntrl}]");
   private static final DateTimeFormatter STAMP =
       DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'").withZone(ZoneOffset.UTC);
   private static final Gson GSON = new Gson();
@@ -109,10 +109,14 @@ public class SelfClientDocumentsApiResource {
 
     ownershipGuard.validateClientOwnership(clientId);
     context.validateHasCreatePermission(DOCUMENT_PERMISSION);
-    requireNonNull(filePart, "file");
 
+    // A request without a "file" part has no body part: the validator refuses it with a 400.
+    final String mediaType =
+        filePart == null || filePart.getMediaType() == null
+            ? null
+            : filePart.getMediaType().toString();
     final ValidatedKycDocument document =
-        validator.validate(type, filePart.getMediaType().toString(), file, sha256);
+        validator.validate(type, mediaType, filePart == null ? null : file, sha256);
 
     final String stamp = STAMP.format(clock.instant());
     final String name = KycDocumentType.NAME_PREFIX + document.type().name() + "_" + stamp;
@@ -144,17 +148,27 @@ public class SelfClientDocumentsApiResource {
     return GSON.toJson(array);
   }
 
-  /** Description stored with the document: integrity hash, session and the app's note. */
+  /**
+   * Description stored with the document: integrity hash, session and the app's note. The session
+   * and note come from the app, so their {@code ;} and {@code =} (and control characters) become
+   * spaces: they cannot add a second {@code sha256=} or {@code type=} entry.
+   */
   static String describe(
       final ValidatedKycDocument document, final String sessionId, final String note) {
     final StringBuilder text =
         new StringBuilder("sha256=").append(document.sha256()).append(";type=").append(document.type());
-    if (StringUtils.isNotBlank(sessionId)) {
-      text.append(";session=").append(StringUtils.left(sessionId.trim(), 64));
+    final String session = clean(sessionId);
+    if (!session.isEmpty()) {
+      text.append(";session=").append(StringUtils.left(session, 64));
     }
-    if (StringUtils.isNotBlank(note)) {
-      text.append(";note=").append(note.trim());
+    final String cleanNote = clean(note);
+    if (!cleanNote.isEmpty()) {
+      text.append(";note=").append(cleanNote);
     }
     return StringUtils.left(text.toString(), DESCRIPTION_MAX);
+  }
+
+  private static String clean(final String value) {
+    return value == null ? "" : DESCRIPTION_SEPARATORS.matcher(value).replaceAll(" ").trim();
   }
 }

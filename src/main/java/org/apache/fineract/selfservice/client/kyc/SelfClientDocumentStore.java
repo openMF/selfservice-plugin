@@ -6,8 +6,6 @@
  */
 package org.apache.fineract.selfservice.client.kyc;
 
-import com.google.gson.Gson;
-import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import java.io.ByteArrayInputStream;
 import java.util.ArrayList;
@@ -15,6 +13,7 @@ import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.apache.fineract.infrastructure.documentmanagement.data.DocumentCreateRequest;
 import org.apache.fineract.infrastructure.documentmanagement.data.DocumentCreateResponse;
+import org.apache.fineract.infrastructure.documentmanagement.data.DocumentData;
 import org.apache.fineract.infrastructure.documentmanagement.service.DocumentReadPlatformService;
 import org.apache.fineract.infrastructure.documentmanagement.service.DocumentWritePlatformService;
 import org.springframework.stereotype.Component;
@@ -33,8 +32,6 @@ public class SelfClientDocumentStore {
 
   /** Fineract entity type of client documents ({@code /clients/{clientId}/documents}). */
   static final String CLIENT_ENTITY_TYPE = "clients";
-
-  private static final Gson GSON = new Gson();
 
   private final DocumentWritePlatformService documentWritePlatformService;
   private final DocumentReadPlatformService documentReadPlatformService;
@@ -63,23 +60,32 @@ public class SelfClientDocumentStore {
 
   /**
    * The client's KYC documents (name starting with {@link KycDocumentType#NAME_PREFIX}), as plain
-   * JSON objects with the fields Fineract returns (id, name, fileName, size, type, description).
+   * JSON objects with id, name, fileName, size, type and description.
+   *
+   * <p>The fields are copied one by one on purpose: the storage location of the file stays on the
+   * server, and {@link DocumentData}'s date fields are never handed to Gson's reflection, which
+   * cannot read {@code java.time} types on recent JDKs.
    */
   public List<JsonObject> listKyc(final Long clientId) {
     final List<JsonObject> result = new ArrayList<>();
-    for (Object document : documentReadPlatformService.retrieveAllDocuments(CLIENT_ENTITY_TYPE, clientId)) {
-      final JsonElement json = GSON.toJsonTree(document);
-      if (!json.isJsonObject()) {
-        continue;
-      }
-      final JsonObject object = json.getAsJsonObject();
-      final JsonElement name = object.get("name");
-      if (name != null
-          && !name.isJsonNull()
-          && KycDocumentType.fromDocumentName(name.getAsString()).isPresent()) {
-        result.add(object);
+    for (DocumentData document :
+        documentReadPlatformService.retrieveAllDocuments(CLIENT_ENTITY_TYPE, clientId)) {
+      if (document != null
+          && KycDocumentType.fromDocumentName(document.getName()).isPresent()) {
+        result.add(toJson(document));
       }
     }
     return result;
+  }
+
+  private static JsonObject toJson(final DocumentData document) {
+    final JsonObject json = new JsonObject();
+    json.addProperty("id", document.getId());
+    json.addProperty("name", document.getName());
+    json.addProperty("fileName", document.getFileName());
+    json.addProperty("size", document.getSize());
+    json.addProperty("type", document.getType());
+    json.addProperty("description", document.getDescription());
+    return json;
   }
 }

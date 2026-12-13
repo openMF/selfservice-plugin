@@ -24,6 +24,7 @@ import org.springframework.stereotype.Component;
  * Checks a KYC upload before it reaches Fineract's document store:
  *
  * <ul>
+ *   <li>a file was sent;
  *   <li>known {@link KycDocumentType};
  *   <li>declared media type allowed for that type;
  *   <li>content really is that format (magic bytes), so a renamed file is refused;
@@ -42,6 +43,11 @@ public class KycDocumentValidator {
       final InputStream stream,
       final String clientSha256) {
     final List<ApiParameterError> errors = new ArrayList<>();
+
+    if (stream == null) {
+      errors.add(error("file.required", "The file is required.", "file"));
+      throw new PlatformApiDataValidationException(errors);
+    }
 
     final KycDocumentType type = KycDocumentType.from(typeValue).orElse(null);
     if (type == null) {
@@ -150,10 +156,6 @@ public class KycDocumentValidator {
 
   private static byte[] readCapped(
       final InputStream stream, final long maxBytes, final List<ApiParameterError> errors) {
-    if (stream == null) {
-      errors.add(error("file.required", "The file is required.", "file"));
-      return new byte[0];
-    }
     final ByteArrayOutputStream out = new ByteArrayOutputStream();
     final byte[] buffer = new byte[64 * 1024];
     long total = 0;

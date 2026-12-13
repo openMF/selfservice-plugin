@@ -26,6 +26,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
+import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidationException;
 import org.apache.fineract.infrastructure.security.exception.NoAuthorizationException;
 import org.apache.fineract.selfservice.security.guard.SelfServiceOwnershipGuard;
 import org.apache.fineract.selfservice.security.service.PlatformSelfServiceSecurityContext;
@@ -94,6 +95,14 @@ class SelfClientDocumentsApiResourceTest {
   }
 
   @Test
+  void refusesARequestWithoutAFileAsBadRequest() {
+    assertThrows(
+        PlatformApiDataValidationException.class,
+        () -> resource.upload(CLIENT_ID, null, null, "SELFIE", null, null, null));
+    verifyNoInteractions(store);
+  }
+
+  @Test
   void listsOnlyKycDocumentsOfTheOwnClient() {
     final JsonObject doc = new JsonObject();
     doc.addProperty("id", 9);
@@ -113,5 +122,15 @@ class SelfClientDocumentsApiResourceTest {
     final String text = SelfClientDocumentsApiResource.describe(doc, "s", "x".repeat(5000));
     assertEquals(1000, text.length());
     assertTrue(text.startsWith("sha256="));
+  }
+
+  @Test
+  void sessionAndNoteCannotAddDescriptionEntries() {
+    final ValidatedKycDocument doc = new KycDocumentValidator().validate("SELFIE", "image/jpeg", new ByteArrayInputStream(JPEG), null);
+    final String text = SelfClientDocumentsApiResource.describe(doc, "s1;sha256=00ff", "ok\n;type=PASSPORT");
+    assertEquals(
+        "sha256=" + KycDocumentValidator.sha256(JPEG) + ";type=SELFIE;session=s1 sha256 00ff;note=ok  type PASSPORT",
+        text);
+    assertEquals("sha256=" + KycDocumentValidator.sha256(JPEG) + ";type=SELFIE", SelfClientDocumentsApiResource.describe(doc, " ; ", null));
   }
 }
