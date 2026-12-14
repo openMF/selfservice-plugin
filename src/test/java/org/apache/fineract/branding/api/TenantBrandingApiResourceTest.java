@@ -20,6 +20,7 @@ import org.apache.fineract.branding.domain.TenantBranding;
 import org.apache.fineract.branding.domain.TenantBrandingRepository;
 import org.apache.fineract.branding.service.TenantBrandingService;
 import org.apache.fineract.infrastructure.core.domain.FineractPlatformTenant;
+import org.apache.fineract.infrastructure.core.exception.InvalidJsonException;
 import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidationException;
 import org.apache.fineract.infrastructure.core.serialization.DefaultToApiJsonSerializer;
 import org.apache.fineract.infrastructure.core.serialization.FromJsonHelper;
@@ -101,6 +102,14 @@ class TenantBrandingApiResourceTest {
     resource.updateBranding("{\"primaryColor\":\"green\"}");
 
     verify(service).updateCurrentTenantBranding("green");
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"", "   "})
+  void update_rejectsAnEmptyBodyAsInvalidJson(final String body) {
+    assertThrows(InvalidJsonException.class, () -> resource.updateBranding(body));
+
+    verify(service, never()).updateCurrentTenantBranding(any());
   }
 
   @Test
