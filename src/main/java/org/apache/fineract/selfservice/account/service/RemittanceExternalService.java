@@ -242,10 +242,7 @@ public class RemittanceExternalService {
   }
 
   public String createRemittance(String vendor, Object body) {
-    Map<String, String> props = getServiceProperties();
-    if (!isEnabled(props)) {
-      return "{\"status\":\"disabled\",\"message\":\"RemittanceService is disabled\"}";
-    }
+    Map<String, String> props = requireEnabledPayoutProperties();
     String v = vendor != null ? vendor : getDefaultVendor(props);
     // Assuming create endpoint follows pattern; adjust if MS has specific create path
     String url = getHost(props) + "/" + getTenantIdentifier() + "/" + v + "/transactions";
@@ -269,7 +266,8 @@ public class RemittanceExternalService {
   private String executePostRequest(String url, Object request, HttpHeaders headers) {
     try {
       HttpEntity<Object> entity = new HttpEntity<>(request, headers);
-      log.info("Remittance POST: {} payload={}", url, request);
+      // The payload holds the sender and recipient personal data, so it is not logged
+      log.info("Remittance POST: {}", url);
       ResponseEntity<String> response =
           restTemplate.postForEntity(URI.create(url), entity, String.class);
       log.debug("Remittance POST response: {}", response.getBody());
