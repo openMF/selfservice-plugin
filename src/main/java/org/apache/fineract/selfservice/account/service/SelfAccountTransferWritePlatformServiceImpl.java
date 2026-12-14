@@ -183,7 +183,7 @@ public class SelfAccountTransferWritePlatformServiceImpl
     final AppSelfServiceUser currentUser = this.context.authenticatedSelfServiceUser();
 
     final String fromAccount = request.getFromAccount();
-    final String toAccount = request.getToAccount();
+    final String destination = resolveDestination(request);
     final BigDecimal transferAmount = request.getTransferAmount();
     final String transferType = request.getTransferType();
     final String currencyCode = request.getCurrencyCode();
@@ -195,7 +195,7 @@ public class SelfAccountTransferWritePlatformServiceImpl
     SavingsAccount sourceSavingsAccount =
         validateSourceAccountOwnership(currentUser, fromAccount, request.getFromAccountType());
 
-    validateDestinationAccount(currentUser.getId(), toAccount, transferType);
+    validateDestinationAccount(currentUser.getId(), destination, transferType);
 
     log.info("PREPARE: Validating status and funds of the local source account: {}", fromAccount);
 
@@ -217,7 +217,10 @@ public class SelfAccountTransferWritePlatformServiceImpl
     Map<String, Object> prepareResponse = new HashMap<>();
     prepareResponse.put("status", "PREPARED");
     prepareResponse.put("fromAccount", fromAccount);
-    prepareResponse.put("toAccount", toAccount);
+    prepareResponse.put("toAccount", destination);
+    if (isSinpeMovil(request) && StringUtils.isNotBlank(request.getToPhoneNumber())) {
+      prepareResponse.put("toPhoneNumber", request.getToPhoneNumber());
+    }
     prepareResponse.put("transferAmount", transferAmount);
     prepareResponse.put("feeAmount", feeAmount);
     prepareResponse.put("totalAmount", totalAmount);
@@ -229,7 +232,7 @@ public class SelfAccountTransferWritePlatformServiceImpl
             + " quote.");
 
     log.info(
-        "PREPARE: Transfer successfully validated and prepared for destination: {}", toAccount);
+        "PREPARE: Transfer successfully validated and prepared for destination: {}", destination);
     return prepareResponse;
   }
 
@@ -258,10 +261,7 @@ public class SelfAccountTransferWritePlatformServiceImpl
 
     log.info("QUOTE: Quote calculated. Triggering new security OTP dispatch.");
 
-    String destinationTarget =
-        "SINPE_MOVIL".equalsIgnoreCase(request.getTransferType())
-            ? request.getToPhoneNumber()
-            : request.getToAccount();
+    String destinationTarget = resolveDestination(request);
 
     // MX-488: when step-up protects the confirmation, the OTP is requested explicitly through
     // /v1/self/stepup/challenges (bound to this payload) instead of being sent as a side effect of
@@ -332,6 +332,9 @@ public class SelfAccountTransferWritePlatformServiceImpl
 
     // Checked before the OTP, so a refused transfer doesn't use it up
     validateDestinationIsSavings(request);
+    if (isSinpeMovil(request)) {
+      requireSinpeDestination(request);
+    }
     checkLimitsOfConfirmedTransfer(request, user, sourceSavingsAccount);
 
     Client sourceClient = sourceSavingsAccount.getClient();
@@ -1614,6 +1617,7 @@ public class SelfAccountTransferWritePlatformServiceImpl
       SavingsAccount sourceSavingsAccount,
       HttpServletRequest httpRequest,
       AccountTransferQuoteResponse confirmedFee) {
+    final String destinationPhone = requireSinpeDestination(request);
     Client client = sourceSavingsAccount.getClient();
 
     SinpeTransferRequest sinpeRequest =
@@ -1624,7 +1628,7 @@ public class SelfAccountTransferWritePlatformServiceImpl
                     : client.getAccountNumber())
             .originCustomerName(client.getDisplayName())
             .originIban(request.getFromAccount())
-            .destinationPhone(request.getToAccount())
+            .destinationPhone(destinationPhone)
             .amount(request.getTransferAmount())
             .currencyCode("CRC")
             .description(buildTransferDescription(request))
@@ -1813,6 +1817,8 @@ public class SelfAccountTransferWritePlatformServiceImpl
       boolean emailMode = notificationDeliveryModeUtil.determineMode(user.getEmail(), mobileNumber);
       String ipAddress = extractClientIp(httpRequest);
 
+      final String destinationPhone = resolveSinpeDestination(request);
+
       Map<String, Object> contextData = new HashMap<>();
       contextData.put(
           "transactionAmount",
@@ -1822,8 +1828,7 @@ public class SelfAccountTransferWritePlatformServiceImpl
           "fromAccountNumber",
           StringUtils.isNotBlank(request.getFromAccount()) ? request.getFromAccount() : "N/A");
       contextData.put(
-          "toAccountNumber",
-          StringUtils.isNotBlank(request.getToAccount()) ? request.getToAccount() : "N/A");
+          "toAccountNumber", StringUtils.isNotBlank(destinationPhone) ? destinationPhone : "N/A");
 
       String transferId = "N/A";
       if (externalData != null) {
@@ -1847,8 +1852,8 @@ public class SelfAccountTransferWritePlatformServiceImpl
       // Resolución dinámica de toClientName desde el API SINPE
       String toClientName = "N/A";
       try {
-        if (StringUtils.isNotBlank(request.getToAccount())) {
-          Object phoneInfo = sinpeExternalApiClient.getPhoneInfo(request.getToAccount());
+        if (StringUtils.isNotBlank(destinationPhone)) {
+          Object phoneInfo = sinpeExternalApiClient.getPhoneInfo(destinationPhone);
           String jsonInfo =
               phoneInfo instanceof String ? (String) phoneInfo : gson.toJson(phoneInfo);
           if (StringUtils.isNotBlank(jsonInfo)) {
@@ -3131,15 +3136,58 @@ public class SelfAccountTransferWritePlatformServiceImpl
         .collect(Collectors.toSet());
   }
 
+  private static boolean isSinpeMovil(final AccountTransferPrepareRequest request) {
+    return request != null && "SINPE_MOVIL".equalsIgnoreCase(request.getTransferType());
+  }
+
+  /**
+   * Resolves the destination phone for a SINPE_MOVIL transfer, preferring {@code toPhoneNumber} and
+   * falling back to {@code toAccount} when {@code toPhoneNumber} is blank.
+   */
+  private static String resolveSinpeDestination(final AccountTransferPrepareRequest request) {
+    if (request == null) {
+      return null;
+    }
+    return StringUtils.isNotBlank(request.getToPhoneNumber())
+        ? request.getToPhoneNumber()
+        : request.getToAccount();
+  }
+
+  private static String resolveDestination(final AccountTransferPrepareRequest request) {
+    if (request == null) {
+      return null;
+    }
+    return isSinpeMovil(request) ? resolveSinpeDestination(request) : request.getToAccount();
+  }
+
+  private static String requireSinpeDestination(final AccountTransferPrepareRequest request) {
+    final String destinationPhone = resolveSinpeDestination(request);
+    if (StringUtils.isBlank(destinationPhone)) {
+      final List<ApiParameterError> errors = new ArrayList<>();
+      new DataValidatorBuilder(errors)
+          .resource("accounttransfer")
+          .parameter("toPhoneNumber")
+          .value(destinationPhone)
+          .notBlank();
+      throw new PlatformApiDataValidationException(errors);
+    }
+    return destinationPhone;
+  }
+
   /**
    * Rejects a prepare request with a missing, zero or negative transferAmount, or a missing
-   * toAccount or fromAccount. Every invalid field is reported at once.
+   * toAccount (or toPhoneNumber/toAccount for SINPE_MOVIL) or fromAccount. Every invalid field is
+   * reported at once.
    */
   private void validatePrepareRequest(final AccountTransferPrepareRequest request) {
     final List<ApiParameterError> errors = new ArrayList<>();
     final DataValidatorBuilder base = new DataValidatorBuilder(errors).resource("accounttransfer");
     validateTransferAmount(base, request.getTransferAmount());
-    base.reset().parameter("toAccount").value(request.getToAccount()).notBlank();
+    if (isSinpeMovil(request)) {
+      base.reset().parameter("toPhoneNumber").value(resolveSinpeDestination(request)).notBlank();
+    } else {
+      base.reset().parameter("toAccount").value(request.getToAccount()).notBlank();
+    }
     base.reset().parameter("fromAccount").value(request.getFromAccount()).notBlank();
     if (!errors.isEmpty()) {
       throw new PlatformApiDataValidationException(errors);

@@ -74,6 +74,7 @@ import org.apache.fineract.selfservice.account.data.PaymentDetailUpdateRequest;
 import org.apache.fineract.selfservice.account.data.ResendOtpRequest;
 import org.apache.fineract.selfservice.account.data.SelfAccountTemplateData;
 import org.apache.fineract.selfservice.account.data.SelfAccountTransferDataValidator;
+import org.apache.fineract.selfservice.account.data.SinpeTransferRequest;
 import org.apache.fineract.selfservice.account.domain.SelfServiceAccountForFeesRepository;
 import org.apache.fineract.selfservice.account.domain.SelfServiceAccountTransferRepository;
 import org.apache.fineract.selfservice.account.domain.SelfServiceSameBankTransferAuditRepository;
@@ -375,6 +376,45 @@ class SelfAccountTransferWritePlatformServiceImplTest {
   }
 
   @Test
+  @SuppressWarnings("unchecked")
+  void prepareTransfer_sinpeMovilWithToPhoneNumberAndNullToAccount_succeeds() {
+    SavingsAccount ownSavings = savingsAccount(SAVINGS_ID, ownClient, new BigDecimal("100.00"));
+    numericSourceAccount(SAVINGS_ID, ownSavings);
+    when(quoteService.calculateFee(any(), any(Client.class)))
+        .thenReturn(
+            new AccountTransferQuoteResponse(BigDecimal.ZERO, BigDecimal.TEN, "CRC", "fee"));
+
+    AccountTransferPrepareRequest request = prepareRequest(String.valueOf(SAVINGS_ID));
+    request.setTransferType("SINPE_MOVIL");
+    request.setToAccount(null);
+    request.setToPhoneNumber("88887777");
+
+    Object result = service.prepareTransfer(request);
+
+    Map<String, Object> response = (Map<String, Object>) result;
+    assertEquals("PREPARED", response.get("status"));
+    assertEquals("88887777", response.get("toAccount"));
+    assertEquals("88887777", response.get("toPhoneNumber"));
+    verify(tptBeneficiaryReadPlatformService).isBeneficiaryRegistered(USER_ID, "88887777");
+  }
+
+  @Test
+  void prepareTransfer_sinpeMovilWithBothDestinationFieldsBlank_throwsValidationException() {
+    AccountTransferPrepareRequest request = prepareRequest(String.valueOf(SAVINGS_ID));
+    request.setTransferType("SINPE_MOVIL");
+    request.setToAccount("   ");
+    request.setToPhoneNumber("");
+
+    PlatformApiDataValidationException exception =
+        assertThrows(
+            PlatformApiDataValidationException.class, () -> service.prepareTransfer(request));
+
+    assertEquals(
+        "validation.msg.accounttransfer.toPhoneNumber.cannot.be.blank", errorCodes(exception));
+    verifyNoInteractions(savingsAccountAssembler, savingsAccountRepositoryWrapper, quoteService);
+  }
+
+  @Test
   void quoteTransfer_rejectsMissingZeroOrNegativeAmountBeforeFeeCalculation() {
     PlatformApiDataValidationException missing =
         assertThrows(
@@ -412,6 +452,40 @@ class SelfAccountTransferWritePlatformServiceImplTest {
     assertEquals(
         "validation.msg.accounttransfer.transferAmount.not.greater.than.zero",
         errorCodes(exception));
+  }
+
+  @Test
+  void quoteTransfer_sinpeMovil_usesToPhoneNumberAndFallsBackToToAccount() {
+    SavingsAccount ownSavings = savingsAccount(SAVINGS_ID, ownClient, new BigDecimal("100.00"));
+    numericSourceAccount(SAVINGS_ID, ownSavings);
+    when(quoteService.calculateFee(any(), any(Client.class)))
+        .thenReturn(
+            new AccountTransferQuoteResponse(BigDecimal.ZERO, BigDecimal.TEN, "CRC", "fee"));
+    when(registrationRepository.markOldOtpsAsConsumed(
+            eq(OWN_CLIENT_ID),
+            eq("selfuser"),
+            eq(SelfServiceRequestType.ACCOUNT_TRANSFER),
+            any(LocalDateTime.class)))
+        .thenReturn(0);
+
+    AccountTransferPrepareRequest withPhone = prepareRequest(String.valueOf(SAVINGS_ID));
+    withPhone.setTransferType("SINPE_MOVIL");
+    withPhone.setToAccount(null);
+    withPhone.setToPhoneNumber("88887777");
+    service.quoteTransfer(withPhone);
+
+    AccountTransferPrepareRequest legacyWithToAccount = prepareRequest(String.valueOf(SAVINGS_ID));
+    legacyWithToAccount.setTransferType("SINPE_MOVIL");
+    legacyWithToAccount.setToPhoneNumber(null);
+    legacyWithToAccount.setToAccount("77776666");
+    service.quoteTransfer(legacyWithToAccount);
+
+    ArgumentCaptor<SelfServiceRegistration> registrationCaptor =
+        ArgumentCaptor.forClass(SelfServiceRegistration.class);
+    verify(registrationRepository, times(2)).saveAndFlush(registrationCaptor.capture());
+    List<SelfServiceRegistration> saved = registrationCaptor.getAllValues();
+    assertEquals("88887777", saved.get(0).getMobileNumber());
+    assertEquals("77776666", saved.get(1).getMobileNumber());
   }
 
   @Test
@@ -773,6 +847,87 @@ class SelfAccountTransferWritePlatformServiceImplTest {
     verify(feeCollectionService, never()).collectFee(any());
     verify(applicationEventPublisher, never()).publishEvent(any());
     verify(registrationRepository, never()).saveAndFlush(any());
+  }
+
+  @Test
+  void
+      confirmTransfer_sinpeMovilWithToPhoneNumber_sendsDestinationPhoneAndPublishesNotificationMetadata() {
+    SelfServiceRegistration registration = ownSourceWithValidOtp();
+    when(sinpeExternalApiClient.transferToPhone(any()))
+        .thenReturn("{\"operationId\":\"SINPE-OP-2\",\"debitedAmount\":10,\"currency\":\"CRC\"}");
+    when(sinpeExternalApiClient.getPhoneInfo("88887777"))
+        .thenReturn("{\"holder\":\"Maria Perez\"}");
+
+    AccountTransferConfirmRequest request = confirmRequest("SINPE_MOVIL");
+    request.setToAccount(null);
+    request.setToPhoneNumber("88887777");
+
+    Object result = service.confirmTransfer(request, httpRequest);
+
+    assertEquals("SINPE_MOVIL", ((Map<?, ?>) result).get("transferType"));
+    verify(registration).markConsumed();
+
+    ArgumentCaptor<SinpeTransferRequest> sinpeCaptor =
+        ArgumentCaptor.forClass(SinpeTransferRequest.class);
+    verify(sinpeExternalApiClient).transferToPhone(sinpeCaptor.capture());
+    assertEquals("88887777", sinpeCaptor.getValue().getDestinationPhone());
+
+    verify(sinpeExternalApiClient).getPhoneInfo("88887777");
+    ArgumentCaptor<SelfServiceNotificationEvent> eventCaptor =
+        ArgumentCaptor.forClass(SelfServiceNotificationEvent.class);
+    verify(applicationEventPublisher).publishEvent(eventCaptor.capture());
+    Map<String, Object> contextData = eventCaptor.getValue().getContextData();
+    assertEquals("88887777", contextData.get("toAccountNumber"));
+    assertEquals("Maria Perez", contextData.get("toClientName"));
+  }
+
+  @Test
+  void confirmTransfer_sinpeMovilWithLegacyToAccount_fallsBackForGatewayAndNotificationMetadata() {
+    SelfServiceRegistration registration = ownSourceWithValidOtp();
+    when(sinpeExternalApiClient.transferToPhone(any()))
+        .thenReturn("{\"operationId\":\"SINPE-OP-3\",\"debitedAmount\":10,\"currency\":\"CRC\"}");
+    when(sinpeExternalApiClient.getPhoneInfo("77776666"))
+        .thenReturn("{\"holder\":\"Carlos Ruiz\"}");
+
+    AccountTransferConfirmRequest request = confirmRequest("SINPE_MOVIL");
+    request.setToPhoneNumber("   ");
+    request.setToAccount("77776666");
+
+    Object result = service.confirmTransfer(request, httpRequest);
+
+    assertEquals("SINPE_MOVIL", ((Map<?, ?>) result).get("transferType"));
+    verify(registration).markConsumed();
+
+    ArgumentCaptor<SinpeTransferRequest> sinpeCaptor =
+        ArgumentCaptor.forClass(SinpeTransferRequest.class);
+    verify(sinpeExternalApiClient).transferToPhone(sinpeCaptor.capture());
+    assertEquals("77776666", sinpeCaptor.getValue().getDestinationPhone());
+
+    verify(sinpeExternalApiClient).getPhoneInfo("77776666");
+    ArgumentCaptor<SelfServiceNotificationEvent> eventCaptor =
+        ArgumentCaptor.forClass(SelfServiceNotificationEvent.class);
+    verify(applicationEventPublisher).publishEvent(eventCaptor.capture());
+    Map<String, Object> contextData = eventCaptor.getValue().getContextData();
+    assertEquals("77776666", contextData.get("toAccountNumber"));
+    assertEquals("Carlos Ruiz", contextData.get("toClientName"));
+  }
+
+  @Test
+  void confirmTransfer_sinpeMovilWithMissingDestination_rejectsBeforeGatewayOrFeeOrOtp() {
+    SelfServiceRegistration registration = ownSourceWithValidOtp();
+    AccountTransferConfirmRequest request = confirmRequest("SINPE_MOVIL");
+    request.setToAccount(null);
+    request.setToPhoneNumber("  ");
+
+    PlatformApiDataValidationException exception =
+        assertThrows(
+            PlatformApiDataValidationException.class,
+            () -> service.confirmTransfer(request, httpRequest));
+
+    assertEquals(
+        "validation.msg.accounttransfer.toPhoneNumber.cannot.be.blank", errorCodes(exception));
+    verify(registration, never()).markConsumed();
+    verifyNoInteractions(sinpeExternalApiClient, feeCollectionService, applicationEventPublisher);
   }
 
   @Test
