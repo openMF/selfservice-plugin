@@ -242,10 +242,7 @@ public class RemittanceExternalService {
   }
 
   public String createRemittance(String vendor, Object body) {
-    Map<String, String> props = getServiceProperties();
-    if (!isEnabled(props)) {
-      return "{\"status\":\"disabled\",\"message\":\"RemittanceService is disabled\"}";
-    }
+    Map<String, String> props = requireEnabledPayoutProperties();
     String v = vendor != null ? vendor : getDefaultVendor(props);
     // Assuming create endpoint follows pattern; adjust if MS has specific create path
     String url = getHost(props) + "/" + getTenantIdentifier() + "/" + v + "/transactions";

@@ -157,6 +157,23 @@ class RemittanceServiceTest {
   }
 
   @Test
+  void confirmRemittance_rejectsDisabledGatewayBeforeHttpOrAudit() {
+    RemittanceExternalService adapter = gatewayAdapter(false);
+    MockRestServiceServer gateway = mockGateway(adapter);
+    RemittanceService service = newService(adapter);
+    when(remittanceRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+
+    GeneralPlatformDomainRuleException error =
+        assertThrows(
+            GeneralPlatformDomainRuleException.class,
+            () -> service.confirmRemittance(new RemittanceConfirmRequest()));
+
+    assertEquals("error.msg.remittance.service.disabled", error.getGlobalisationMessageCode());
+    gateway.verify();
+    verifyNoInteractions(remittanceRepository);
+  }
+
+  @Test
   void confirmPayout_updatesAuditWhenEnabledGatewaySucceeds() {
     RemittanceExternalService adapter = gatewayAdapter(true);
     MockRestServiceServer gateway = mockGateway(adapter);
