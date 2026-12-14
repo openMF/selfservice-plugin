@@ -42,6 +42,8 @@ import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceU
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -161,6 +163,17 @@ class SelfSavingsAccountApiResourceTest {
     assertThrows(
         SavingsAccountNotFoundException.class,
         () -> resource.retrieveSavings(ACCOUNT_ID, "all", null, null, null, false, uriInfo));
+  }
+
+  @ParameterizedTest
+  @CsvSource({"13, 2026", "0, 2026", "6, 1000000000"})
+  void retrieveSavings_monthOrYearOutOfRange_isAValidationError(int month, int year) {
+    mockSavingsMapped();
+
+    assertThrows(
+        PlatformApiDataValidationException.class,
+        () -> resource.retrieveSavings(ACCOUNT_ID, "all", month, year, null, false, uriInfo));
+    verifyNoInteractions(savingsAccountsApiResource);
   }
 
   // --- retrieveSavingsTransaction ---
