@@ -147,8 +147,14 @@ public class SelfServiceForgotPasswordWritePlatformServiceImpl
     contextData.put("expirationMinutes", (int) Math.max(1, (expirySeconds + 59) / 60));
     contextData.put("username", username);
 
+    // Optional channel chosen by the caller (e.g. the app resending an enrollment activation code
+    // to e-mail or to the mobile number); without it the configured delivery preference applies.
+    final String deliveryPreference = dataValidator.extractDeliveryPreference(apiRequestBodyAsJson);
     final boolean emailMode =
-        notificationDeliveryModeUtil.determineMode(user.getEmail(), mobileNumber);
+        deliveryPreference == null
+            ? notificationDeliveryModeUtil.determineMode(user.getEmail(), mobileNumber)
+            : notificationDeliveryModeUtil.determineMode(
+                user.getEmail(), mobileNumber, deliveryPreference);
 
     // Release cooldown so the critical reset token is delivered immediately
     releasePasswordResetRequestedCooldown(user);

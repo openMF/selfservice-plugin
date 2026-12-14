@@ -11,6 +11,7 @@ import com.google.gson.reflect.TypeToken;
 import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.StringUtils;
@@ -71,6 +72,38 @@ public class SelfServiceForgotPasswordDataValidator {
 
     throwExceptionIfValidationWarningsExist(dataValidationErrors);
     return username;
+  }
+
+  /**
+   * Optional delivery channel of the reset / activation code requested with {@code
+   * POST /self/password/request}: {@code authenticationMode} = {@code email} or {@code mobile} ({@code
+   * sms} and {@code whatsapp} are accepted as mobile). Used by the app to resend an enrollment
+   * activation code to the channel the person chooses.
+   *
+   * @param json raw request body
+   * @return {@code "email"}, {@code "mobile"} or {@code null} when the field is absent or blank
+   */
+  public String extractDeliveryPreference(final String json) {
+    if (StringUtils.isBlank(json)) {
+      return null;
+    }
+    final JsonElement element = this.fromApiJsonHelper.parse(json);
+    final String raw =
+        this.fromApiJsonHelper.extractStringNamed(
+            SelfServiceApiConstants.authenticationModeParamName, element);
+    if (StringUtils.isBlank(raw)) {
+      return null;
+    }
+    final String mode = raw.trim().toLowerCase(Locale.ROOT);
+    final List<ApiParameterError> dataValidationErrors = new ArrayList<>();
+    new DataValidatorBuilder(dataValidationErrors)
+        .resource(SelfServiceApiConstants.RESOURCE_NAME_PASSWORD_RESET)
+        .reset()
+        .parameter(SelfServiceApiConstants.authenticationModeParamName)
+        .value(mode)
+        .isOneOfTheseStringValues("email", "mobile", "sms", "whatsapp");
+    throwExceptionIfValidationWarningsExist(dataValidationErrors);
+    return "email".equals(mode) ? "email" : "mobile";
   }
 
   // -------------------------------------------------------------------------
