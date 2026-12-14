@@ -30,6 +30,7 @@ import org.apache.fineract.portfolio.loanaccount.service.LoanAssembler;
 import org.apache.fineract.portfolio.savings.domain.SavingsAccount;
 import org.apache.fineract.portfolio.savings.domain.SavingsAccountAssembler;
 import org.apache.fineract.portfolio.savings.domain.SavingsAccountRepositoryWrapper;
+import org.apache.fineract.portfolio.savings.exception.SavingsAccountNotFoundException;
 import org.apache.fineract.selfservice.account.data.FeeCollectionRequest;
 import org.apache.fineract.selfservice.account.data.FeeCollectionResult;
 import org.apache.fineract.selfservice.account.domain.SelfServiceAccountForFeesRepository;
@@ -601,10 +602,10 @@ public class SelfServiceFeeCollectionServiceImpl implements SelfServiceFeeCollec
 
     if (type == PortfolioAccountType.SAVINGS) {
       Long id = savingsAccountRepositoryWrapper.findIdByExternalId(extId);
-      SavingsAccount sa = savingsAccountRepositoryWrapper.findOneWithNotFoundDetection(id);
-      if (sa == null) {
-        throw new IllegalArgumentException("Savings account not found for external ID: " + trimmed);
+      if (id == null) {
+        throw new SavingsAccountNotFoundException(trimmed);
       }
+      SavingsAccount sa = savingsAccountRepositoryWrapper.findOneWithNotFoundDetection(id);
       log.info("FEE_COLLECT: Resolved savings externalId={} → id={}", trimmed, sa.getId());
       return sa.getId();
     } else if (type == PortfolioAccountType.LOAN) {

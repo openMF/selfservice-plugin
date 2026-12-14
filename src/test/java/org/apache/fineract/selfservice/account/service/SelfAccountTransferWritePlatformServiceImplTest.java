@@ -583,6 +583,19 @@ class SelfAccountTransferWritePlatformServiceImplTest {
   }
 
   @Test
+  void resolveAccountId_unknownSavingsExternalId_isNotFound() {
+    ExternalId externalId = ExternalIdFactory.produce("NO-SUCH-ACCT");
+    when(externalIdFactory.create("NO-SUCH-ACCT")).thenReturn(externalId);
+    when(savingsAccountRepositoryWrapper.findIdByExternalId(externalId)).thenReturn(null);
+
+    assertThrows(
+        SavingsAccountNotFoundException.class,
+        () -> ReflectionTestUtils.invokeMethod(service, "resolveAccountId", "NO-SUCH-ACCT", 2));
+
+    verify(savingsAccountRepositoryWrapper, never()).findOneWithNotFoundDetection(any(Long.class));
+  }
+
+  @Test
   void quoteTransfer_rejectsInvalidIdentifierWithSafeSourceErrorBeforeOtpGeneration()
       throws Exception {
     when(externalIdFactory.create("%%%"))

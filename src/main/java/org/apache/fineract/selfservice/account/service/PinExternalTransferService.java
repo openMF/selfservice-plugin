@@ -132,7 +132,8 @@ public class PinExternalTransferService {
   private String executePostRequest(String url, Object request, HttpHeaders headers) {
     try {
       HttpEntity<Object> entity = new HttpEntity<>(request, headers);
-      log.info("Sending request to Dynamic Backend: {} with payload: {}", url, request);
+      // The payload holds both customers' IDs, names, IBANs and emails, so it is not logged
+      log.info("Sending request to Dynamic Backend: {}", url);
 
       ResponseEntity<String> response =
           restTemplate.postForEntity(URI.create(url), entity, String.class);

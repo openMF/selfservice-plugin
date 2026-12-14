@@ -14,7 +14,6 @@
  */
 package org.apache.fineract.selfservice.client.api;
 
-import static java.util.Objects.requireNonNull;
 import static org.apache.fineract.infrastructure.contentstore.processor.DataUrlDecoderContentProcessor.DATA_URL_DECODE_RESULT_CONTENT_TYPE;
 import static org.apache.fineract.infrastructure.contentstore.processor.DataUrlEncoderContentProcessor.DATA_URL_ENCODE_PARAM_CONTENT_TYPE;
 import static org.apache.fineract.infrastructure.contentstore.processor.DataUrlEncoderContentProcessor.DATA_URL_ENCODE_PARAM_ENCODING;
@@ -580,9 +579,17 @@ public class SelfClientsApiResource {
 
     validateAppuserClientsMapping(clientId);
 
-    requireNonNull(fileDetails, "");
-    requireNonNull(filePart, "");
-    requireNonNull(is, "");
+    // A multipart request without a "file" part arrives here with all three null.
+    if (fileDetails == null || filePart == null || is == null) {
+      final List<ApiParameterError> errors = new ArrayList<>();
+      new DataValidatorBuilder(errors)
+          .resource("clientImage")
+          .reset()
+          .parameter("file")
+          .value(null)
+          .notNull();
+      throw new PlatformApiDataValidationException(errors);
+    }
 
     this.context.validateHasCreatePermission("CLIENTIMAGE");
 

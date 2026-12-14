@@ -55,6 +55,7 @@ import org.apache.fineract.portfolio.savings.domain.SavingsAccountAssembler;
 import org.apache.fineract.portfolio.savings.domain.SavingsAccountRepositoryWrapper;
 import org.apache.fineract.portfolio.savings.domain.SavingsAccountTransaction;
 import org.apache.fineract.portfolio.savings.domain.SavingsAccountTransactionRepository;
+import org.apache.fineract.portfolio.savings.exception.SavingsAccountNotFoundException;
 import org.apache.fineract.portfolio.savings.service.SavingsAccountReadPlatformService;
 import org.apache.fineract.selfservice.account.data.AccountTransferConfirmRequest;
 import org.apache.fineract.selfservice.account.data.AccountTransferConfirmResponse;
@@ -2717,11 +2718,11 @@ public class SelfAccountTransferWritePlatformServiceImpl
 
     if (type == PortfolioAccountType.SAVINGS) {
       Long accountId = savingsAccountRepositoryWrapper.findIdByExternalId(externalId);
+      if (accountId == null) {
+        throw new SavingsAccountNotFoundException(trimmed);
+      }
       SavingsAccount savingsAccount =
           savingsAccountRepositoryWrapper.findOneWithNotFoundDetection(accountId);
-      if (savingsAccount == null) {
-        throw new IllegalArgumentException("Savings account not found for external ID: " + trimmed);
-      }
       log.info(
           "Resolved savings account externalId={} -> internalId={}",
           trimmed,
