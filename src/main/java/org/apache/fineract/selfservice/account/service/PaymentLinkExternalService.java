@@ -129,7 +129,8 @@ public class PaymentLinkExternalService {
         new HttpEntity<>(externalPaymentLinkRequest, headers);
 
     try {
-      log.info("Calling external PaymentLinkService: {} payload={}", url, request);
+      // The request holds the payer's name, email and phone, so it is not logged
+      log.info("Calling external PaymentLinkService: {}", url);
       ResponseEntity<String> response =
           restTemplate.postForEntity(URI.create(url), entity, String.class);
 
