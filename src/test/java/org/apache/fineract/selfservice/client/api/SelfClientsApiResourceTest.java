@@ -292,6 +292,21 @@ class SelfClientsApiResourceTest {
         .retrieveAllTransactions(anyLong(), any(SearchParameters.class));
   }
 
+  // --- addNewClientImage ---
+
+  @Test
+  void addNewClientImage_withoutAFilePart_isRejectedAsInvalid() {
+    mockClientMapped();
+
+    PlatformApiDataValidationException ex =
+        assertThrows(
+            PlatformApiDataValidationException.class,
+            () -> resource.addNewClientImage(CLIENT_ID, null, null, null, null));
+
+    assertEquals("file", ex.getErrors().get(0).getParameterName());
+    verifyNoInteractions(imageWritePlatformService);
+  }
+
   // --- retrieveImage ---
 
   @Test
