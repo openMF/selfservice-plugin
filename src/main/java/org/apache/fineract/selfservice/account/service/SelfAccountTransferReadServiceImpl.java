@@ -688,7 +688,7 @@ public class SelfAccountTransferReadServiceImpl implements SelfAccountTransferRe
   private Map<String, String> resolveBankDetailsFromPhone(String phoneNumber) {
     Map<String, String> details = new HashMap<>();
     try {
-      log.info("Querying Kindo-SAPI SINPE Phone Info for: {}", phoneNumber);
+      log.info("Querying external SINPE phone info service.");
       String jsonResponse = this.sinpeExternalApiClient.getPhoneInfo(phoneNumber);
       if (jsonResponse != null && !jsonResponse.isBlank() && !jsonResponse.contains("\"error\"")) {
         Map<String, Object> phoneData = this.gson.fromJson(jsonResponse, Map.class);
@@ -707,7 +707,7 @@ public class SelfAccountTransferReadServiceImpl implements SelfAccountTransferRe
         }
       }
     } catch (Exception e) {
-      log.warn("Could not fetch phone info for Phone: {}", phoneNumber, e);
+      log.warn("Could not fetch external SINPE phone info ({})", e.getClass().getSimpleName());
     }
     return details;
   }
@@ -1499,8 +1499,7 @@ public class SelfAccountTransferReadServiceImpl implements SelfAccountTransferRe
           "idTypeDescription",
           result.getOrDefault("idTypeDescription", "Persona Física Nacional (Cédula)"));
     } catch (Exception e) {
-      log.warn(
-          "Could not find destination customer info for accountIdentifier: {}", accountIdentifier);
+      log.warn("Could not find local destination customer info ({})", e.getClass().getSimpleName());
       destinationCustomer.put("name", "");
       destinationCustomer.put("email", "");
       destinationCustomer.put("iban", accountIdentifier);

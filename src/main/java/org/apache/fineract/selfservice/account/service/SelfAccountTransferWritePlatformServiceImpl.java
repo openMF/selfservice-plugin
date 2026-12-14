@@ -233,7 +233,7 @@ public class SelfAccountTransferWritePlatformServiceImpl
             + " quote.");
 
     log.info(
-        "PREPARE: Transfer successfully validated and prepared for destination: {}", destination);
+        "PREPARE: Transfer successfully validated and prepared for transferType: {}", transferType);
     return prepareResponse;
   }
 
@@ -1865,7 +1865,9 @@ public class SelfAccountTransferWritePlatformServiceImpl
           }
         }
       } catch (Exception e) {
-        log.debug("Could not resolve SINPE destination holder name for notification", e);
+        log.debug(
+            "Could not resolve SINPE destination holder name for notification ({})",
+            e.getClass().getSimpleName());
       }
 
       contextData.put("toClientName", toClientName);
@@ -2438,8 +2440,9 @@ public class SelfAccountTransferWritePlatformServiceImpl
 
     if (isBeneficiaryActive) {
       log.info(
-          "PREPARE: The destination account {} is already registered and active as a beneficiary.",
-          destinationAccount);
+          "PREPARE: Destination is already registered and active as a beneficiary for"
+              + " transferType: {}",
+          transferType);
       return;
     }
 
@@ -2501,8 +2504,7 @@ public class SelfAccountTransferWritePlatformServiceImpl
       log.info("PREPARE [SINPE]: Executing specific validation flow for SINPE.");
     } else {
       log.warn(
-          "PREPARE: Could not determine the validation channel for account: {} with type: {}",
-          destinationAccount,
+          "PREPARE: Could not determine the validation channel for transfer type: {}",
           transferType);
     }
   }
@@ -2669,16 +2671,15 @@ public class SelfAccountTransferWritePlatformServiceImpl
       boolean isRegistered =
           this.tptBeneficiaryReadPlatformService.isBeneficiaryRegistered(appUserId, cleanAccount);
       log.info(
-          "BENEFICIARY VALIDATION: Does account {} belong to the beneficiaries of user {}?: {}",
-          cleanAccount,
+          "BENEFICIARY VALIDATION: Beneficiary check completed for user {}: registered={}",
           appUserId,
           isRegistered);
       return isRegistered;
     } catch (Exception e) {
       log.error(
           "BENEFICIARY VALIDATION: Error executing query on m_selfservice_beneficiaries_tpt for"
-              + " account: {}",
-          destinationAccount,
+              + " user {}",
+          appUserId,
           e);
       return false;
     }
@@ -3197,13 +3198,17 @@ public class SelfAccountTransferWritePlatformServiceImpl
   }
 
   /**
-   * Rejects a quote request with a missing, zero or negative transferAmount. toAccount is not
-   * required here: the fee does not depend on it, and SINPE Movil sends toPhoneNumber instead.
+   * Rejects a quote request with a missing, zero or negative transferAmount, and requires
+   * toPhoneNumber (or legacy toAccount) for SINPE_MOVIL. For other transfer types, toAccount is not
+   * required here because the fee does not depend on it.
    */
   private void validateQuoteRequest(final AccountTransferPrepareRequest request) {
     final List<ApiParameterError> errors = new ArrayList<>();
-    validateTransferAmount(
-        new DataValidatorBuilder(errors).resource("accounttransfer"), request.getTransferAmount());
+    final DataValidatorBuilder base = new DataValidatorBuilder(errors).resource("accounttransfer");
+    validateTransferAmount(base, request.getTransferAmount());
+    if (isSinpeMovil(request)) {
+      base.reset().parameter("toPhoneNumber").value(resolveSinpeDestination(request)).notBlank();
+    }
     if (!errors.isEmpty()) {
       throw new PlatformApiDataValidationException(errors);
     }

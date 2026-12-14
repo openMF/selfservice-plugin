@@ -6,6 +6,7 @@
  */
 package org.apache.fineract.selfservice.account.service;
 
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -20,6 +21,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestTemplate;
@@ -36,10 +38,20 @@ import org.springframework.web.client.RestTemplate;
 @RequiredArgsConstructor
 public class SinpeExternalApiClient {
 
+  static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
+  static final Duration READ_TIMEOUT = Duration.ofSeconds(10);
+
   private final JdbcTemplate jdbcTemplate;
-  private final RestTemplate restTemplate = new RestTemplate();
+  private final RestTemplate restTemplate = createRestTemplate();
 
   private static final String SERVICE_NAME = "SinpeService";
+
+  private static RestTemplate createRestTemplate() {
+    SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
+    requestFactory.setConnectTimeout(CONNECT_TIMEOUT);
+    requestFactory.setReadTimeout(READ_TIMEOUT);
+    return new RestTemplate(requestFactory);
+  }
 
   /**
    * Fetches all configuration properties for the SinpeService from the database.
@@ -114,25 +126,26 @@ public class SinpeExternalApiClient {
   }
 
   public void createSubscription(SinpeSubscriptionRequest request) {
-    log.info(
-        "createSubscription START phone={}", request != null ? request.getPhoneNumber() : null);
+    log.info("createSubscription START");
     Map<String, String> props = requireEnabledProperties();
     String url = getHost(props) + "/subscription";
     log.info("createSubscription calling POST url={}", url);
     HttpEntity<SinpeSubscriptionRequest> entity = new HttpEntity<>(request, buildHeaders(props));
     try {
       String responseBody = restTemplate.postForObject(url, entity, String.class);
-      log.info("createSubscription response body (truncated): {}", truncate(responseBody, 500));
-      log.info("SINPE subscription created successfully for phone: {}", request.getPhoneNumber());
+      log.info("createSubscription completed (responsePresent={})", responseBody != null);
+      log.info("SINPE subscription created successfully");
     } catch (Exception e) {
-      log.error("Failed to create SINPE subscription for phone: {}", request.getPhoneNumber(), e);
-      throw new RuntimeException("Failed to create SINPE subscription: " + e.getMessage(), e);
+      String safeMsg = safeErrorMessage(e, request != null ? request.getPhoneNumber() : null);
+      log.error(
+          "Failed to create SINPE subscription ({}): {}", e.getClass().getSimpleName(), safeMsg);
+      throw new RuntimeException("Failed to create SINPE subscription: " + safeMsg);
     }
-    log.info("createSubscription END phone={}", request.getPhoneNumber());
+    log.info("createSubscription END");
   }
 
   public void editSubscription(SinpeSubscriptionEditRequest request) {
-    log.info("editSubscription START phone={}", request != null ? request.getPhoneNumber() : null);
+    log.info("editSubscription START");
     Map<String, String> props = requireEnabledProperties();
     String url = getHost(props) + "/subscription/edit";
     log.info("editSubscription calling POST url={}", url);
@@ -140,53 +153,54 @@ public class SinpeExternalApiClient {
         new HttpEntity<>(request, buildHeaders(props));
     try {
       String responseBody = restTemplate.postForObject(url, entity, String.class);
-      log.info("editSubscription response body (truncated): {}", truncate(responseBody, 500));
-      log.info("SINPE subscription edited successfully for phone: {}", request.getPhoneNumber());
+      log.info("editSubscription completed (responsePresent={})", responseBody != null);
+      log.info("SINPE subscription edited successfully");
     } catch (Exception e) {
-      log.error("Failed to edit SINPE subscription for phone: {}", request.getPhoneNumber(), e);
-      throw new RuntimeException("Failed to edit SINPE subscription: " + e.getMessage(), e);
+      String safeMsg = safeErrorMessage(e, request != null ? request.getPhoneNumber() : null);
+      log.error(
+          "Failed to edit SINPE subscription ({}): {}", e.getClass().getSimpleName(), safeMsg);
+      throw new RuntimeException("Failed to edit SINPE subscription: " + safeMsg);
     }
-    log.info("editSubscription END phone={}", request.getPhoneNumber());
+    log.info("editSubscription END");
   }
 
   public void deleteSubscription(String phoneNumber) {
-    log.info("deleteSubscription START phone={}", phoneNumber);
+    log.info("deleteSubscription START");
     Map<String, String> props = requireEnabledProperties();
-    String url = getHost(props) + "/subscription/" + phoneNumber;
-    log.info("deleteSubscription calling DELETE url={}", url);
+    String host = getHost(props);
+    String url = host + "/subscription/" + phoneNumber;
+    log.info("deleteSubscription calling DELETE url={}/subscription/[REDACTED]", host);
     HttpEntity<Void> entity = new HttpEntity<>(buildHeaders(props));
     try {
       ResponseEntity<String> response =
           restTemplate.exchange(url, HttpMethod.DELETE, entity, String.class);
-      log.info(
-          "deleteSubscription HTTP status={}, body (truncated): {}",
-          response.getStatusCode(),
-          truncate(response.getBody(), 500));
-      log.info("SINPE subscription deleted successfully for phone: {}", phoneNumber);
+      log.info("deleteSubscription HTTP status={}", response.getStatusCode());
+      log.info("SINPE subscription deleted successfully");
     } catch (Exception e) {
-      log.error("Failed to delete SINPE subscription for phone: {}", phoneNumber, e);
-      throw new RuntimeException("Failed to delete SINPE subscription: " + e.getMessage(), e);
+      String safeMsg = safeErrorMessage(e, phoneNumber);
+      log.error(
+          "Failed to delete SINPE subscription ({}): {}", e.getClass().getSimpleName(), safeMsg);
+      throw new RuntimeException("Failed to delete SINPE subscription: " + safeMsg);
     }
-    log.info("deleteSubscription END phone={}", phoneNumber);
+    log.info("deleteSubscription END");
   }
 
   public String transferToPhone(SinpeTransferRequest request) {
-    log.info(
-        "transferToPhone START destinationPhone={}",
-        request != null ? request.getDestinationPhone() : null);
+    log.info("transferToPhone START");
     Map<String, String> props = requireEnabledProperties();
     String url = getHost(props) + "/transfer/account-to-phone";
     log.info("transferToPhone calling POST url={}", url);
     HttpEntity<SinpeTransferRequest> entity = new HttpEntity<>(request, buildHeaders(props));
     try {
       String response = restTemplate.postForObject(url, entity, String.class);
-      log.info("transferToPhone response body (truncated): {}", truncate(response, 500));
-      log.info("SINPE transfer to phone {} processed successfully", request.getDestinationPhone());
-      log.info("transferToPhone END destinationPhone={}", request.getDestinationPhone());
+      log.info("transferToPhone completed (responsePresent={})", response != null);
+      log.info("SINPE transfer processed successfully");
+      log.info("transferToPhone END");
       return response;
     } catch (Exception e) {
-      log.error("Failed to process SINPE transfer to phone: {}", request.getDestinationPhone(), e);
-      throw new RuntimeException("Failed to process SINPE transfer: " + e.getMessage(), e);
+      String safeMsg = safeErrorMessage(e, request != null ? request.getDestinationPhone() : null);
+      log.error("Failed to process SINPE transfer ({}): {}", e.getClass().getSimpleName(), safeMsg);
+      throw new RuntimeException("Failed to process SINPE transfer: " + safeMsg);
     }
   }
 
@@ -230,31 +244,41 @@ public class SinpeExternalApiClient {
   }
 
   public String getPhoneInfo(String phoneNumber) {
-    log.info("getPhoneInfo START phoneNumber={}", phoneNumber);
+    log.info("getPhoneInfo START");
     Map<String, String> props = getServiceProperties();
     if (!isEnabled(props)) {
-      log.warn(
-          "SinpeService is disabled in c_external_service. Skipping getPhoneInfo for phone: {}",
-          phoneNumber);
+      log.warn("SinpeService is disabled in c_external_service. Skipping getPhoneInfo");
       return null;
     }
-    String url = getHost(props) + "/phone/" + phoneNumber;
-    log.info("getPhoneInfo calling GET url={}", url);
+    String host = getHost(props);
+    String url = host + "/phone/" + phoneNumber;
+    log.info("getPhoneInfo calling GET url={}/phone/[REDACTED]", host);
     HttpEntity<Void> entity = new HttpEntity<>(buildHeaders(props));
     try {
       ResponseEntity<String> response =
           restTemplate.exchange(url, HttpMethod.GET, entity, String.class);
-      log.info(
-          "getPhoneInfo HTTP status={}, body (truncated): {}",
-          response.getStatusCode(),
-          truncate(response.getBody(), 500));
-      log.info("SINPE phone details fetched successfully for phone: {}", phoneNumber);
-      log.info("getPhoneInfo END phoneNumber={}", phoneNumber);
+      log.info("getPhoneInfo HTTP status={}", response.getStatusCode());
+      log.info("SINPE phone details fetched successfully");
+      log.info("getPhoneInfo END");
       return response.getBody();
     } catch (Exception e) {
-      log.error("Failed to fetch SINPE phone details for phone: {}", phoneNumber, e);
-      throw new RuntimeException("Failed to fetch SINPE phone details: " + e.getMessage(), e);
+      String safeMsg = safeErrorMessage(e, phoneNumber);
+      log.error(
+          "Failed to fetch SINPE phone details ({}): {}", e.getClass().getSimpleName(), safeMsg);
+      throw new RuntimeException("Failed to fetch SINPE phone details: " + safeMsg);
     }
+  }
+
+  /** Strips phone numbers and phone-bearing URL path segments from exception messages. */
+  private static String safeErrorMessage(Exception e, String sensitivePhone) {
+    String message = e != null ? e.getMessage() : null;
+    if (message == null || message.isBlank()) {
+      return e != null ? e.getClass().getSimpleName() : "unknown";
+    }
+    if (sensitivePhone != null && !sensitivePhone.isBlank()) {
+      message = message.replace(sensitivePhone, "[REDACTED]");
+    }
+    return message.replaceAll("(/phone/|/subscription/)[^/\"\\s?]+", "$1[REDACTED]");
   }
 
   /** Truncate long response bodies so info logs stay readable. */

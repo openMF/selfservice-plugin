@@ -7,7 +7,11 @@
 package org.apache.fineract.selfservice.account.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
@@ -16,6 +20,7 @@ import static org.springframework.test.web.client.match.MockRestRequestMatchers.
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
 import java.math.BigDecimal;
+import java.net.SocketTimeoutException;
 import java.util.List;
 import java.util.Map;
 import org.apache.fineract.infrastructure.core.exception.GeneralPlatformDomainRuleException;
@@ -30,9 +35,11 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.client.MockRestServiceServer;
+import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestTemplate;
 
 @ExtendWith(MockitoExtension.class)
@@ -105,6 +112,69 @@ class SinpeExternalApiClientTest {
     String response = client.transferToPhone(request);
 
     assertEquals("{\"successful\":true}", response);
+    gateway.verify();
+  }
+
+  @Test
+  void restTemplate_isConfiguredWithBoundedConnectAndReadTimeouts() {
+    SinpeExternalApiClient freshClient = new SinpeExternalApiClient(jdbcTemplate);
+    RestTemplate restTemplate =
+        (RestTemplate) ReflectionTestUtils.getField(freshClient, "restTemplate");
+
+    SimpleClientHttpRequestFactory factory =
+        assertInstanceOf(SimpleClientHttpRequestFactory.class, restTemplate.getRequestFactory());
+    assertEquals(
+        (int) SinpeExternalApiClient.CONNECT_TIMEOUT.toMillis(),
+        ReflectionTestUtils.getField(factory, "connectTimeout"));
+    assertEquals(
+        (int) SinpeExternalApiClient.READ_TIMEOUT.toMillis(),
+        ReflectionTestUtils.getField(factory, "readTimeout"));
+  }
+
+  @Test
+  void getPhoneInfo_whenEnabled_returnsGatewayResponse() {
+    givenServiceEnabled(true);
+    gateway
+        .expect(requestTo(GATEWAY_HOST + "/phone/88887777"))
+        .andExpect(method(HttpMethod.GET))
+        .andRespond(withSuccess("{\"holder\":\"Maria Perez\"}", MediaType.APPLICATION_JSON));
+
+    String response = client.getPhoneInfo("88887777");
+
+    assertEquals("{\"holder\":\"Maria Perez\"}", response);
+    gateway.verify();
+  }
+
+  @Test
+  void getPhoneInfo_whenDisabled_returnsNullWithoutCallingGateway() {
+    givenServiceEnabled(false);
+
+    String response = client.getPhoneInfo("88887777");
+
+    assertNull(response);
+    gateway.verify();
+  }
+
+  @Test
+  void getPhoneInfo_whenGatewayTimesOut_redactsPhoneFromThrownExceptionMessage() {
+    givenServiceEnabled(true);
+    gateway
+        .expect(requestTo(GATEWAY_HOST + "/phone/88887777"))
+        .andExpect(method(HttpMethod.GET))
+        .andRespond(
+            request -> {
+              throw new ResourceAccessException(
+                  "I/O error on GET request for \""
+                      + GATEWAY_HOST
+                      + "/phone/88887777\": Read timed out",
+                  new SocketTimeoutException("Read timed out"));
+            });
+
+    RuntimeException error =
+        assertThrows(RuntimeException.class, () -> client.getPhoneInfo("88887777"));
+
+    assertFalse(error.getMessage().contains("88887777"));
+    assertTrue(error.getMessage().contains("[REDACTED]"));
     gateway.verify();
   }
 

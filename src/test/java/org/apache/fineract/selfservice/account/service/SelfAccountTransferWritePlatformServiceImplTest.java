@@ -455,6 +455,27 @@ class SelfAccountTransferWritePlatformServiceImplTest {
   }
 
   @Test
+  void quoteTransfer_sinpeMovilWithBothDestinationFieldsBlank_rejectsBeforeFeeCalculationOrOtp() {
+    AccountTransferPrepareRequest request = prepareRequest(String.valueOf(SAVINGS_ID));
+    request.setTransferType("SINPE_MOVIL");
+    request.setToAccount("   ");
+    request.setToPhoneNumber("");
+
+    PlatformApiDataValidationException exception =
+        assertThrows(
+            PlatformApiDataValidationException.class, () -> service.quoteTransfer(request));
+
+    assertEquals(
+        "validation.msg.accounttransfer.toPhoneNumber.cannot.be.blank", errorCodes(exception));
+    verifyNoInteractions(
+        savingsAccountAssembler,
+        savingsAccountRepositoryWrapper,
+        quoteService,
+        registrationRepository,
+        applicationEventPublisher);
+  }
+
+  @Test
   void quoteTransfer_sinpeMovil_usesToPhoneNumberAndFallsBackToToAccount() {
     SavingsAccount ownSavings = savingsAccount(SAVINGS_ID, ownClient, new BigDecimal("100.00"));
     numericSourceAccount(SAVINGS_ID, ownSavings);
@@ -941,6 +962,33 @@ class SelfAccountTransferWritePlatformServiceImplTest {
         "validation.msg.accounttransfer.toPhoneNumber.cannot.be.blank", errorCodes(exception));
     verify(registration, never()).markConsumed();
     verifyNoInteractions(sinpeExternalApiClient, feeCollectionService, applicationEventPublisher);
+  }
+
+  @Test
+  void confirmTransfer_sinpeMovilWhenPhoneInfoFails_completesTransferWithNaHolderName() {
+    SelfServiceRegistration registration = ownSourceWithValidOtp();
+    when(sinpeExternalApiClient.transferToPhone(any()))
+        .thenReturn("{\"operationId\":\"SINPE-OP-4\",\"debitedAmount\":10,\"currency\":\"CRC\"}");
+    when(sinpeExternalApiClient.getPhoneInfo("88887777"))
+        .thenThrow(new RuntimeException("Failed to fetch SINPE phone details: Read timed out"));
+
+    AccountTransferConfirmRequest request = confirmRequest("SINPE_MOVIL");
+    request.setToAccount(null);
+    request.setToPhoneNumber("88887777");
+
+    Object result = service.confirmTransfer(request, httpRequest);
+
+    assertEquals("SINPE_MOVIL", ((Map<?, ?>) result).get("transferType"));
+    verify(registration).markConsumed();
+    verify(feeCollectionService).collectFee(any());
+    verify(sinpeExternalApiClient).getPhoneInfo("88887777");
+
+    ArgumentCaptor<SelfServiceNotificationEvent> eventCaptor =
+        ArgumentCaptor.forClass(SelfServiceNotificationEvent.class);
+    verify(applicationEventPublisher).publishEvent(eventCaptor.capture());
+    Map<String, Object> contextData = eventCaptor.getValue().getContextData();
+    assertEquals("88887777", contextData.get("toAccountNumber"));
+    assertEquals("N/A", contextData.get("toClientName"));
   }
 
   @Test
