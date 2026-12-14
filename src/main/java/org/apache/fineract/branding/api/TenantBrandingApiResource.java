@@ -19,6 +19,7 @@ import jakarta.ws.rs.core.MediaType;
 import lombok.RequiredArgsConstructor;
 import org.apache.fineract.branding.data.TenantBrandingData;
 import org.apache.fineract.branding.service.TenantBrandingService;
+import org.apache.fineract.infrastructure.core.exception.InvalidJsonException;
 import org.apache.fineract.infrastructure.core.serialization.DefaultToApiJsonSerializer;
 import org.apache.fineract.infrastructure.core.serialization.FromJsonHelper;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
@@ -97,6 +98,11 @@ public class TenantBrandingApiResource {
   @ApiResponse(responseCode = "200", description = "OK")
   public String updateBranding(@Parameter(hidden = true) final String apiRequestBodyAsJson) {
     context.authenticatedUser().validateHasPermissionTo(UPDATE_PERMISSION);
+
+    // FromJsonHelper.parse returns null for an empty body, and reading a field off null fails.
+    if (apiRequestBodyAsJson == null || apiRequestBodyAsJson.isBlank()) {
+      throw new InvalidJsonException();
+    }
 
     // Parsed through FromJsonHelper rather than JsonCommand.from(String): that
     // factory leaves the command's own helper null, so reading a parameter off
