@@ -75,6 +75,12 @@ public class PaymentLinkService {
     Optional<SelfServiceTransferFee> feeOpt =
         transferFeeRepository.findByTransferTypeAndCurrencyCodeAndTransferModeAndIsActiveTrue(
             transferType, currencyCode, transferMode);
+    if (feeOpt.isEmpty()) {
+      // The seeded PAYMENT_LINK fees have no transfer mode; a null argument is queried as IS NULL.
+      feeOpt =
+          transferFeeRepository.findByTransferTypeAndCurrencyCodeAndTransferModeAndIsActiveTrue(
+              transferType, currencyCode, null);
+    }
 
     BigDecimal feeAmount = BigDecimal.ZERO;
     String feeDescription = "No fee applied for " + transferType;
