@@ -9,6 +9,8 @@ package org.apache.fineract.selfservice.account.service;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -129,6 +131,23 @@ class PaymentLinkServiceTest {
 
     assertEquals("error.msg.payment.link.invalid.request", ex.getGlobalisationMessageCode());
     verifyNoInteractions(paymentLinkExternalService);
+  }
+
+  @Test
+  void prepare_appliesTheSeededFeeThatHasNoTransferMode() {
+    // The PAYMENT_LINK fees seeded by 058-add-fee-payment-link.xml have no transfer mode.
+    SelfServiceTransferFee fee = new SelfServiceTransferFee();
+    fee.setFeeType("PERCENTAGE");
+    fee.setFeeValue(new BigDecimal("4.00"));
+    when(transferFeeRepository.findByTransferTypeAndCurrencyCodeAndTransferModeAndIsActiveTrue(
+            eq("PAYMENT_LINK"), eq("USD"), isNull()))
+        .thenReturn(Optional.of(fee));
+
+    AccountTransferQuoteResponse quote =
+        paymentLinkService.preparePaymentLink(prepareRequest("100"));
+
+    assertEquals("4.00", quote.getFeeAmount().toPlainString());
+    assertEquals("96.00", quote.getTotalAmount().toPlainString());
   }
 
   private PaymentLinkPrepareRequest prepareRequest(String amount) {
