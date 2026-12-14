@@ -9,6 +9,7 @@ package org.apache.fineract.selfservice.account.service;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -31,6 +32,7 @@ import org.apache.fineract.organisation.monetary.domain.MonetaryCurrency;
 import org.apache.fineract.portfolio.client.domain.Client;
 import org.apache.fineract.portfolio.savings.domain.SavingsAccount;
 import org.apache.fineract.portfolio.savings.domain.SavingsAccountRepositoryWrapper;
+import org.apache.fineract.portfolio.savings.exception.SavingsAccountNotFoundException;
 import org.apache.fineract.selfservice.account.data.PaymentLinkRequest;
 import org.apache.fineract.selfservice.account.domain.SelfServicePaymentLink;
 import org.apache.fineract.selfservice.account.domain.SelfServicePaymentLinkRepository;
@@ -93,7 +95,9 @@ class PaymentLinkExternalServiceTest {
             .build();
     when(securityContext.authenticatedSelfServiceUser()).thenReturn(user);
     when(user.getId()).thenReturn(USER_ID);
-    when(savingsRepository.findOneWithNotFoundDetection(SAVINGS_ID)).thenReturn(savingsAccount);
+    lenient()
+        .when(savingsRepository.findOneWithNotFoundDetection(SAVINGS_ID))
+        .thenReturn(savingsAccount);
   }
 
   @ParameterizedTest
@@ -124,6 +128,21 @@ class PaymentLinkExternalServiceTest {
     }
 
     assertCreatesLinkFor(owner, request);
+  }
+
+  @Test
+  void rejectsAnUnknownSavingsExternalIdAsNotFound() {
+    linkClients(client(2L));
+    PaymentLinkRequest request = request();
+    var externalId = new ExternalId("NO-SUCH-ACCT");
+    request.setClientAccount(externalId.getValue());
+    when(externalIdFactory.create(externalId.getValue())).thenReturn(externalId);
+    when(savingsRepository.findIdByExternalId(externalId)).thenReturn(null);
+
+    assertThrows(SavingsAccountNotFoundException.class, () -> service.createPaymentLink(request));
+
+    verifyNoInteractions(configurationService, paymentLinkRepository);
+    gateway.verify();
   }
 
   @Test
