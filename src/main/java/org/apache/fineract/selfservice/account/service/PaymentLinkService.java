@@ -174,13 +174,12 @@ public class PaymentLinkService {
     requireRequestBody(request);
     log.info(
         "Confirming payment link - amount: {}, currency: {}, transferType: {}, transferMode: {},"
-            + " clientAccount: {}, payerEmail: {}",
+            + " clientAccount: {}",
         request.getAmount(),
         request.getCurrency(),
         request.getTransferType(),
         request.getTransferMode(),
-        request.getClientAccount(),
-        request.getPayerEmail());
+        request.getClientAccount());
 
     if (request.getTransferType() == null || request.getTransferType().isBlank()) {
       log.warn(
@@ -241,12 +240,10 @@ public class PaymentLinkService {
   @Transactional
   public PaymentLinkResponse createPaymentLink(PaymentLinkRequest request) {
     log.info(
-        "Creating payment link (direct) - amount: {}, currency: {}, clientAccount: {}, payerEmail:"
-            + " {}",
+        "Creating payment link (direct) - amount: {}, currency: {}, clientAccount: {}",
         request.getAmount(),
         request.getCurrency(),
-        request.getClientAccount(),
-        request.getPayerEmail());
+        request.getClientAccount());
 
     PaymentLinkResponse response = paymentLinkExternalService.createPaymentLink(request);
 

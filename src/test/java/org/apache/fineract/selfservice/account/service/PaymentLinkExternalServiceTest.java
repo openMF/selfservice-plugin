@@ -7,6 +7,7 @@
 package org.apache.fineract.selfservice.account.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.lenient;
@@ -19,6 +20,9 @@ import static org.springframework.test.web.client.match.MockRestRequestMatchers.
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import java.math.BigDecimal;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -50,6 +54,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -143,6 +148,33 @@ class PaymentLinkExternalServiceTest {
 
     verifyNoInteractions(configurationService, paymentLinkRepository);
     gateway.verify();
+  }
+
+  @Test
+  void createPaymentLink_doesNotLogThePayerData() {
+    Logger logger = (Logger) LoggerFactory.getLogger(PaymentLinkExternalService.class);
+    ListAppender<ILoggingEvent> logAppender = new ListAppender<>();
+    logAppender.start();
+    logger.addAppender(logAppender);
+    try {
+      Client owner = client(2L);
+      linkClients(owner);
+      PaymentLinkRequest request = request();
+      request.setPayerName("Ana Silva");
+      request.setPayerEmail("ana@example.com");
+      request.setPayerPhone("88887777");
+
+      assertCreatesLinkFor(owner, request);
+
+      List<String> messages =
+          logAppender.list.stream().map(ILoggingEvent::getFormattedMessage).toList();
+      assertTrue(messages.stream().anyMatch(message -> message.contains(GATEWAY)));
+      assertFalse(messages.stream().anyMatch(message -> message.contains("ana@example.com")));
+      assertFalse(messages.stream().anyMatch(message -> message.contains("88887777")));
+      assertFalse(messages.stream().anyMatch(message -> message.contains("Ana Silva")));
+    } finally {
+      logger.detachAppender(logAppender);
+    }
   }
 
   @Test
