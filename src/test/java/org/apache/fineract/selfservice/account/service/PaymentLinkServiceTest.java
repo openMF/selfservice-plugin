@@ -7,14 +7,20 @@
 package org.apache.fineract.selfservice.account.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import java.math.BigDecimal;
+import java.util.List;
 import java.util.Optional;
 import org.apache.fineract.infrastructure.core.exception.GeneralPlatformDomainRuleException;
 import org.apache.fineract.selfservice.account.data.AccountTransferQuoteResponse;
@@ -32,6 +38,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
+import org.slf4j.LoggerFactory;
 
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
@@ -75,6 +82,35 @@ class PaymentLinkServiceTest {
 
     assertEquals("error.msg.payment.link.amount.invalid", ex.getGlobalisationMessageCode());
     verifyNoInteractions(paymentLinkExternalService);
+  }
+
+  @Test
+  void confirm_doesNotLogThePayerEmail() {
+    Logger logger = (Logger) LoggerFactory.getLogger(PaymentLinkService.class);
+    ListAppender<ILoggingEvent> logAppender = new ListAppender<>();
+    logAppender.start();
+    logger.addAppender(logAppender);
+    try {
+      PaymentLinkConfirmRequest request = new PaymentLinkConfirmRequest();
+      request.setClientAccount("1");
+      request.setAmount(BigDecimal.ZERO);
+      request.setCurrency("USD");
+      request.setTransferType("PAYMENT_LINK");
+      request.setTransferMode("INSTANT");
+      request.setPayerEmail("ana@example.com");
+
+      assertThrows(
+          GeneralPlatformDomainRuleException.class,
+          () -> paymentLinkService.confirmPaymentLink(request));
+
+      List<String> messages =
+          logAppender.list.stream().map(ILoggingEvent::getFormattedMessage).toList();
+      assertTrue(
+          messages.stream().anyMatch(message -> message.contains("Confirming payment link")));
+      assertFalse(messages.stream().anyMatch(message -> message.contains("ana@example.com")));
+    } finally {
+      logger.detachAppender(logAppender);
+    }
   }
 
   @Test
