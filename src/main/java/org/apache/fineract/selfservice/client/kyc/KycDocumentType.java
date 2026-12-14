@@ -30,7 +30,9 @@ public enum KycDocumentType {
   /** JSON evidence of the liveness check and face match (scores, challenges, hashes, device). */
   LIVENESS_EVIDENCE(Set.of("application/json"), 256L * 1024),
   /** Proof of address (image or PDF). */
-  PROOF_OF_ADDRESS(Set.of("image/jpeg", "image/png", "application/pdf"), 10L * 1024 * 1024);
+  PROOF_OF_ADDRESS(Set.of("image/jpeg", "image/png", "application/pdf"), 10L * 1024 * 1024),
+  /** Deed of incorporation (acta constitutiva) of a company client (image or PDF). */
+  INCORPORATION_DEED(Set.of("image/jpeg", "image/png", "application/pdf"), 20L * 1024 * 1024);
 
   /** Prefix of the Fineract document name for every KYC file. */
   public static final String NAME_PREFIX = "KYC_";
