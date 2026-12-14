@@ -15,10 +15,13 @@
 package org.apache.fineract.selfservice.registration.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -167,7 +170,9 @@ class SelfServiceForgotPasswordWritePlatformServiceImplTest {
    * Stubs a reset request for user "jdoe" whose token is created and expires at the given times.
    */
   private void stubResetRequest(LocalDateTime createdAt, LocalDateTime expiry) {
-    when(dataValidator.validateAndExtractUsername("{\"username\":\"jdoe\"}")).thenReturn("jdoe");
+    lenient()
+        .when(dataValidator.validateAndExtractUsername("{\"username\":\"jdoe\"}"))
+        .thenReturn("jdoe");
     when(selfServiceAuthorizationTokenService.generateToken()).thenReturn("123456");
     when(transactionDateUtil.getCurrentTenantLocalDateTime()).thenReturn(createdAt);
     when(selfServiceAuthorizationTokenService.calculateExpiry(any())).thenReturn(expiry);
@@ -190,7 +195,40 @@ class SelfServiceForgotPasswordWritePlatformServiceImplTest {
     when(appUser.getAppUserClientMappings()).thenReturn(mappings);
 
     when(appSelfServiceUserRepository.findAppSelfServiceUserByName("jdoe")).thenReturn(appUser);
-    when(notificationDeliveryModeUtil.determineMode(any(), any())).thenReturn(true);
+    lenient().when(notificationDeliveryModeUtil.determineMode(any(), any())).thenReturn(true);
+  }
+
+  @Test
+  void createForgotPasswordRequest_sendsToTheMobileNumberWhenTheCallerAsksForIt() {
+    LocalDateTime createdAt = LocalDateTime.of(2026, 4, 13, 12, 0, 0);
+    stubResetRequest(createdAt, createdAt.plusSeconds(600));
+    String body = "{\"username\":\"jdoe\",\"authenticationMode\":\"mobile\"}";
+    when(dataValidator.validateAndExtractUsername(body)).thenReturn("jdoe");
+    when(dataValidator.extractDeliveryPreference(body)).thenReturn("mobile");
+    when(notificationDeliveryModeUtil.determineMode("test@test.com", "5551234567", "mobile"))
+        .thenReturn(false);
+
+    service.createForgotPasswordRequest(body);
+
+    ArgumentCaptor<SelfServiceNotificationEvent> eventCaptor =
+        ArgumentCaptor.forClass(SelfServiceNotificationEvent.class);
+    verify(applicationEventPublisher).publishEvent(eventCaptor.capture());
+    assertFalse(eventCaptor.getValue().isEmailMode());
+    verify(notificationDeliveryModeUtil, never()).determineMode(any(), any());
+  }
+
+  @Test
+  void createForgotPasswordRequest_keepsTheConfiguredPreferenceWithoutAChannel() {
+    LocalDateTime createdAt = LocalDateTime.of(2026, 4, 13, 12, 0, 0);
+    stubResetRequest(createdAt, createdAt.plusSeconds(600));
+
+    service.createForgotPasswordRequest("{\"username\":\"jdoe\"}");
+
+    ArgumentCaptor<SelfServiceNotificationEvent> eventCaptor =
+        ArgumentCaptor.forClass(SelfServiceNotificationEvent.class);
+    verify(applicationEventPublisher).publishEvent(eventCaptor.capture());
+    assertTrue(eventCaptor.getValue().isEmailMode());
+    verify(notificationDeliveryModeUtil).determineMode("test@test.com", "5551234567");
   }
 
   @Test
