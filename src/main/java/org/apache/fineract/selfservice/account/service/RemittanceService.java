@@ -20,6 +20,7 @@ import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.fineract.infrastructure.core.exception.GeneralPlatformDomainRuleException;
+import org.apache.fineract.infrastructure.core.exception.InvalidJsonException;
 import org.apache.fineract.portfolio.client.domain.Client;
 import org.apache.fineract.selfservice.account.data.RemittanceConfirmRequest;
 import org.apache.fineract.selfservice.account.data.RemittancePayoutRequest;
@@ -128,6 +129,7 @@ public class RemittanceService {
   @Transactional
   public RemittanceResponse assignPayout(
       String vendor, String transactionId, RemittancePayoutRequest request) {
+    requireRequestBody(request);
     Map<String, Object> body = new HashMap<>();
     body.put("agent", request.getAgent() != null ? request.getAgent() : "SELF_SERVICE");
     Map<String, String> additional = new HashMap<>();
@@ -152,6 +154,7 @@ public class RemittanceService {
   @Transactional
   public RemittanceResponse confirmPayout(
       String vendor, String transactionId, RemittancePayoutRequest request) {
+    requireRequestBody(request);
 
     AppSelfServiceUser user = context.authenticatedSelfServiceUser();
     Client client = linkedClientOf(user);
@@ -204,6 +207,7 @@ public class RemittanceService {
   @Transactional
   public RemittanceResponse rejectPayout(
       String vendor, String transactionId, RemittancePayoutRequest request) {
+    requireRequestBody(request);
     Map<String, Object> body = new HashMap<>();
     body.put(
         "reasonCode",
@@ -226,6 +230,7 @@ public class RemittanceService {
 
   /** Prepare a quote / fee calculation for a SEND remittance (mirrors PaymentLink prepare). */
   public RemittanceResponse prepareRemittance(RemittancePrepareRequest request) {
+    requireRequestBody(request);
     // For now return a local quote structure; full quote may call external if MS exposes it
     AppSelfServiceUser user = context.authenticatedSelfServiceUser();
     Client client = linkedClientOf(user);
@@ -279,6 +284,7 @@ public class RemittanceService {
    * attempt borrows a connection in its own transaction.
    */
   public RemittanceResponse confirmRemittance(RemittanceConfirmRequest request) {
+    requireRequestBody(request);
     AppSelfServiceUser user = context.authenticatedSelfServiceUser();
     Client client = linkedClientOf(user);
 
@@ -488,5 +494,12 @@ public class RemittanceService {
     payload.put("additionalInfo", request.getAdditionalInfo());
 
     return payload;
+  }
+
+  // Gson reads an empty body or a literal null as a null request.
+  private static void requireRequestBody(Object request) {
+    if (request == null) {
+      throw new InvalidJsonException();
+    }
   }
 }
