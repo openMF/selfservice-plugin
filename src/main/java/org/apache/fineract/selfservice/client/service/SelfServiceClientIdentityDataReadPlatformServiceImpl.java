@@ -72,7 +72,7 @@ public class SelfServiceClientIdentityDataReadPlatformServiceImpl
     try {
       response = this.externalIdentitySystemClient.sendGetRequest(externalId);
     } catch (Exception ex) {
-      log.error("External identity system call failed for externalId={}", externalId, ex);
+      log.error("External identity system call failed", ex);
       throw new SelfServiceExternalIdentityException(
           externalId, ex.getMessage() != null ? ex.getMessage() : "upstream call failed");
     }
@@ -82,10 +82,9 @@ public class SelfServiceClientIdentityDataReadPlatformServiceImpl
     // Non-2xx HTTP from upstream
     if (!response.getStatusCode().is2xxSuccessful() || body == null) {
       log.warn(
-          "External identity system returned status={} bodyNull={} for externalId={}",
+          "External identity system returned status={} bodyNull={}",
           response.getStatusCode(),
-          body == null,
-          externalId);
+          body == null);
       throw new SelfServiceExternalIdentityException(
           externalId, "HTTP " + response.getStatusCode().value());
     }
@@ -94,8 +93,7 @@ public class SelfServiceClientIdentityDataReadPlatformServiceImpl
     // { "status": "ERROR", "descripcion": "La cédula ..., no reporta información" }
     if (isExternalErrorPayload(body)) {
       final String description = extractErrorDescription(body);
-      log.warn(
-          "External identity system reported ERROR for externalId={}: {}", externalId, description);
+      log.warn("External identity system reported an ERROR status");
       throw new SelfServiceExternalIdentityNotFoundException(externalId, description);
     }
 
@@ -233,19 +231,13 @@ public class SelfServiceClientIdentityDataReadPlatformServiceImpl
         data.setOnboarding(onboarding);
       } catch (Exception e) {
         log.warn(
-            "Identity retrieve: could not load onboarding for userId={} externalId={} (non-fatal)",
-            userId,
-            externalId,
-            e);
+            "Identity retrieve: could not load onboarding for userId={} (non-fatal)", userId, e);
       }
     } catch (EmptyResultDataAccessException e) {
       enrichContactFromClientOnly(data, externalId);
-      log.info("Identity retrieve: no local self-service user for externalId={}", externalId);
+      log.info("Identity retrieve: no local self-service user");
     } catch (Exception e) {
-      log.warn(
-          "Identity retrieve: failed to resolve local user for externalId={} (non-fatal)",
-          externalId,
-          e);
+      log.warn("Identity retrieve: failed to resolve local user (non-fatal)", e);
     }
   }
 
@@ -270,10 +262,7 @@ public class SelfServiceClientIdentityDataReadPlatformServiceImpl
     } catch (EmptyResultDataAccessException ignored) {
       // client itself not found – leave fields null
     } catch (Exception e) {
-      log.warn(
-          "Identity retrieve: failed to load client contact for externalId={} (non-fatal)",
-          externalId,
-          e);
+      log.warn("Identity retrieve: failed to load client contact (non-fatal)", e);
     }
   }
 
