@@ -383,13 +383,12 @@ public class SelfServiceSavingsEventNotificationListener {
       pucRequest.setCurrencyCode(currencyCode);
       pucRequest.setAccountType("CAR");
 
+      // the holder's name and document number are personal data, so they stay out of the log
       log.info(
-          "Enviando AddAccount a PUC -> IBAN: {}, AccountNo: {}, Titular: {}, Cédula: {},"
-              + " HolderIdType: {}, Moneda: {}, Tipo: CAR",
+          "Enviando AddAccount a PUC -> IBAN: {}, AccountNo: {}, HolderIdType: {}, Moneda: {},"
+              + " Tipo: CAR",
           iban,
           accountNumber,
-          holder,
-          holderId,
           holderIdType,
           currencyCode);
 

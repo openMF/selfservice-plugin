@@ -6,6 +6,7 @@
  */
 package org.apache.fineract.selfservice.notification.listener;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -19,6 +20,9 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import jakarta.jms.BytesMessage;
 import java.math.BigDecimal;
 import java.nio.ByteBuffer;
@@ -26,10 +30,12 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.TimeZone;
 import java.util.concurrent.atomic.AtomicReference;
 import org.apache.fineract.avro.MessageV1;
+import org.apache.fineract.avro.savings.v1.SavingsAccountDataV1;
 import org.apache.fineract.avro.savings.v1.SavingsAccountTransactionDataV1;
 import org.apache.fineract.infrastructure.businessdate.domain.BusinessDateType;
 import org.apache.fineract.infrastructure.core.domain.FineractPlatformTenant;
@@ -40,6 +46,7 @@ import org.apache.fineract.portfolio.client.service.ClientReadPlatformService;
 import org.apache.fineract.portfolio.savings.data.SavingsAccountChargeData;
 import org.apache.fineract.portfolio.savings.data.SavingsAccountData;
 import org.apache.fineract.portfolio.savings.service.SavingsAccountReadPlatformService;
+import org.apache.fineract.selfservice.account.service.PucExternalApiClient;
 import org.apache.fineract.selfservice.notification.SelfServiceNotificationEvent;
 import org.apache.fineract.useradministration.domain.AppUser;
 import org.apache.fineract.useradministration.domain.AppUserRepository;
@@ -51,6 +58,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -71,6 +79,7 @@ class SelfServiceSavingsEventNotificationListenerTest {
   @Mock private TenantDetailsService tenantDetailsService;
   @Mock private AppUserRepository appUserRepository;
   @Mock private JdbcTemplate jdbcTemplate;
+  @Mock private PucExternalApiClient pucExternalApiClient;
 
   @InjectMocks private SelfServiceSavingsEventNotificationListener listener;
 
@@ -194,6 +203,37 @@ class SelfServiceSavingsEventNotificationListenerTest {
     verify(tenantDetailsService, never()).loadTenantById("default");
     verify(savingsAccountReadPlatformService, never()).retrieveOne(anyLong());
     verify(eventPublisher, never()).publishEvent(any());
+  }
+
+  @Test
+  void onMessage_savingsActivation_doesNotLogTheHolderNameOrDocument() throws Exception {
+    when(jdbcTemplate.queryForObject(anyString(), eq(Long.class), any(Object[].class)))
+        .thenReturn(1L);
+    when(savingsAccountReadPlatformService.retrieveOne(5L)).thenReturn(savingsAccountOfClient(7L));
+    when(clientReadPlatformService.retrieveOne(7L))
+        .thenReturn(ClientData.lookup(7L, "Ana Mora", null, null));
+    when(jdbcTemplate.queryForMap(anyString(), eq(7L)))
+        .thenReturn(Map.of("document_key", "1-1234-5678", "id_type_description", "Cedula"));
+    SavingsAccountDataV1 account = new SavingsAccountDataV1();
+    account.setId(5);
+
+    Logger logger =
+        (Logger) LoggerFactory.getLogger(SelfServiceSavingsEventNotificationListener.class);
+    ListAppender<ILoggingEvent> logAppender = new ListAppender<>();
+    logAppender.start();
+    logger.addAppender(logAppender);
+    try {
+      listener.onMessage(
+          bytesMessage(envelope("SavingsActivateBusinessEvent", account.toByteBuffer())));
+    } finally {
+      logger.detachAppender(logAppender);
+    }
+
+    verify(pucExternalApiClient).addAccount(any());
+    List<String> messages =
+        logAppender.list.stream().map(ILoggingEvent::getFormattedMessage).toList();
+    assertFalse(messages.stream().anyMatch(message -> message.contains("Ana Mora")));
+    assertFalse(messages.stream().anyMatch(message -> message.contains("1-1234-5678")));
   }
 
   /**
