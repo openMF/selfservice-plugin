@@ -27,6 +27,8 @@ import static org.mockito.Mockito.when;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import jakarta.servlet.http.HttpServletRequest;
 import java.sql.SQLException;
 import java.time.LocalDate;
@@ -47,6 +49,7 @@ import org.apache.fineract.infrastructure.core.util.TransactionDateUtil;
 import org.apache.fineract.infrastructure.security.service.PlatformPasswordEncoder;
 import org.apache.fineract.onboarding.service.SelfServiceOnboardingStepService;
 import org.apache.fineract.organisation.office.domain.Office;
+import org.apache.fineract.portfolio.client.data.ClientIdentifierCreateResponse;
 import org.apache.fineract.portfolio.client.domain.Client;
 import org.apache.fineract.portfolio.client.domain.ClientRepositoryWrapper;
 import org.apache.fineract.portfolio.client.exception.ClientNotFoundException;
@@ -84,6 +87,7 @@ import org.springframework.core.env.Environment;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @ExtendWith(MockitoExtension.class)
@@ -651,6 +655,48 @@ class SelfServiceRegistrationWritePlatformServiceImplTest {
 
     assertTrue(
         logs.list.stream().noneMatch(e -> e.getFormattedMessage().contains("Secret#Pass99")));
+  }
+
+  @Test
+  void createClientIdentifierFromEnrollment_doesNotLogTheDocumentKey() {
+    Logger logger =
+        (Logger) LoggerFactory.getLogger(SelfServiceRegistrationWritePlatformServiceImpl.class);
+    ListAppender<ILoggingEvent> logs = new ListAppender<>();
+    logs.start();
+    logger.addAppender(logs);
+    when(jdbcTemplate.queryForObject(anyString(), eq(Integer.class), any(), any())).thenReturn(1);
+    when(commandDispatcher.dispatch(any()))
+        .thenReturn(() -> new ClientIdentifierCreateResponse(7L, 1L, 99L));
+    JsonObject json =
+        JsonParser.parseString("{\"documentKey\":\"1-1234-5678\",\"documentTypeId\":5}")
+            .getAsJsonObject();
+
+    try {
+      ReflectionTestUtils.invokeMethod(service, "createClientIdentifierFromEnrollment", 7L, json);
+    } finally {
+      logger.detachAppender(logs);
+    }
+
+    verify(commandDispatcher).dispatch(any());
+    assertTrue(logs.list.stream().noneMatch(e -> e.getFormattedMessage().contains("1-1234-5678")));
+  }
+
+  @Test
+  void duplicateExternalIdConflict_doesNotLogTheExternalId() {
+    Logger logger =
+        (Logger) LoggerFactory.getLogger(SelfServiceRegistrationWritePlatformServiceImpl.class);
+    ListAppender<ILoggingEvent> logs = new ListAppender<>();
+    logs.start();
+    logger.addAppender(logs);
+    when(jdbcTemplate.queryForObject(anyString(), eq(Long.class), any())).thenReturn(42L);
+
+    try {
+      ReflectionTestUtils.invokeMethod(service, "buildDuplicateExternalIdConflict", "1-1234-5678");
+    } finally {
+      logger.detachAppender(logs);
+    }
+
+    assertTrue(logs.list.stream().noneMatch(e -> e.getFormattedMessage().contains("1-1234-5678")));
   }
 
   @Test

@@ -130,6 +130,12 @@ public class SelfServiceSecurityConfiguration {
                     .permitAll()
                     .requestMatchers(HttpMethod.POST, "/v1/self/registration/client-user/confirm")
                     .permitAll()
+                    // Existing-client onboarding ("Ya soy cliente")
+                    .requestMatchers(
+                        HttpMethod.POST, "/api/v1/self/registration/existing-client/*")
+                    .permitAll()
+                    .requestMatchers(HttpMethod.POST, "/v1/self/registration/existing-client/*")
+                    .permitAll()
                     // Client Identity documents available in the platform
                     .requestMatchers(HttpMethod.GET, "/api/v1/self/registration/identifiers")
                     .permitAll()
