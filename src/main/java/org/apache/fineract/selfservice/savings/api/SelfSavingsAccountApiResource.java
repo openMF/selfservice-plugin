@@ -148,8 +148,14 @@ public class SelfSavingsAccountApiResource {
     final boolean staffInSelectedOfficeOnly = false;
     String dateRange = null;
     if (month != null && year != null) {
-      if (month < 1 || month > 12) {
-        throw new IllegalArgumentException("Month must be between 1 and 12");
+      // dates are sent to Fineract as yyyy-MM-dd, so the year needs four digits
+      if (month < 1 || month > 12 || year < 1 || year > 9999) {
+        throw new PlatformApiDataValidationException(
+            List.of(
+                ApiParameterError.parameterError(
+                    "validation.msg.savingsaccount.month.or.year.invalid",
+                    "Month must be between 1 and 12 and year between 1 and 9999",
+                    month < 1 || month > 12 ? "month" : "year")));
       }
       String fromDate = String.format("%d-%02d-01", year, month);
       String toDate = String.format("%d-%02d-%02d", year, month, getLastDayOfMonth(year, month));

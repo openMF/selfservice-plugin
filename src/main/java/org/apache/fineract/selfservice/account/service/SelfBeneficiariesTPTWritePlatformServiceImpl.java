@@ -92,9 +92,7 @@ public class SelfBeneficiariesTPTWritePlatformServiceImpl
     String externalAccountNumber = (String) params.get("customAccountNumber");
 
     log.info(
-        "Creating TPT beneficiary: name={}, paymentType={}, currency={}, accountType={},"
-            + " transferLimit={}",
-        name,
+        "Creating TPT beneficiary: paymentType={}, currency={}, accountType={}, transferLimit={}",
         paymentType,
         currency,
         accountType,
@@ -158,7 +156,8 @@ public class SelfBeneficiariesTPTWritePlatformServiceImpl
         // 2. Fallback to externalId lookup if not found by accountNumber
         if (savings == null) {
           log.info(
-              "SAME_BANK savings accountNumber lookup missed; trying externalId={}", accountNumber);
+              "SAME_BANK savings accountNumber lookup missed; trying externalId (len={})",
+              accountNumber != null ? accountNumber.length() : 0);
           savings =
               this.savingsAccountRepository.findByExternalId(
                   ExternalIdFactory.produce(accountNumber));
@@ -282,9 +281,8 @@ public class SelfBeneficiariesTPTWritePlatformServiceImpl
       this.repository.saveAndFlush(beneficiary);
 
       log.info(
-          "Successfully created TPT beneficiary id={}, name={}, paymentType={}, userId={}",
+          "Successfully created TPT beneficiary id={}, paymentType={}, userId={}",
           beneficiary.getId(),
-          name,
           paymentType,
           appUserId);
 
@@ -292,18 +290,13 @@ public class SelfBeneficiariesTPTWritePlatformServiceImpl
 
     } catch (DataAccessException dae) {
       log.error(
-          "Data integrity failure while creating beneficiary name={}, paymentType={}",
-          name,
-          paymentType,
-          dae);
+          "Data integrity failure while creating beneficiary paymentType={}", paymentType, dae);
       handleDataIntegrityIssues(command, dae);
     }
 
     // Fallback exception (should ideally not be reached due to prior checks)
     log.error(
-        "Unexpected fallback path reached for beneficiary create: name={}, paymentType={}",
-        name,
-        paymentType);
+        "Unexpected fallback path reached for beneficiary create: paymentType={}", paymentType);
     throw new InvalidAccountInformationException(officeName, accountNumber, paymentType);
   }
 
@@ -360,10 +353,7 @@ public class SelfBeneficiariesTPTWritePlatformServiceImpl
             ? (Long) params.get(TRANSFER_LIMIT_PARAM_NAME)
             : beneficiary.getTransferLimit();
     log.info(
-        "Update payload for beneficiary id={}: name={}, transferLimit={}",
-        beneficiaryId,
-        name,
-        transferLimit);
+        "Update payload for beneficiary id={}: transferLimit={}", beneficiaryId, transferLimit);
 
     Map<String, Object> changes = beneficiary.update(name, transferLimit);
     if (!changes.isEmpty()) {
@@ -442,9 +432,8 @@ public class SelfBeneficiariesTPTWritePlatformServiceImpl
     this.repository.save(beneficiary);
 
     log.info(
-        "Successfully soft-deleted TPT beneficiary id={}, originalName={}, userId={}",
+        "Successfully soft-deleted TPT beneficiary id={}, userId={}",
         beneficiary.getId(),
-        originalName,
         user.getId());
 
     return new CommandProcessingResultBuilder().withEntityId(beneficiary.getId()).build();
@@ -504,7 +493,7 @@ public class SelfBeneficiariesTPTWritePlatformServiceImpl
         log.info("Could not extract name from JSON command during integrity handling", e);
       }
 
-      log.warn("Duplicate beneficiary name detected: name={}", name);
+      log.warn("Duplicate beneficiary name detected");
       throw new PlatformDataIntegrityException(
           "error.msg.beneficiary.duplicate.name",
           "Beneficiary with name `" + name + "` already exists for this user.",
