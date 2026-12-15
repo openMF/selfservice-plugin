@@ -228,6 +228,28 @@ class SelfClientsApiResourceTest {
     verifyNoInteractions(selfServiceClientReadPlatformService);
   }
 
+  @Test
+  void retrieveAllClientCharges_withNegativeOffset_isRejectedBeforeQuerying() {
+    PlatformApiDataValidationException ex =
+        assertThrows(
+            PlatformApiDataValidationException.class,
+            () -> resource.retrieveAllClientCharges(CLIENT_ID, "all", null, uriInfo, 5, -1));
+
+    assertEquals("offset", ex.getErrors().get(0).getParameterName());
+    verifyNoInteractions(clientChargeReadPlatformService);
+  }
+
+  @Test
+  void retrieveAllClientTransactions_withNegativeOffset_isRejectedBeforeQuerying() {
+    PlatformApiDataValidationException ex =
+        assertThrows(
+            PlatformApiDataValidationException.class,
+            () -> resource.retrieveAllClientTransactions(CLIENT_ID, uriInfo, -1, 5));
+
+    assertEquals("offset", ex.getErrors().get(0).getParameterName());
+    verifyNoInteractions(clientTransactionReadPlatformService);
+  }
+
   // --- retrieveOne ---
 
   @Test

@@ -1508,8 +1508,7 @@ public class SelfAccountTransferWritePlatformServiceImpl
 
       if (StringUtils.isBlank(destinationName) || StringUtils.isBlank(dynamicCurrencyCode)) {
         log.error(
-            "CONFIRM PIN: Aborting transfer. Incomplete destination data. Holder: {}, Currency: {}",
-            destinationName,
+            "CONFIRM PIN: Aborting transfer. Incomplete destination data. Currency: {}",
             dynamicCurrencyCode);
         throw new IllegalArgumentException(
             "The destination account did not return valid holder or currency information. Transfer"
@@ -2478,10 +2477,8 @@ public class SelfAccountTransferWritePlatformServiceImpl
                   + ").");
         }
 
-        String holderName = String.valueOf(accountData.get("holder"));
         log.info(
-            "PREPARE [PIN / Same Bank]: Account successfully verified. Holder: {}, Bank: {}",
-            holderName,
+            "PREPARE [PIN / Same Bank]: Account successfully verified. Bank: {}",
             accountData.get("entityName"));
 
       } catch (IllegalArgumentException e) {

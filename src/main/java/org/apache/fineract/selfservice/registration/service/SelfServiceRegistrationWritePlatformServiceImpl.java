@@ -1037,7 +1037,7 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
         .parameter(SelfServiceApiConstants.requestIdParamName)
         .value(id)
         .notNull()
-        .integerGreaterThanZero();
+        .longGreaterThanZero();
     String authenticationToken =
         this.fromApiJsonHelper.extractStringNamed(
             SelfServiceApiConstants.authenticationTokenParamName, element);
@@ -1547,7 +1547,7 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
         .parameter(SelfServiceApiConstants.requestIdParamName)
         .value(id)
         .notNull()
-        .integerGreaterThanZero();
+        .longGreaterThanZero();
     String authenticationToken =
         this.fromApiJsonHelper.extractStringNamed(
             SelfServiceApiConstants.authenticationTokenParamName, element);

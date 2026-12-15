@@ -137,7 +137,8 @@ public class PinExternalTransferService {
 
       ResponseEntity<String> response =
           restTemplate.postForEntity(URI.create(url), entity, String.class);
-      log.info("Received response from Dynamic Backend: {}", response.getBody());
+      // The body can hold the account holder's name and national ID, so only the status is logged
+      log.info("Received response from Dynamic Backend: {}", response.getStatusCode());
 
       return response.getBody();
     } catch (Exception e) {
@@ -153,7 +154,8 @@ public class PinExternalTransferService {
 
       ResponseEntity<String> response =
           restTemplate.exchange(URI.create(url), HttpMethod.GET, entity, String.class);
-      log.info("Received response from Dynamic Backend: {}", response.getBody());
+      // The body can hold the account holder's name and national ID, so only the status is logged
+      log.info("Received response from Dynamic Backend: {}", response.getStatusCode());
 
       return response.getBody();
     } catch (Exception e) {
