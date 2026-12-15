@@ -150,6 +150,22 @@ class PaymentLinkExternalServiceTest {
     gateway.verify();
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"", "   "})
+  void rejectsABlankClientAccountAsAnInvalidRequest(String clientAccount) {
+    linkClients(client(2L));
+    PaymentLinkRequest request = request();
+    request.setClientAccount(clientAccount);
+
+    var exception =
+        assertThrows(
+            GeneralPlatformDomainRuleException.class, () -> service.createPaymentLink(request));
+
+    assertEquals("error.msg.payment.link.invalid.request", exception.getGlobalisationMessageCode());
+    verifyNoInteractions(savingsRepository, configurationService, paymentLinkRepository);
+    gateway.verify();
+  }
+
   @Test
   void createPaymentLink_doesNotLogThePayerData() {
     Logger logger = (Logger) LoggerFactory.getLogger(PaymentLinkExternalService.class);

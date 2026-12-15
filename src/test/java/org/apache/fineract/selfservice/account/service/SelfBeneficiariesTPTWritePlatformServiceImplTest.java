@@ -17,7 +17,11 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import java.lang.reflect.Field;
+import java.util.List;
 import java.util.Optional;
 import org.apache.fineract.infrastructure.core.api.JsonCommand;
 import org.apache.fineract.infrastructure.core.data.CommandProcessingResult;
@@ -39,6 +43,7 @@ import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceU
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.slf4j.LoggerFactory;
 
 /**
  * MX-515: an external beneficiary (SINPE, SINPE_MOVIL, PIN) is stored with the destination the
@@ -202,6 +207,33 @@ class SelfBeneficiariesTPTWritePlatformServiceImplTest {
       }
     }
     throw new IllegalStateException("Field 'id' not found on " + entity.getClass());
+  }
+
+  @Test
+  void createUpdateAndDeleteDoNotLogTheBeneficiaryName() {
+    Logger logger = (Logger) LoggerFactory.getLogger(SelfBeneficiariesTPTWritePlatformServiceImpl.class);
+    ListAppender<ILoggingEvent> logAppender = new ListAppender<>();
+    logAppender.start();
+    logger.addAppender(logAppender);
+    try {
+      service.add(
+          command(
+              external("SINPE", "\"destinationIban\":\"" + IBAN + "\"")
+                  .replace("\"Ana\"", "\"Juan Perez\"")));
+      existing(true);
+      service.update(5L, command("{\"name\":\"Maria Lopez\"}"));
+      existingWithName("Rosa Mora", 6L);
+      service.delete(6L, command("{}"));
+
+      List<String> messages =
+          logAppender.list.stream().map(ILoggingEvent::getFormattedMessage).toList();
+      assertTrue(messages.stream().anyMatch(message -> message.contains("soft-deleted")));
+      for (String name : List.of("Juan Perez", "Maria Lopez", "Rosa Mora")) {
+        assertFalse(messages.stream().anyMatch(message -> message.contains(name)), name);
+      }
+    } finally {
+      logger.detachAppender(logAppender);
+    }
   }
 
   // MX-518: a deleted beneficiary is hidden from every read, so it can't be updated either.

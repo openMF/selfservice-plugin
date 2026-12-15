@@ -34,6 +34,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TimeZone;
 import org.apache.fineract.infrastructure.core.exception.GeneralPlatformDomainRuleException;
+import org.apache.fineract.infrastructure.core.exception.InvalidJsonException;
 import org.apache.fineract.portfolio.client.domain.Client;
 import org.apache.fineract.portfolio.client.exception.ClientNotFoundException;
 import org.apache.fineract.selfservice.account.data.RemittanceConfirmRequest;
@@ -154,6 +155,26 @@ class RemittanceServiceTest {
     assertEquals("error.msg.remittance.service.disabled", error.getGlobalisationMessageCode());
     gateway.verify();
     verifyNoInteractions(remittanceRepository);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"prepare", "confirm", "assign", "confirmPayout", "reject"})
+  void writeOperations_rejectAMissingBodyAsInvalidJson(String operation) {
+    // the API resource passes null when the body is empty or the literal null
+    assertThrows(
+        InvalidJsonException.class,
+        () -> {
+          switch (operation) {
+            case "prepare" -> remittanceService.prepareRemittance(null);
+            case "confirm" -> remittanceService.confirmRemittance(null);
+            case "assign" -> remittanceService.assignPayout("RIA", "PIN1", null);
+            case "confirmPayout" -> remittanceService.confirmPayout("RIA", "PIN1", null);
+            case "reject" -> remittanceService.rejectPayout("RIA", "PIN1", null);
+            default -> throw new IllegalArgumentException(operation);
+          }
+        });
+
+    verifyNoInteractions(externalService, remittanceRepository, ownershipGuard);
   }
 
   @Test
