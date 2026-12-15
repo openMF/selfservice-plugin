@@ -349,6 +349,44 @@ class SelfServiceRegistrationWritePlatformServiceImplTest {
   }
 
   @Test
+  void createSelfServiceUser_acceptsRequestIdAboveIntRange() {
+    when(fromApiJsonHelper.extractLongNamed(eq(SelfServiceApiConstants.requestIdParamName), any()))
+        .thenReturn(3000000000L);
+    when(fromApiJsonHelper.extractStringNamed(
+            eq(SelfServiceApiConstants.externalAuthenticationTokenParamName), any()))
+        .thenReturn(null);
+    when(fromApiJsonHelper.extractStringNamed(
+            eq(SelfServiceApiConstants.authenticationTokenParamName), any()))
+        .thenReturn("abc");
+
+    assertThrows(
+        SelfServiceRegistrationNotFoundException.class,
+        () -> service.createSelfServiceUser("{}", httpServletRequest));
+    verify(selfServiceRegistrationRepository)
+        .getRequestByIdAndAuthenticationToken(
+            3000000000L, "abc", SelfServiceRequestType.REGISTRATION);
+  }
+
+  @Test
+  void confirmEnrollment_acceptsRequestIdAboveIntRange() {
+    when(fromApiJsonHelper.extractLongNamed(eq(SelfServiceApiConstants.requestIdParamName), any()))
+        .thenReturn(3000000000L);
+    when(fromApiJsonHelper.extractStringNamed(
+            eq(SelfServiceApiConstants.externalAuthenticationTokenParamName), any()))
+        .thenReturn(null);
+    when(fromApiJsonHelper.extractStringNamed(
+            eq(SelfServiceApiConstants.authenticationTokenParamName), any()))
+        .thenReturn("abc");
+    String body = "{\"requestId\":3000000000,\"authenticationToken\":\"abc\"}";
+
+    assertThrows(
+        SelfServiceRegistrationNotFoundException.class, () -> service.confirmEnrollment(body));
+    verify(selfServiceRegistrationRepository)
+        .getRequestByIdAndAuthenticationToken(
+            3000000000L, "abc", SelfServiceRequestType.ENROLLMENT);
+  }
+
+  @Test
   void createSelfServiceUser_returnsUserWithId() {
     when(fromApiJsonHelper.extractLongNamed(eq(SelfServiceApiConstants.requestIdParamName), any()))
         .thenReturn(1L);
