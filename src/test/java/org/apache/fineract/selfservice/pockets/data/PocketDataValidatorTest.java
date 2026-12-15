@@ -75,6 +75,24 @@ class PocketDataValidatorTest {
   }
 
   @Test
+  void validateForLinkingAccounts_shouldAcceptNumericStringAccountId() {
+    String json = "{\"accountsDetail\":[{\"accountId\":\"11\",\"accountType\":\"savings\"}]}";
+    assertDoesNotThrow(() -> validator.validateForLinkingAccounts(json));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"\"abc\"", "1.5", "99999999999999999999"})
+  void validateForLinkingAccounts_shouldRejectAccountIdsThatAreNotLongs(String invalidId) {
+    String json =
+        "{\"accountsDetail\":[{\"accountId\":" + invalidId + ",\"accountType\":\"savings\"}]}";
+    PlatformApiDataValidationException error =
+        assertThrows(
+            PlatformApiDataValidationException.class,
+            () -> validator.validateForLinkingAccounts(json));
+    assertEquals("accountId", error.getErrors().getFirst().getParameterName());
+  }
+
+  @Test
   void validateForLinkingAccounts_shouldThrowOnMissingAccountsDetail() {
     assertThrows(
         PlatformApiDataValidationException.class, () -> validator.validateForLinkingAccounts("{}"));
