@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+
+ Copyright since 2026 Mifos Initiative
+
+ <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
+ of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+-->
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+
+    <!-- Short-lived attempts of the existing-client onboarding ("Ya soy cliente"): the opaque token
+         given to the app, the client it points to and the counters that limit how many birth dates
+         and codes can be tried. -->
+    <changeSet id="ss-0095-1" author="fineract">
+        <preConditions onFail="MARK_RAN">
+            <not>
+                <tableExists tableName="m_selfservice_existing_client_lookup"/>
+            </not>
+        </preConditions>
+        <createTable tableName="m_selfservice_existing_client_lookup">
+            <column name="id" type="BIGINT" autoIncrement="true">
+                <constraints primaryKey="true" nullable="false"/>
+            </column>
+            <column name="token" type="VARCHAR(64)">
+                <constraints nullable="false" unique="true" uniqueConstraintName="uk_ss_xc_lookup_token"/>
+            </column>
+            <column name="client_id" type="BIGINT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="registration_id" type="BIGINT"/>
+            <column name="channel" type="VARCHAR(10)"/>
+            <column name="created_at" type="DATETIME">
+                <constraints nullable="false"/>
+            </column>
+            <column name="expires_at" type="DATETIME">
+                <constraints nullable="false"/>
+            </column>
+            <column name="birthdate_failures" type="INT" defaultValueNumeric="0">
+                <constraints nullable="false"/>
+            </column>
+            <column name="code_failures" type="INT" defaultValueNumeric="0">
+                <constraints nullable="false"/>
+            </column>
+            <column name="send_count" type="INT" defaultValueNumeric="0">
+                <constraints nullable="false"/>
+            </column>
+            <column name="last_sent_at" type="DATETIME"/>
+            <column name="birthdate_verified" type="BOOLEAN" defaultValueBoolean="false">
+                <constraints nullable="false"/>
+            </column>
+            <column name="code_verified" type="BOOLEAN" defaultValueBoolean="false">
+                <constraints nullable="false"/>
+            </column>
+            <column name="consumed" type="BOOLEAN" defaultValueBoolean="false">
+                <constraints nullable="false"/>
+            </column>
+            <column name="client_ip" type="VARCHAR(64)"/>
+        </createTable>
+        <createIndex tableName="m_selfservice_existing_client_lookup" indexName="idx_ss_xc_lookup_expires">
+            <column name="expires_at"/>
+        </createIndex>
+        <createIndex tableName="m_selfservice_existing_client_lookup" indexName="idx_ss_xc_lookup_client">
+            <column name="client_id"/>
+        </createIndex>
+    </changeSet>
+</databaseChangeLog>
