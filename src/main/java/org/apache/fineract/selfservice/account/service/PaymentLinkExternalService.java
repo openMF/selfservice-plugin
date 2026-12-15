@@ -67,7 +67,7 @@ public class PaymentLinkExternalService {
           "Authenticated self-service user has no linked client");
     }
 
-    if (request.getClientAccount() == null
+    if (StringUtils.isBlank(request.getClientAccount())
         || request.getAmount() == null
         || request.getAmount().signum() <= 0) {
       throw new GeneralPlatformDomainRuleException(
