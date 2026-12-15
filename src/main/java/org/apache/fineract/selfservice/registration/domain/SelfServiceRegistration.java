@@ -416,4 +416,16 @@ public class SelfServiceRegistration extends AbstractPersistableCustom<Long> {
   public void markConsumed() {
     this.consumed = true;
   }
+
+  /**
+   * Sets the login name and the already encoded password of a request whose credentials are
+   * chosen after the token was sent (existing-client onboarding).
+   *
+   * @param username login name of the future self-service user
+   * @param encodedPassword password already encoded with the platform encoder
+   */
+  public void assignCredentials(final String username, final String encodedPassword) {
+    this.username = username;
+    this.password = encodedPassword;
+  }
 }

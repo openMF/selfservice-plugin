@@ -9,9 +9,12 @@ package org.apache.fineract.onboarding.service;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -19,6 +22,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidationException;
 import org.apache.fineract.infrastructure.core.util.TransactionDateUtil;
 import org.apache.fineract.onboarding.domain.OnboardingProgressData;
 import org.apache.fineract.onboarding.domain.OnboardingStepStatus;
@@ -27,6 +31,8 @@ import org.apache.fineract.onboarding.domain.SelfServiceOnboardingStepDef;
 import org.apache.fineract.onboarding.domain.SelfServiceOnboardingStepDefRepository;
 import org.apache.fineract.onboarding.domain.SelfServiceOnboardingStepRepository;
 import org.apache.fineract.onboarding.domain.UpdateOnboardingStepRequest;
+import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUser;
+import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUserClientMapping;
 import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUserClientMappingRepository;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -46,12 +52,11 @@ class SelfServiceOnboardingStepServiceTest {
   private final SelfServiceOnboardingStepRepository stepRepository =
       mock(SelfServiceOnboardingStepRepository.class);
   private final TransactionDateUtil transactionDateUtil = mock(TransactionDateUtil.class);
+  private final AppSelfServiceUserClientMappingRepository userClientMappingRepository =
+      mock(AppSelfServiceUserClientMappingRepository.class);
   private final SelfServiceOnboardingStepService service =
       new SelfServiceOnboardingStepService(
-          stepDefRepository,
-          stepRepository,
-          transactionDateUtil,
-          mock(AppSelfServiceUserClientMappingRepository.class));
+          stepDefRepository, stepRepository, transactionDateUtil, userClientMappingRepository);
 
   private final SelfServiceOnboardingStepDef stepDef =
       SelfServiceOnboardingStepDef.builder().stepCode(STEP_CODE).stepOrder(6).build();
@@ -109,6 +114,22 @@ class SelfServiceOnboardingStepServiceTest {
 
     assertEquals(OnboardingStepStatus.COMPLETED, step.getStatus());
     verify(stepRepository).saveAll(List.of(step));
+  }
+
+  @Test
+  void completeStepsUpToByClientIdRejectsUnknownStepCode() {
+    AppSelfServiceUser appUser = mock(AppSelfServiceUser.class);
+    when(appUser.getId()).thenReturn(APP_USER_ID);
+    AppSelfServiceUserClientMapping mapping = mock(AppSelfServiceUserClientMapping.class);
+    when(mapping.getAppUser()).thenReturn(appUser);
+    when(userClientMappingRepository.fetchByClientId(1L)).thenReturn(mapping);
+    when(stepDefRepository.findByStepCode("NOPE")).thenReturn(Optional.empty());
+
+    assertThrows(
+        PlatformApiDataValidationException.class,
+        () -> service.completeStepsUpToByClientId(1L, "NOPE"));
+
+    verify(stepRepository, never()).saveAll(any());
   }
 
   @Test

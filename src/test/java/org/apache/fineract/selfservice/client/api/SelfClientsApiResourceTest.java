@@ -217,6 +217,17 @@ class SelfClientsApiResourceTest {
     verify(selfServiceClientReadPlatformService, never()).retrieveAll(any());
   }
 
+  @Test
+  void retrieveAll_withNegativeOffset_isRejectedBeforeQuerying() {
+    PlatformApiDataValidationException ex =
+        assertThrows(
+            PlatformApiDataValidationException.class,
+            () -> resource.retrieveAll(uriInfo, null, null, null, -1, null, 10, null, null, null));
+
+    assertEquals("offset", ex.getErrors().get(0).getParameterName());
+    verifyNoInteractions(selfServiceClientReadPlatformService);
+  }
+
   // --- retrieveOne ---
 
   @Test
