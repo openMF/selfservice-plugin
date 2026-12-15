@@ -180,6 +180,17 @@ public class SelfClientsApiResource {
       @QueryParam("sortOrder") @Parameter(description = "sortOrder") final String sortOrder,
       @QueryParam("legalForm") final Integer legalForm) {
 
+    final List<ApiParameterError> errors = new ArrayList<>();
+    new DataValidatorBuilder(errors)
+        .resource("client")
+        .parameter("offset")
+        .value(offset)
+        .ignoreIfNull()
+        .integerZeroOrGreater();
+    if (!errors.isEmpty()) {
+      throw new PlatformApiDataValidationException(errors);
+    }
+
     final SelfServiceSearchParameters searchParameters =
         SelfServiceSearchParameters.builder()
             .isSelfUser(true)

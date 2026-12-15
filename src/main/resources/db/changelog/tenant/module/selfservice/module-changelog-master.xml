@@ -110,4 +110,5 @@
 
   <include file="parts/093-add-unique-username.xml" relativeToChangelogFile="true"/>
   <include file="parts/094-grant-selfservice-kyc-document-permissions.xml" relativeToChangelogFile="true"/>
+  <include file="parts/095-existing-client-lookup.xml" relativeToChangelogFile="true"/>
 </databaseChangeLog>
