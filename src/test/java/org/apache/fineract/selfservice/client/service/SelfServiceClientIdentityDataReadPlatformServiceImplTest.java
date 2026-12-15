@@ -7,6 +7,7 @@
 package org.apache.fineract.selfservice.client.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -20,6 +21,8 @@ import org.apache.fineract.onboarding.service.SelfServiceOnboardingStepService;
 import org.apache.fineract.selfservice.external.client.ExternalIdentitySystemClient;
 import org.apache.fineract.selfservice.registration.api.SelfServiceRetrieveIdentityRequest;
 import org.apache.fineract.selfservice.registration.data.PersonIdentityData;
+import org.apache.fineract.selfservice.registration.exception.SelfServiceExternalIdentityException;
+import org.apache.fineract.selfservice.registration.exception.SelfServiceExternalIdentityNotFoundException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -85,6 +88,45 @@ class SelfServiceClientIdentityDataReadPlatformServiceImplTest {
     assertTrue(
         logAppender.list.stream()
             .map(ILoggingEvent::getFormattedMessage)
-            .noneMatch(m -> m.contains("Ana") || m.contains("1990-01-01")));
+            .noneMatch(
+                m ->
+                    m.contains("Ana") || m.contains("1990-01-01") || m.contains(EXTERNAL_ID)));
+  }
+
+  @Test
+  void retrieveClientIdentityData_upstreamFailure_doesNotLogTheExternalId() throws Exception {
+    when(externalIdentitySystemClient.sendGetRequest(EXTERNAL_ID))
+        .thenThrow(new IllegalStateException("upstream down"));
+    SelfServiceRetrieveIdentityRequest request = new SelfServiceRetrieveIdentityRequest();
+    request.setExternalId(EXTERNAL_ID);
+
+    assertThrows(
+        SelfServiceExternalIdentityException.class,
+        () -> service.retrieveClientIdentityData(request));
+
+    assertTrue(
+        logAppender.list.stream()
+            .map(ILoggingEvent::getFormattedMessage)
+            .noneMatch(m -> m.contains(EXTERNAL_ID)));
+  }
+
+  @Test
+  void retrieveClientIdentityData_upstreamErrorPayload_doesNotLogTheDescription()
+      throws Exception {
+    String json =
+        "{\"status\":\"ERROR\",\"descripcion\":\"La cedula " + EXTERNAL_ID + " no existe\"}";
+    when(externalIdentitySystemClient.sendGetRequest(EXTERNAL_ID))
+        .thenReturn(ResponseEntity.ok(new ObjectMapper().readTree(json)));
+    SelfServiceRetrieveIdentityRequest request = new SelfServiceRetrieveIdentityRequest();
+    request.setExternalId(EXTERNAL_ID);
+
+    assertThrows(
+        SelfServiceExternalIdentityNotFoundException.class,
+        () -> service.retrieveClientIdentityData(request));
+
+    assertTrue(
+        logAppender.list.stream()
+            .map(ILoggingEvent::getFormattedMessage)
+            .noneMatch(m -> m.contains(EXTERNAL_ID) || m.contains("no existe")));
   }
 }
