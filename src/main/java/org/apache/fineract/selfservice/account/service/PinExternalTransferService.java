@@ -100,8 +100,10 @@ public class PinExternalTransferService {
 
     String cleanIban = iban.replaceAll("\\s+", "");
     String url = getHost(props) + "/api/v1/accounts/" + cleanIban + "/info";
+    // The IBAN identifies the customer's account, so it is left out of the logs
+    String logUrl = getHost(props) + "/api/v1/accounts/{iban}/info";
 
-    return executeGetRequest(url, buildHeaders(props));
+    return executeGetRequest(url, logUrl, buildHeaders(props));
   }
 
   // =====================================================================
@@ -124,7 +126,7 @@ public class PinExternalTransferService {
     }
 
     String url = getHost(props) + "/api/v1/transfers/bySinpeReffNumber/" + referenceNumber;
-    return executeGetRequest(url, buildHeaders(props));
+    return executeGetRequest(url, url, buildHeaders(props));
   }
 
   // === CENTRALIZACIÓN DE INTERCAMBIO HTTP ===
@@ -147,10 +149,10 @@ public class PinExternalTransferService {
     }
   }
 
-  private String executeGetRequest(String url, HttpHeaders headers) {
+  private String executeGetRequest(String url, String logUrl, HttpHeaders headers) {
     try {
       HttpEntity<Void> entity = new HttpEntity<>(headers);
-      log.info("Sending GET request to Dynamic Backend: {}", url);
+      log.info("Sending GET request to Dynamic Backend: {}", logUrl);
 
       ResponseEntity<String> response =
           restTemplate.exchange(URI.create(url), HttpMethod.GET, entity, String.class);
@@ -159,7 +161,9 @@ public class PinExternalTransferService {
 
       return response.getBody();
     } catch (Exception e) {
-      log.error("Error executing external GET request to {}: {}", url, e.getMessage(), e);
+      // The exception message can hold the full URL, so only its type is logged
+      log.error(
+          "Error executing external GET request to {}: {}", logUrl, e.getClass().getSimpleName());
       throw new RuntimeException(
           "Failed to execute external account info fetch: " + e.getMessage(), e);
     }
