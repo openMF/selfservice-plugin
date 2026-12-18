@@ -26,9 +26,11 @@ import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceU
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentMatchers;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 
 @ExtendWith(MockitoExtension.class)
 class PocketAccountMappingReadPlatformServiceImplTest {
@@ -85,6 +87,10 @@ class PocketAccountMappingReadPlatformServiceImplTest {
         PocketAccountMapping.instance(POCKET_ID, 3L, EntityAccountType.SHARES.getValue(), "SH1");
     when(pocketAccountMappingRepositoryWrapper.findByPocketId(POCKET_ID))
         .thenReturn(List.of(loan, savings, shares));
+    stubOwnedAccounts(
+        EntityAccountType.LOAN.getValue() + ":1",
+        EntityAccountType.SAVINGS.getValue() + ":2",
+        EntityAccountType.SHARES.getValue() + ":3");
 
     PocketAccountMappingData data = service.retrieveAll();
 
@@ -126,5 +132,39 @@ class PocketAccountMappingReadPlatformServiceImplTest {
 
     assertFalse(
         service.validatePocketAndAccountMapping(POCKET_ID, 1L, EntityAccountType.LOAN.getValue()));
+  }
+
+  @Test
+  void retrieveAll_leavesOutAccountsOfAClientNoLongerLinkedToTheUser() {
+    mockAuthenticatedUser();
+    when(pocketRepositoryWrapper.findByAppUserId(USER_ID)).thenReturn(POCKET_ID);
+    PocketAccountMapping ownLoan =
+        PocketAccountMapping.instance(POCKET_ID, 1L, EntityAccountType.LOAN.getValue(), "L1");
+    PocketAccountMapping unlinkedSavings =
+        PocketAccountMapping.instance(POCKET_ID, 2L, EntityAccountType.SAVINGS.getValue(), "S1");
+    PocketAccountMapping unlinkedShares =
+        PocketAccountMapping.instance(POCKET_ID, 3L, EntityAccountType.SHARES.getValue(), "SH1");
+    when(pocketAccountMappingRepositoryWrapper.findByPocketId(POCKET_ID))
+        .thenReturn(List.of(ownLoan, unlinkedSavings, unlinkedShares));
+    // Only the loan still belongs to one of the user's linked clients.
+    stubOwnedAccounts(EntityAccountType.LOAN.getValue() + ":1");
+
+    PocketAccountMappingData data = service.retrieveAll();
+
+    assertEquals(1, data.getLoanAccounts().size());
+    assertEquals(0, data.getSavingsAccounts().size());
+    assertEquals(0, data.getShareAccounts().size());
+  }
+
+  private void stubOwnedAccounts(final String... accounts) {
+    when(jdbcTemplate.query(
+            anyString(),
+            ArgumentMatchers.<RowMapper<String>>any(),
+            eq(USER_ID),
+            eq(EntityAccountType.LOAN.getValue()),
+            eq(EntityAccountType.SAVINGS.getValue()),
+            eq(EntityAccountType.SHARES.getValue()),
+            eq(POCKET_ID)))
+        .thenReturn(List.of(accounts));
   }
 }
