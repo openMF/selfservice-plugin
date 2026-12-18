@@ -656,6 +656,37 @@ class SelfServiceRegistrationWritePlatformServiceImplTest {
     verify(clientWritePlatformService, never()).createClient(any());
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"\"abc\"", "true", "{}", "[2]", "2.7", "0", "-1"})
+  void selfEnroll_rejectsAnInvalidOfficeIdWithA400(String officeId) {
+    // an existing username must not turn the officeId 400 into a 409
+    lenient().when(appUserReadPlatformService.isUsernameExist("jdoe")).thenReturn(true);
+    when(fromApiJsonHelper.extractStringNamed(eq(SelfServiceApiConstants.usernameParamName), any()))
+        .thenReturn("jdoe");
+    when(fromApiJsonHelper.extractStringNamed(eq(SelfServiceApiConstants.passwordParamName), any()))
+        .thenReturn("Strong#Abc123");
+    when(fromApiJsonHelper.extractStringNamed(
+            eq(SelfServiceApiConstants.authenticationModeParamName), any()))
+        .thenReturn("email");
+    when(fromApiJsonHelper.extractStringNamed(eq(SelfServiceApiConstants.emailParamName), any()))
+        .thenReturn("john@test.com");
+    PasswordValidationPolicy policy = mock(PasswordValidationPolicy.class);
+    when(policy.getRegex()).thenReturn(".*");
+    when(passwordValidationPolicyRepository.findActivePasswordValidationPolicy())
+        .thenReturn(policy);
+
+    PlatformApiDataValidationException ex =
+        assertThrows(
+            PlatformApiDataValidationException.class,
+            () ->
+                service.selfEnroll(
+                    "{\"officeId\":" + officeId + ",\"firstname\":\"John\"}", httpServletRequest));
+
+    assertEquals(
+        SelfServiceApiConstants.officeIdParamName, ex.getErrors().get(0).getParameterName());
+    verify(clientWritePlatformService, never()).createClient(any());
+  }
+
   @Test
   void selfEnroll_doesNotLogThePassword() {
     Logger logger =
