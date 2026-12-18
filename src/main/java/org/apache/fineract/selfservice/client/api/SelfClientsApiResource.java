@@ -180,6 +180,8 @@ public class SelfClientsApiResource {
       @QueryParam("sortOrder") @Parameter(description = "sortOrder") final String sortOrder,
       @QueryParam("legalForm") final Integer legalForm) {
 
+    validateOffset(offset);
+
     final SelfServiceSearchParameters searchParameters =
         SelfServiceSearchParameters.builder()
             .isSelfUser(true)
@@ -422,6 +424,7 @@ public class SelfClientsApiResource {
       @QueryParam("limit") @Parameter(description = "limit") final Integer limit,
       @QueryParam("offset") @Parameter(description = "offset") final Integer offset) {
 
+    validateOffset(offset);
     validateAppuserClientsMapping(clientId);
     this.context.validateHasReadPermission(ClientApiConstants.CLIENT_CHARGES_RESOURCE_NAME);
 
@@ -503,6 +506,7 @@ public class SelfClientsApiResource {
       @QueryParam("offset") @Parameter(description = "offset") final Integer offset,
       @QueryParam("limit") @Parameter(description = "limit") final Integer limit) {
 
+    validateOffset(offset);
     validateAppuserClientsMapping(clientId);
     this.context.validateHasReadPermission(ClientApiConstants.CLIENT_CHARGES_RESOURCE_NAME);
 
@@ -557,6 +561,19 @@ public class SelfClientsApiResource {
 
   private void validateAppuserClientsMapping(final Long clientId) {
     this.selfServiceOwnershipGuard.validateClientOwnership(clientId);
+  }
+
+  private void validateOffset(final Integer offset) {
+    final List<ApiParameterError> errors = new ArrayList<>();
+    new DataValidatorBuilder(errors)
+        .resource("client")
+        .parameter("offset")
+        .value(offset)
+        .ignoreIfNull()
+        .integerZeroOrGreater();
+    if (!errors.isEmpty()) {
+      throw new PlatformApiDataValidationException(errors);
+    }
   }
 
   @POST

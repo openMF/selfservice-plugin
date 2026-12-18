@@ -92,7 +92,7 @@ public class SelfClientDocumentsApiResource {
       summary = "Upload a KYC file for the authenticated user's client",
       description =
           "Multipart fields: file (required), type (SELFIE | ID_FRONT | ID_BACK | PASSPORT |"
-              + " LIVENESS_VIDEO | LIVENESS_EVIDENCE | PROOF_OF_ADDRESS), sha256 (optional, hex of"
+              + " LIVENESS_VIDEO | LIVENESS_EVIDENCE | PROOF_OF_ADDRESS | INCORPORATION_DEED), sha256 (optional, hex of"
               + " the file computed by the app; rejected on mismatch), sessionId (optional, groups"
               + " the files of one onboarding), description (optional).")
   @ApiResponse(responseCode = "200", description = "Stored: resourceId, type, sha256, size")

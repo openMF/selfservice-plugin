@@ -1037,7 +1037,7 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
         .parameter(SelfServiceApiConstants.requestIdParamName)
         .value(id)
         .notNull()
-        .integerGreaterThanZero();
+        .longGreaterThanZero();
     String authenticationToken =
         this.fromApiJsonHelper.extractStringNamed(
             SelfServiceApiConstants.authenticationTokenParamName, element);
@@ -1113,8 +1113,7 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
       return null;
     } catch (Exception e) {
       log.warn(
-          "Self-enrollment: could not resolve client by externalId={} (non-fatal): {}",
-          externalId,
+          "Self-enrollment: could not resolve client by externalId (non-fatal): {}",
           e.getMessage());
       return null;
     }
@@ -1128,9 +1127,8 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
       String externalId) {
     Long clientId = resolveClientIdByExternalId(externalId);
     log.info(
-        "Self-enrollment: duplicate externalId='{}' → existing clientId={} (legal representative /"
+        "Self-enrollment: duplicate externalId → existing clientId={} (legal representative /"
             + " prior client)",
-        externalId,
         clientId);
     return SelfServiceEnrollmentConflictException.duplicateExternalId(externalId, clientId);
   }
@@ -1549,7 +1547,7 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
         .parameter(SelfServiceApiConstants.requestIdParamName)
         .value(id)
         .notNull()
-        .integerGreaterThanZero();
+        .longGreaterThanZero();
     String authenticationToken =
         this.fromApiJsonHelper.extractStringNamed(
             SelfServiceApiConstants.authenticationTokenParamName, element);
@@ -1634,9 +1632,8 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
       } else {
         log.warn(
             "Self-enrollment: no active Customer Identifier code value found for tenant – "
-                + "skipping client identifier for clientId={}, documentKey={}",
-            clientId,
-            documentKey);
+                + "skipping client identifier for clientId={}",
+            clientId);
         return;
       }
     }
@@ -1670,19 +1667,16 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
 
       log.info(
           "Self-enrollment: client identifier created clientId={}, documentTypeId={},"
-              + " documentKey={}, resourceId={}",
+              + " resourceId={}",
           clientId,
           documentTypeId,
-          documentKey,
           response != null ? response.getResourceId() : null);
       return true;
     } catch (Exception e) {
       log.error(
-          "Self-enrollment: failed to create client identifier for clientId={}, documentTypeId={},"
-              + " documentKey={}",
+          "Self-enrollment: failed to create client identifier for clientId={}, documentTypeId={}",
           clientId,
           documentTypeId,
-          documentKey,
           e);
       return false;
     }

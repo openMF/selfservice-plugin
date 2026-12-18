@@ -6,13 +6,16 @@
  */
 package org.apache.fineract.selfservice.account.service;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withServerError;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
 import ch.qos.logback.classic.Level;
@@ -96,5 +99,63 @@ class PinExternalTransferServiceTest {
     assertFalse(messages.stream().anyMatch(message -> message.contains("108760321")));
     assertFalse(messages.stream().anyMatch(message -> message.contains("CR05015202001026284066")));
     assertFalse(messages.stream().anyMatch(message -> message.contains("ana@example.com")));
+  }
+
+  @Test
+  void getAccountInfo_doesNotLogTheHolderDataInTheResponse() {
+    when(jdbcTemplate.queryForList(anyString(), eq("PinService")))
+        .thenReturn(
+            List.of(
+                Map.of("name", "isEnabled", "value", "true"),
+                Map.of("name", "host", "value", GATEWAY_HOST)));
+    PinExternalTransferService service = new PinExternalTransferService(jdbcTemplate);
+    MockRestServiceServer gateway =
+        MockRestServiceServer.bindTo(
+                (RestTemplate) ReflectionTestUtils.getField(service, "restTemplate"))
+            .build();
+    String body = "{\"holder\":\"Ana Mora\",\"holderId\":\"112345678\"}";
+    gateway
+        .expect(requestTo(GATEWAY_HOST + "/api/v1/accounts/CR05015202001026284066/info"))
+        .andExpect(method(HttpMethod.GET))
+        .andRespond(withSuccess(body, MediaType.APPLICATION_JSON));
+
+    String result = service.getAccountInfo("CR05015202001026284066");
+
+    gateway.verify();
+    assertEquals(body, result);
+    List<String> messages =
+        logAppender.list.stream().map(ILoggingEvent::getFormattedMessage).toList();
+    assertFalse(messages.stream().anyMatch(message -> message.contains("Ana Mora")));
+    assertFalse(messages.stream().anyMatch(message -> message.contains("112345678")));
+    assertTrue(
+        messages.stream().anyMatch(message -> message.contains("/api/v1/accounts/{iban}/info")));
+    assertFalse(messages.stream().anyMatch(message -> message.contains("CR05015202001026284066")));
+  }
+
+  @Test
+  void getAccountInfo_doesNotLogTheIbanWhenTheRequestFails() {
+    when(jdbcTemplate.queryForList(anyString(), eq("PinService")))
+        .thenReturn(
+            List.of(
+                Map.of("name", "isEnabled", "value", "true"),
+                Map.of("name", "host", "value", GATEWAY_HOST)));
+    PinExternalTransferService service = new PinExternalTransferService(jdbcTemplate);
+    MockRestServiceServer gateway =
+        MockRestServiceServer.bindTo(
+                (RestTemplate) ReflectionTestUtils.getField(service, "restTemplate"))
+            .build();
+    gateway
+        .expect(requestTo(GATEWAY_HOST + "/api/v1/accounts/CR05015202001026284066/info"))
+        .andExpect(method(HttpMethod.GET))
+        .andRespond(withServerError());
+
+    assertThrows(RuntimeException.class, () -> service.getAccountInfo("CR05015202001026284066"));
+
+    gateway.verify();
+    List<String> messages =
+        logAppender.list.stream().map(ILoggingEvent::getFormattedMessage).toList();
+    assertTrue(
+        messages.stream().anyMatch(message -> message.contains("/api/v1/accounts/{iban}/info")));
+    assertFalse(messages.stream().anyMatch(message -> message.contains("CR05015202001026284066")));
   }
 }

@@ -102,5 +102,10 @@ class KycDocumentValidatorTest {
     assertEquals(KycDocumentType.ID_FRONT, KycDocumentType.fromDocumentName("KYC_ID_FRONT_20261213T010000Z").orElseThrow());
     assertEquals(KycDocumentType.LIVENESS_VIDEO, KycDocumentType.fromDocumentName("KYC_LIVENESS_VIDEO_x").orElseThrow());
     assertEquals(false, KycDocumentType.fromDocumentName("Contrato").isPresent());
+    assertEquals(
+        KycDocumentType.INCORPORATION_DEED,
+        KycDocumentType.fromDocumentName("KYC_INCORPORATION_DEED_20261214T010000Z").orElseThrow());
+    assertEquals(
+        true, KycDocumentType.INCORPORATION_DEED.getMediaTypes().contains("application/pdf"));
   }
 }

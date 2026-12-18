@@ -85,6 +85,14 @@ public class SelfServiceOnboardingStepService {
   public OnboardingProgressData completeStepsUpToByClientId(
       final Long clientId, final String upToStepCode) {
     final Long appUserId = resolveAppUserIdByClientId(clientId);
+    // completeStepsUpTo stays lenient for registration, so the API rejects a bad code here
+    if (StringUtils.isBlank(upToStepCode)) {
+      throw validationError("upToStepCode", "upToStepCode is required");
+    }
+    final String code = upToStepCode.trim().toUpperCase(Locale.ROOT);
+    if (stepDefRepository.findByStepCode(code).isEmpty()) {
+      throw validationError("upToStepCode", "Unknown upToStepCode: " + code);
+    }
     completeStepsUpTo(appUserId, upToStepCode);
     return getProgress(appUserId);
   }

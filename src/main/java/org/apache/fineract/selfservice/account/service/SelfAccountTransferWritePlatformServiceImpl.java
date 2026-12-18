@@ -1614,8 +1614,7 @@ public class SelfAccountTransferWritePlatformServiceImpl
 
       if (StringUtils.isBlank(destinationName) || StringUtils.isBlank(dynamicCurrencyCode)) {
         log.error(
-            "CONFIRM PIN: Aborting transfer. Incomplete destination data. Holder: {}, Currency: {}",
-            destinationName,
+            "CONFIRM PIN: Aborting transfer. Incomplete destination data. Currency: {}",
             dynamicCurrencyCode);
         throw new IllegalArgumentException(
             "The destination account did not return valid holder or currency information. Transfer"
