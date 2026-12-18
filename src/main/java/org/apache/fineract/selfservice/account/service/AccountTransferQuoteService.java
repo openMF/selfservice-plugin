@@ -54,27 +54,35 @@ public class AccountTransferQuoteService {
   public AccountTransferQuoteResponse calculateFee(
       AccountTransferPrepareRequest request, Client sourceClient) {
     String currency = currencyFor(request);
+    if (!isFeeCollectionEnabled()) {
+      return noFee(request, currency);
+    }
     return findFee(request, currency)
         .map(config -> calculateFee(request, sourceClient, currency, config))
-        .orElseGet(
-            () ->
-                new AccountTransferQuoteResponse(
-                    BigDecimal.ZERO, request.getTransferAmount(), currency, "Sin comisión"));
+        .orElseGet(() -> noFee(request, currency));
+  }
+
+  boolean isFeeCollectionEnabled() {
+    return Boolean.parseBoolean(
+        feeProperties.getProperties("SELF_SERVICE_FEE_CONFIG").get("transfer_fee_enabled"));
+  }
+
+  private static AccountTransferQuoteResponse noFee(
+      AccountTransferPrepareRequest request, String currency) {
+    return new AccountTransferQuoteResponse(
+        BigDecimal.ZERO, request.getTransferAmount(), currency, "Sin comisión");
   }
 
   /** Reprices fees that depend on a BCCR rate before a transfer can move funds. */
   @Transactional(readOnly = true)
   public Optional<AccountTransferQuoteResponse> calculateConvertedFeeForConfirmation(
       AccountTransferPrepareRequest request, Client sourceClient) {
+    if (!isFeeCollectionEnabled()) {
+      return Optional.empty();
+    }
     String currency = currencyFor(request);
     return findFee(request, currency)
         .filter(config -> TransferFeeConversion.isRequired(config, currency))
-        .filter(
-            config ->
-                Boolean.parseBoolean(
-                    feeProperties
-                        .getProperties("SELF_SERVICE_FEE_CONFIG")
-                        .get("transfer_fee_enabled")))
         .map(config -> calculateFee(request, sourceClient, currency, config));
   }
 

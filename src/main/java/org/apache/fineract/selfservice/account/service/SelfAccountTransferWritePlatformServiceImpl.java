@@ -424,6 +424,11 @@ public class SelfAccountTransferWritePlatformServiceImpl
     BigDecimal feeAmountFromClient =
         request.getFeeAmount() != null ? request.getFeeAmount() : BigDecimal.ZERO;
     if (feeAmountFromClient.compareTo(BigDecimal.ZERO) > 0) {
+      // The tenant may have disabled fees since the client received its quote.
+      if (!quoteService.isFeeCollectionEnabled()) {
+        request.setFeeAmount(BigDecimal.ZERO);
+        return BigDecimal.ZERO;
+      }
       return feeAmountFromClient;
     }
     try {

@@ -1785,6 +1785,24 @@ class SelfAccountTransferWritePlatformServiceImplTest {
   }
 
   @Test
+  void confirmTransfer_ignoresAnEarlierFeeWhenCollectionIsDisabled() throws Exception {
+    validLegacyOtp();
+    approverOtpProtected(true);
+    SavingsAccount source = entitySourceAccount("10.00");
+    when(source.getWithdrawableBalance()).thenReturn(BigDecimal.TEN);
+    when(quoteService.isFeeCollectionEnabled()).thenReturn(false);
+    when(transferApprovalRepository.saveAndFlush(any()))
+        .thenAnswer(invocation -> invocation.getArgument(0));
+    var request = confirmRequest("PIN");
+    request.setFeeAmount(new BigDecimal("3"));
+
+    Object response = service.confirmTransfer(request, httpRequest);
+
+    assertTrue(response.toString().contains("PENDING_APPROVAL"));
+    assertEquals(BigDecimal.ZERO, request.getFeeAmount());
+  }
+
+  @Test
   void confirmTransfer_entityAtThresholdWithoutFee_isRefusedWhenTheQuotedFeeExceedsTheBalance() {
     validLegacyOtp();
     approverOtpProtected(true);

@@ -102,6 +102,43 @@ class SelfServiceFeeCollectionServiceImplTest {
     ThreadLocalContextUtil.reset();
   }
 
+  @ParameterizedTest
+  @CsvSource({"false, 0, 100", ", 0, 100", "true, 3, 103"})
+  void pinQuoteRespectsTenantFeeSetting(String enabled, BigDecimal expectedFee, BigDecimal total) {
+    when(externalServicePropertiesRepository.getProperties("SELF_SERVICE_FEE_CONFIG"))
+        .thenReturn(enabled == null ? Map.of() : Map.of("transfer_fee_enabled", enabled));
+    SelfServiceTransferFee fee = new SelfServiceTransferFee();
+    fee.setFeeType("FIXED");
+    fee.setFeeCurrency("USD");
+    fee.setFeeValue(new BigDecimal("3"));
+    lenient()
+        .when(
+            feeRepository.findByTransferTypeAndCurrencyCodeAndTransferModeAndIsActiveTrue(
+                "PIN", "USD", "INMEDIATA"))
+        .thenReturn(Optional.of(fee));
+    var request = new AccountTransferPrepareRequest();
+    request.setTransferType("PIN");
+    request.setTransferMode("INMEDIATA");
+    request.setCurrencyCode("USD");
+    request.setTransferAmount(new BigDecimal("100"));
+    var quoteService =
+        new AccountTransferQuoteService(
+            feeRepository,
+            exchangeRateService,
+            transferAuditRepository,
+            externalServicePropertiesRepository);
+
+    var quote = quoteService.calculateFee(request, client);
+
+    assertEquals(expectedFee, quote.getFeeAmount());
+    assertEquals(total, quote.getTotalAmount());
+    assertEquals("USD", quote.getCurrencyCode());
+    if (expectedFee.signum() == 0) {
+      assertTrue(quoteService.calculateConvertedFeeForConfirmation(request, client).isEmpty());
+      verifyNoInteractions(feeRepository, exchangeRateService, transferAuditRepository);
+    }
+  }
+
   @Test
   void collectFee_auditRowIsStampedWithTheTenantClock() {
     when(externalServicePropertiesRepository.getProperties("SELF_SERVICE_FEE_CONFIG"))
