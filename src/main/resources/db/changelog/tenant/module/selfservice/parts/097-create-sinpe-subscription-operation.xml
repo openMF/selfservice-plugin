@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Copyright since 2026 Mifos Initiative
+    This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+    If a copy of the MPL was not distributed with this file, You can obtain one at
+    http://mozilla.org/MPL/2.0/.
+-->
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+
+    <changeSet author="fineract" id="ss-0097-1">
+        <preConditions onFail="MARK_RAN">
+            <not>
+                <tableExists tableName="m_selfservice_sinpe_subscription_op"/>
+            </not>
+        </preConditions>
+        <comment>Track SINPE subscription create/edit/delete operations whose gateway outcome is uncertain.</comment>
+        <createTable tableName="m_selfservice_sinpe_subscription_op">
+            <column autoIncrement="true" name="id" type="BIGINT">
+                <constraints nullable="false" primaryKey="true"/>
+            </column>
+            <column name="operation_reference" type="VARCHAR(64)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="app_selfservice_user_id" type="BIGINT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="client_id" type="BIGINT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="phone_number" type="VARCHAR(30)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="iban" type="VARCHAR(100)"/>
+            <column name="operation_type" type="VARCHAR(20)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="status" type="VARCHAR(32)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="error_reason" type="VARCHAR(100)"/>
+            <column name="reconciled_by" type="BIGINT"/>
+            <column name="reconciliation_notes" type="VARCHAR(255)"/>
+            <column name="created_at" type="TIMESTAMP">
+                <constraints nullable="false"/>
+            </column>
+            <column name="updated_at" type="TIMESTAMP">
+                <constraints nullable="false"/>
+            </column>
+            <column name="reconciled_at" type="TIMESTAMP"/>
+        </createTable>
+        <addUniqueConstraint tableName="m_selfservice_sinpe_subscription_op"
+                             columnNames="operation_reference"
+                             constraintName="uq_ss_sinpe_sub_op_ref"/>
+        <createIndex tableName="m_selfservice_sinpe_subscription_op" indexName="idx_ss_sinpe_sub_op_user_phone_status">
+            <column name="app_selfservice_user_id"/>
+            <column name="phone_number"/>
+            <column name="status"/>
+        </createIndex>
+    </changeSet>
+
+</databaseChangeLog>

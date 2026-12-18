@@ -44,8 +44,13 @@ public class SelfServiceTransferApproval {
     /** Closed by a signatory; no money moved. */
     REJECTED,
     /** Approved, but execution failed. Final: reconcile, then the initiator submits again. */
-    FAILED
+    FAILED,
+    /** Invalidated because legacy destination fields conflict; requires fresh confirmation. */
+    INVALIDATED
   }
+
+  public static final int LEGACY_DESTINATION_VERSION = 1;
+  public static final int PHONE_FIRST_DESTINATION_VERSION = 2;
 
   @Id
   @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -72,6 +77,12 @@ public class SelfServiceTransferApproval {
 
   @Column(name = "request_json", nullable = false, columnDefinition = "TEXT")
   private String requestJson;
+
+  @Column(name = "destination_version")
+  private Integer destinationVersion;
+
+  @Column(name = "resolved_destination", length = 100)
+  private String resolvedDestination;
 
   @Column(name = "created_at", nullable = false)
   private LocalDateTime createdAt;

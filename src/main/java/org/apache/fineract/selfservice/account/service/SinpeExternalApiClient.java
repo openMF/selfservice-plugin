@@ -6,16 +6,24 @@
  */
 package org.apache.fineract.selfservice.account.service;
 
+import java.net.ConnectException;
+import java.net.NoRouteToHostException;
+import java.net.SocketTimeoutException;
+import java.net.UnknownHostException;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import javax.net.ssl.SSLHandshakeException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.fineract.infrastructure.core.exception.GeneralPlatformDomainRuleException;
 import org.apache.fineract.selfservice.account.data.SinpeSubscriptionEditRequest;
 import org.apache.fineract.selfservice.account.data.SinpeSubscriptionRequest;
 import org.apache.fineract.selfservice.account.data.SinpeTransferRequest;
+import org.apache.fineract.selfservice.account.exception.SinpeGatewayRejectedException;
+import org.apache.fineract.selfservice.account.exception.SinpeGatewayUncertainOutcomeException;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -24,6 +32,9 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
+import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.web.client.ResourceAccessException;
+import org.springframework.web.client.RestClientResponseException;
 import org.springframework.web.client.RestTemplate;
 
 /**
@@ -136,10 +147,7 @@ public class SinpeExternalApiClient {
       log.info("createSubscription completed (responsePresent={})", responseBody != null);
       log.info("SINPE subscription created successfully");
     } catch (Exception e) {
-      String safeMsg = safeErrorMessage(e, request != null ? request.getPhoneNumber() : null);
-      log.error(
-          "Failed to create SINPE subscription ({}): {}", e.getClass().getSimpleName(), safeMsg);
-      throw new RuntimeException("Failed to create SINPE subscription: " + safeMsg);
+      throw handleGatewayException("createSubscription", e, true);
     }
     log.info("createSubscription END");
   }
@@ -156,10 +164,7 @@ public class SinpeExternalApiClient {
       log.info("editSubscription completed (responsePresent={})", responseBody != null);
       log.info("SINPE subscription edited successfully");
     } catch (Exception e) {
-      String safeMsg = safeErrorMessage(e, request != null ? request.getPhoneNumber() : null);
-      log.error(
-          "Failed to edit SINPE subscription ({}): {}", e.getClass().getSimpleName(), safeMsg);
-      throw new RuntimeException("Failed to edit SINPE subscription: " + safeMsg);
+      throw handleGatewayException("editSubscription", e, true);
     }
     log.info("editSubscription END");
   }
@@ -177,10 +182,7 @@ public class SinpeExternalApiClient {
       log.info("deleteSubscription HTTP status={}", response.getStatusCode());
       log.info("SINPE subscription deleted successfully");
     } catch (Exception e) {
-      String safeMsg = safeErrorMessage(e, phoneNumber);
-      log.error(
-          "Failed to delete SINPE subscription ({}): {}", e.getClass().getSimpleName(), safeMsg);
-      throw new RuntimeException("Failed to delete SINPE subscription: " + safeMsg);
+      throw handleGatewayException("deleteSubscription", e, true);
     }
     log.info("deleteSubscription END");
   }
@@ -198,15 +200,9 @@ public class SinpeExternalApiClient {
       log.info("transferToPhone END");
       return response;
     } catch (Exception e) {
-      String safeMsg = safeErrorMessage(e, request != null ? request.getDestinationPhone() : null);
-      log.error("Failed to process SINPE transfer ({}): {}", e.getClass().getSimpleName(), safeMsg);
-      throw new RuntimeException("Failed to process SINPE transfer: " + safeMsg);
+      throw handleGatewayException("transferToPhone", e, true);
     }
   }
-
-  // =====================================================================
-  // NUEVO MÉTODO: OBTENER DETALLE DE LA TRANSACCIÓN SINPE
-  // =====================================================================
 
   /**
    * Consult details of a SINPE transaction using the receipt or reference number.
@@ -231,15 +227,14 @@ public class SinpeExternalApiClient {
       ResponseEntity<String> response =
           restTemplate.exchange(url, HttpMethod.GET, entity, String.class);
       log.info(
-          "getTransactionDetail HTTP status={}, body (truncated): {}",
+          "getTransactionDetail HTTP status={}, responsePresent={}",
           response.getStatusCode(),
-          truncate(response.getBody(), 500));
+          response.getBody() != null);
       log.info("SINPE transaction details fetched successfully for ref: {}", referenceNumber);
       log.info("getTransactionDetail END referenceNumber={}", referenceNumber);
       return response.getBody();
     } catch (Exception e) {
-      log.error("Failed to fetch SINPE transaction details for ref: {}", referenceNumber, e);
-      throw new RuntimeException("Failed to fetch SINPE transaction details: " + e.getMessage(), e);
+      throw handleGatewayException("getTransactionDetail", e, false);
     }
   }
 
@@ -262,33 +257,87 @@ public class SinpeExternalApiClient {
       log.info("getPhoneInfo END");
       return response.getBody();
     } catch (Exception e) {
-      String safeMsg = safeErrorMessage(e, phoneNumber);
-      log.error(
-          "Failed to fetch SINPE phone details ({}): {}", e.getClass().getSimpleName(), safeMsg);
-      throw new RuntimeException("Failed to fetch SINPE phone details: " + safeMsg);
+      throw handleGatewayException("getPhoneInfo", e, false);
     }
   }
 
-  /** Strips phone numbers and phone-bearing URL path segments from exception messages. */
-  private static String safeErrorMessage(Exception e, String sensitivePhone) {
-    String message = e != null ? e.getMessage() : null;
-    if (message == null || message.isBlank()) {
-      return e != null ? e.getClass().getSimpleName() : "unknown";
+  /**
+   * Logs only non-sensitive diagnostic metadata (HTTP status, fixed error reason, exception class)
+   * and returns an exception whose message and cause never carry raw gateway response bodies, URLs,
+   * phone numbers, IBANs, or customer names.
+   */
+  private RuntimeException handleGatewayException(String operation, Exception e, boolean mutating) {
+    ClassifiedError classified = classifyError(e);
+    log.error(
+        "SINPE gateway call failed: operation={}, reason={}, httpStatus={}, exceptionType={},"
+            + " uncertainOutcome={}",
+        operation,
+        classified.reason(),
+        classified.httpStatus(),
+        e != null ? e.getClass().getSimpleName() : "unknown",
+        mutating && classified.uncertain());
+
+    if (mutating && classified.uncertain()) {
+      return new SinpeGatewayUncertainOutcomeException(
+          operation, classified.reason(), classified.httpStatus());
     }
-    if (sensitivePhone != null && !sensitivePhone.isBlank()) {
-      message = message.replace(sensitivePhone, "[REDACTED]");
+    if (!classified.uncertain() && classified.httpStatus() != null) {
+      return new SinpeGatewayRejectedException(
+          operation, classified.reason(), classified.httpStatus());
     }
-    return message.replaceAll("(/phone/|/subscription/)[^/\"\\s?]+", "$1[REDACTED]");
+    if (!classified.uncertain()) {
+      return new SinpeGatewayRejectedException(operation, classified.reason(), null);
+    }
+    if (classified.httpStatus() != null) {
+      return new RuntimeException(
+          String.format(
+              "SINPE gateway error during %s (%s, HTTP %d)",
+              operation, classified.reason(), classified.httpStatus()));
+    }
+    return new RuntimeException(
+        String.format("SINPE gateway error during %s (%s)", operation, classified.reason()));
   }
 
-  /** Truncate long response bodies so info logs stay readable. */
-  private static String truncate(String value, int maxLen) {
-    if (value == null) {
-      return null;
+  private static ClassifiedError classifyError(Exception e) {
+    if (e instanceof HttpClientErrorException clientError) {
+      return new ClassifiedError(
+          "gateway_client_error", clientError.getStatusCode().value(), false);
     }
-    if (value.length() <= maxLen) {
-      return value;
+    if (e instanceof RestClientResponseException responseError) {
+      int status = responseError.getStatusCode().value();
+      boolean isClientError = responseError.getStatusCode().is4xxClientError();
+      return new ClassifiedError(
+          isClientError ? "gateway_client_error" : "gateway_server_error", status, !isClientError);
     }
-    return value.substring(0, maxLen) + "...[truncated, totalLen=" + value.length() + "]";
+    if (e instanceof ResourceAccessException accessException) {
+      return classifyResourceAccess(accessException);
+    }
+    return new ClassifiedError("unexpected_gateway_error", null, true);
   }
+
+  private static ClassifiedError classifyResourceAccess(ResourceAccessException e) {
+    Throwable current = e.getCause();
+    while (current != null) {
+      if (current instanceof ConnectException
+          || current instanceof UnknownHostException
+          || current instanceof NoRouteToHostException) {
+        return new ClassifiedError("gateway_unreachable", null, false);
+      }
+      if (current instanceof SSLHandshakeException) {
+        return new ClassifiedError("gateway_tls_error", null, false);
+      }
+      if (current instanceof SocketTimeoutException timeout) {
+        // Inspect the JDK timeout reason internally without ever exposing or logging it.
+        String msg = timeout.getMessage();
+        if (msg != null && msg.toLowerCase(Locale.ROOT).contains("connect timed out")) {
+          return new ClassifiedError("gateway_connect_timeout", null, false);
+        }
+        return new ClassifiedError("gateway_read_timeout", null, true);
+      }
+      current = current.getCause();
+    }
+    return new ClassifiedError("gateway_io_error", null, true);
+  }
+
+  private record ClassifiedError(String reason, Integer httpStatus, boolean uncertain) {}
 }

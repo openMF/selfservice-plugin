@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Copyright since 2026 Mifos Initiative
+    This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+    If a copy of the MPL was not distributed with this file, You can obtain one at
+    http://mozilla.org/MPL/2.0/.
+-->
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+
+    <changeSet author="fineract" id="ss-0095-1">
+        <preConditions onFail="MARK_RAN">
+            <tableExists tableName="m_selfservice_transfer_approval"/>
+            <not>
+                <columnExists tableName="m_selfservice_transfer_approval" columnName="destination_version"/>
+            </not>
+        </preConditions>
+        <comment>Version transfer approval destination semantics (1 = legacy, 2 = phone-first for SINPE_MOVIL).</comment>
+        <addColumn tableName="m_selfservice_transfer_approval">
+            <column name="destination_version" type="INT" defaultValueNumeric="1"/>
+            <column name="resolved_destination" type="VARCHAR(100)"/>
+        </addColumn>
+    </changeSet>
+
+    <changeSet author="fineract" id="ss-0095-2">
+        <preConditions onFail="MARK_RAN">
+            <dbms type="postgresql"/>
+            <tableExists tableName="m_selfservice_transfer_approval"/>
+            <columnExists tableName="m_selfservice_transfer_approval" columnName="destination_version"/>
+        </preConditions>
+        <comment>Invalidate legacy PENDING SINPE_MOVIL approvals with conflicting or ambiguous destination fields (PostgreSQL).</comment>
+        <sql>
+            UPDATE m_selfservice_transfer_approval
+            SET status = 'INVALIDATED'
+            WHERE status = 'PENDING'
+              AND (destination_version IS NULL OR destination_version &lt; 2)
+              AND request_json LIKE '{%'
+              AND LOWER(COALESCE(request_json::jsonb-&gt;&gt;'transferType', '')) = 'sinpe_movil'
+              AND BTRIM(COALESCE(request_json::jsonb-&gt;&gt;'toPhoneNumber', '')) &lt;&gt; ''
+              AND BTRIM(COALESCE(request_json::jsonb-&gt;&gt;'toPhoneNumber', '')) &lt;&gt; BTRIM(COALESCE(request_json::jsonb-&gt;&gt;'toAccount', ''))
+        </sql>
+        <rollback/>
+    </changeSet>
+
+    <changeSet author="fineract" id="ss-0095-3">
+        <preConditions onFail="MARK_RAN">
+            <dbms type="mysql,mariadb"/>
+            <tableExists tableName="m_selfservice_transfer_approval"/>
+            <columnExists tableName="m_selfservice_transfer_approval" columnName="destination_version"/>
+        </preConditions>
+        <comment>Invalidate legacy PENDING SINPE_MOVIL approvals with conflicting or ambiguous destination fields (MySQL/MariaDB).</comment>
+        <sql>
+            UPDATE m_selfservice_transfer_approval
+            SET status = 'INVALIDATED'
+            WHERE status = 'PENDING'
+              AND (destination_version IS NULL OR destination_version &lt; 2)
+              AND JSON_VALID(request_json)
+              AND LOWER(CASE
+                    WHEN JSON_TYPE(JSON_EXTRACT(request_json, '$.transferType')) = 'STRING'
+                    THEN JSON_UNQUOTE(JSON_EXTRACT(request_json, '$.transferType'))
+                    ELSE ''
+                  END) = 'sinpe_movil'
+              AND CASE
+                    WHEN JSON_TYPE(JSON_EXTRACT(request_json, '$.toPhoneNumber')) = 'STRING'
+                    THEN TRIM(JSON_UNQUOTE(JSON_EXTRACT(request_json, '$.toPhoneNumber')))
+                    ELSE ''
+                  END &lt;&gt; ''
+              AND CASE
+                    WHEN JSON_TYPE(JSON_EXTRACT(request_json, '$.toPhoneNumber')) = 'STRING'
+                    THEN TRIM(JSON_UNQUOTE(JSON_EXTRACT(request_json, '$.toPhoneNumber')))
+                    ELSE ''
+                  END &lt;&gt; CASE
+                    WHEN JSON_TYPE(JSON_EXTRACT(request_json, '$.toAccount')) = 'STRING'
+                    THEN TRIM(JSON_UNQUOTE(JSON_EXTRACT(request_json, '$.toAccount')))
+                    ELSE ''
+                  END
+        </sql>
+        <rollback/>
+    </changeSet>
+
+</databaseChangeLog>

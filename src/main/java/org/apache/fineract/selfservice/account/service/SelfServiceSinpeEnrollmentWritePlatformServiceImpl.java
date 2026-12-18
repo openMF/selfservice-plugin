@@ -9,8 +9,11 @@ package org.apache.fineract.selfservice.account.service;
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
@@ -18,6 +21,7 @@ import org.apache.fineract.infrastructure.core.data.ApiParameterError;
 import org.apache.fineract.infrastructure.core.data.CommandProcessingResult;
 import org.apache.fineract.infrastructure.core.data.CommandProcessingResultBuilder;
 import org.apache.fineract.infrastructure.core.domain.ExternalId;
+import org.apache.fineract.infrastructure.core.exception.GeneralPlatformDomainRuleException;
 import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidationException;
 import org.apache.fineract.infrastructure.core.util.TransactionDateUtil;
 import org.apache.fineract.portfolio.client.domain.Client;
@@ -25,6 +29,10 @@ import org.apache.fineract.selfservice.account.data.SinpeSubscriptionEditRequest
 import org.apache.fineract.selfservice.account.data.SinpeSubscriptionRequest;
 import org.apache.fineract.selfservice.account.domain.SelfServiceSinpeEnrollment;
 import org.apache.fineract.selfservice.account.domain.SelfServiceSinpeEnrollmentRepository;
+import org.apache.fineract.selfservice.account.domain.SelfServiceSinpeSubscriptionOperation;
+import org.apache.fineract.selfservice.account.domain.SelfServiceSinpeSubscriptionOperationRepository;
+import org.apache.fineract.selfservice.account.exception.SinpeGatewayRejectedException;
+import org.apache.fineract.selfservice.account.exception.SinpeGatewayUncertainOutcomeException;
 import org.apache.fineract.selfservice.notification.SelfServiceNotificationEvent;
 import org.apache.fineract.selfservice.notification.util.NotificationDeliveryModeUtil;
 import org.apache.fineract.selfservice.registration.domain.SelfServiceRegistration;
@@ -32,11 +40,14 @@ import org.apache.fineract.selfservice.registration.domain.SelfServiceRegistrati
 import org.apache.fineract.selfservice.registration.domain.SelfServiceRequestType;
 import org.apache.fineract.selfservice.security.service.PlatformSelfServiceSecurityContext;
 import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUser;
+import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUserRepository;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 @RequiredArgsConstructor
@@ -44,12 +55,28 @@ import org.springframework.transaction.annotation.Transactional;
 public class SelfServiceSinpeEnrollmentWritePlatformServiceImpl
     implements SelfServiceSinpeEnrollmentWritePlatformService {
 
+  private static final List<SelfServiceSinpeSubscriptionOperation.Status>
+      ACTIVE_OR_PENDING_SUBSCRIPTION_STATUSES =
+          List.of(
+              SelfServiceSinpeSubscriptionOperation.Status.DISPATCHING,
+              SelfServiceSinpeSubscriptionOperation.Status.PENDING_RECONCILIATION,
+              SelfServiceSinpeSubscriptionOperation.Status.RECONCILING);
+
+  private static final List<SelfServiceSinpeSubscriptionOperation.Status>
+      RECONCILABLE_SUBSCRIPTION_STATUSES =
+          List.of(
+              SelfServiceSinpeSubscriptionOperation.Status.DISPATCHING,
+              SelfServiceSinpeSubscriptionOperation.Status.PENDING_RECONCILIATION);
+
   private final PlatformSelfServiceSecurityContext context;
   private final SelfServiceRegistrationRepository registrationRepository;
   private final SelfServiceSinpeEnrollmentRepository sinpeRepository;
+  private final SelfServiceSinpeSubscriptionOperationRepository subscriptionOperationRepository;
+  private final AppSelfServiceUserRepository appSelfServiceUserRepository;
   private final ApplicationEventPublisher applicationEventPublisher;
   private final Environment env;
   private final SinpeExternalApiClient sinpeExternalApiClient;
+  private final TransactionTemplate transactionTemplate;
 
   /**
    * Centralized multi-tenant date/time utility. Replaces {@code
@@ -404,9 +431,33 @@ public class SelfServiceSinpeEnrollmentWritePlatformServiceImpl
         otp != null ? otp.length() : 0);
 
     validateOtp(request.getPhoneNumber(), otp);
+    ensureNoPendingSubscriptionOperation(user.getId(), request.getPhoneNumber());
+    Long clientId = user.getAppUserClientMappings().iterator().next().getClient().getId();
+    SelfServiceSinpeSubscriptionOperation dispatchingOp =
+        createDispatchingSubscriptionOperation(
+            user.getId(),
+            clientId,
+            request.getPhoneNumber(),
+            request.getIban(),
+            SelfServiceSinpeSubscriptionOperation.OperationType.CREATE);
     log.info("createSubscription: OTP validated, calling external API createSubscription");
 
-    sinpeExternalApiClient.createSubscription(request);
+    try {
+      sinpeExternalApiClient.createSubscription(request);
+    } catch (SinpeGatewayUncertainOutcomeException e) {
+      return markSubscriptionOperationPendingReconciliation(dispatchingOp, e.getReason());
+    } catch (SinpeGatewayRejectedException | GeneralPlatformDomainRuleException e) {
+      markDispatchingSubscriptionOperationFailed(
+          dispatchingOp,
+          e instanceof SinpeGatewayRejectedException rejected
+              ? rejected.getReason()
+              : "gateway_rejected");
+      throw e;
+    } catch (RuntimeException e) {
+      markDispatchingSubscriptionOperationFailed(dispatchingOp, "unexpected_dispatch_error");
+      throw e;
+    }
+    markDispatchingSubscriptionOperationCompleted(dispatchingOp);
     log.info(
         "createSubscription: external API createSubscription completed for phone={}",
         request.getPhoneNumber());
@@ -454,9 +505,33 @@ public class SelfServiceSinpeEnrollmentWritePlatformServiceImpl
         otp != null ? otp.length() : 0);
 
     validateOtp(request.getPhoneNumber(), otp);
+    ensureNoPendingSubscriptionOperation(user.getId(), request.getPhoneNumber());
+    Long clientId = user.getAppUserClientMappings().iterator().next().getClient().getId();
+    SelfServiceSinpeSubscriptionOperation dispatchingOp =
+        createDispatchingSubscriptionOperation(
+            user.getId(),
+            clientId,
+            request.getPhoneNumber(),
+            null,
+            SelfServiceSinpeSubscriptionOperation.OperationType.EDIT);
     log.info("editSubscription: OTP validated, calling external API editSubscription");
 
-    sinpeExternalApiClient.editSubscription(request);
+    try {
+      sinpeExternalApiClient.editSubscription(request);
+    } catch (SinpeGatewayUncertainOutcomeException e) {
+      return markSubscriptionOperationPendingReconciliation(dispatchingOp, e.getReason());
+    } catch (SinpeGatewayRejectedException | GeneralPlatformDomainRuleException e) {
+      markDispatchingSubscriptionOperationFailed(
+          dispatchingOp,
+          e instanceof SinpeGatewayRejectedException rejected
+              ? rejected.getReason()
+              : "gateway_rejected");
+      throw e;
+    } catch (RuntimeException e) {
+      markDispatchingSubscriptionOperationFailed(dispatchingOp, "unexpected_dispatch_error");
+      throw e;
+    }
+    markDispatchingSubscriptionOperationCompleted(dispatchingOp);
     log.info(
         "editSubscription: external API editSubscription completed for phone={}",
         request.getPhoneNumber());
@@ -574,9 +649,32 @@ public class SelfServiceSinpeEnrollmentWritePlatformServiceImpl
         otp != null ? otp.length() : 0);
 
     validateAndConsumeOtp(phoneNumber, otp);
+    ensureNoPendingSubscriptionOperation(user.getId(), phoneNumber);
+    Long clientId = user.getAppUserClientMappings().iterator().next().getClient().getId();
+    SelfServiceSinpeSubscriptionOperation dispatchingOp =
+        createDispatchingSubscriptionOperation(
+            user.getId(),
+            clientId,
+            phoneNumber,
+            null,
+            SelfServiceSinpeSubscriptionOperation.OperationType.DELETE);
     log.info("deleteSubscription: OTP validated, calling external API deleteSubscription");
 
-    sinpeExternalApiClient.deleteSubscription(phoneNumber);
+    try {
+      sinpeExternalApiClient.deleteSubscription(phoneNumber);
+    } catch (SinpeGatewayUncertainOutcomeException e) {
+      return markSubscriptionOperationPendingReconciliation(dispatchingOp, e.getReason());
+    } catch (SinpeGatewayRejectedException | GeneralPlatformDomainRuleException e) {
+      markDispatchingSubscriptionOperationFailed(
+          dispatchingOp,
+          e instanceof SinpeGatewayRejectedException rejected
+              ? rejected.getReason()
+              : "gateway_rejected");
+      throw e;
+    } catch (RuntimeException e) {
+      markDispatchingSubscriptionOperationFailed(dispatchingOp, "unexpected_dispatch_error");
+      throw e;
+    }
     log.info(
         "deleteSubscription: external API deleteSubscription completed for phone={}", phoneNumber);
 
@@ -591,6 +689,7 @@ public class SelfServiceSinpeEnrollmentWritePlatformServiceImpl
                   user.getId(),
                   phoneNumber);
             });
+    markDispatchingSubscriptionOperationCompleted(dispatchingOp);
 
     Map<String, Object> contextData = new HashMap<>();
     contextData.put("phoneNumber", phoneNumber);
@@ -613,6 +712,434 @@ public class SelfServiceSinpeEnrollmentWritePlatformServiceImpl
 
     log.info("deleteSubscription END userId={}, phoneNumber={}", user.getId(), phoneNumber);
     return new CommandProcessingResultBuilder().withEntityId(user.getId()).build();
+  }
+
+  @Override
+  public List<Map<String, Object>> retrievePendingSubscriptionOperationsForReconciliation() {
+    return subscriptionOperationRepository
+        .findByStatusInOrderByIdAsc(ACTIVE_OR_PENDING_SUBSCRIPTION_STATUSES)
+        .stream()
+        .map(this::toPendingSubscriptionView)
+        .toList();
+  }
+
+  private Map<String, Object> toPendingSubscriptionView(SelfServiceSinpeSubscriptionOperation op) {
+    Map<String, Object> row = new LinkedHashMap<>();
+    row.put("operationReference", op.getOperationReference());
+    row.put("appSelfServiceUserId", op.getAppSelfServiceUserId());
+    row.put("clientId", op.getClientId());
+    row.put("phoneNumber", op.getPhoneNumber());
+    row.put("iban", op.getIban());
+    row.put("operationType", op.getOperationType() != null ? op.getOperationType().name() : null);
+    row.put("status", op.getStatus() != null ? op.getStatus().name() : null);
+    row.put("errorReason", op.getErrorReason());
+    row.put("createdAt", op.getCreatedAt());
+    row.put("updatedAt", op.getUpdatedAt());
+    return row;
+  }
+
+  @Override
+  public CommandProcessingResult verifyAndReconcileSubscriptionOperation(
+      String operationReference, Long reconciledBy, String notes) {
+    if (StringUtils.isBlank(operationReference)) {
+      throw new IllegalArgumentException("operationReference is required for reconciliation.");
+    }
+    String trimmedRef = operationReference.trim();
+    SelfServiceSinpeSubscriptionOperation op =
+        subscriptionOperationRepository
+            .findByOperationReference(trimmedRef)
+            .orElseThrow(
+                () ->
+                    new IllegalArgumentException(
+                        "SINPE subscription operation not found: " + operationReference));
+    if (!isReconcilableStatus(op.getStatus())) {
+      if (op.getStatus() == SelfServiceSinpeSubscriptionOperation.Status.RECONCILING) {
+        throw new IllegalStateException(
+            "SINPE subscription operation is already being reconciled: " + trimmedRef);
+      }
+      return buildSubscriptionResult(
+          op.getAppSelfServiceUserId(),
+          op.getStatus().name(),
+          false,
+          op.getOperationReference(),
+          op.getOperationType().name());
+    }
+
+    claimSubscriptionOperationForReconciliation(trimmedRef);
+    boolean verifiedFound = false;
+    Integer gatewayHttpStatus = null;
+    try {
+      String phoneInfo = sinpeExternalApiClient.getPhoneInfo(op.getPhoneNumber());
+      verifiedFound = phoneInfo != null;
+      gatewayHttpStatus = 200;
+    } catch (SinpeGatewayRejectedException rejected) {
+      if (Integer.valueOf(404).equals(rejected.getHttpStatus())) {
+        verifiedFound = false;
+        gatewayHttpStatus = 404;
+      } else {
+        releaseClaimedSubscriptionOperation(trimmedRef, op.getErrorReason());
+        throw rejected;
+      }
+    } catch (RuntimeException e) {
+      releaseClaimedSubscriptionOperation(trimmedRef, op.getErrorReason());
+      throw e;
+    }
+
+    // Only 404 on DELETE (definitely not subscribed -> deleted) and 404 on CREATE (definitely not
+    // created -> failed) are unambiguous without comparing IBAN/payloads from a lookup API the
+    // gateway does not expose.
+    if (gatewayHttpStatus != null && gatewayHttpStatus == 404) {
+      if (op.getOperationType() == SelfServiceSinpeSubscriptionOperation.OperationType.DELETE) {
+        String effectiveNotes =
+            StringUtils.isNotBlank(notes)
+                ? notes.trim()
+                : "Verified phone is unsubscribed on gateway (HTTP 404).";
+        return finalizeSubscriptionReconciliation(op, true, reconciledBy, effectiveNotes);
+      }
+      if (op.getOperationType() == SelfServiceSinpeSubscriptionOperation.OperationType.CREATE) {
+        String effectiveNotes =
+            StringUtils.isNotBlank(notes)
+                ? notes.trim()
+                : "Verified phone is not subscribed on gateway (HTTP 404).";
+        return finalizeSubscriptionReconciliation(op, false, reconciledBy, effectiveNotes);
+      }
+    }
+
+    releaseClaimedSubscriptionOperation(trimmedRef, op.getErrorReason());
+    Map<String, Object> changes = new HashMap<>();
+    changes.put(
+        "status", SelfServiceSinpeSubscriptionOperation.Status.PENDING_RECONCILIATION.name());
+    changes.put("uncertainOutcome", true);
+    changes.put("operationReference", op.getOperationReference());
+    changes.put("operationType", op.getOperationType().name());
+    changes.put("verifiedWithGateway", true);
+    changes.put("gatewaySubscribed", verifiedFound);
+    changes.put("gatewayHttpStatus", gatewayHttpStatus);
+    changes.put("autoResolved", false);
+    changes.put("requiresManualConfirmation", true);
+    return new CommandProcessingResultBuilder()
+        .withEntityId(op.getAppSelfServiceUserId())
+        .with(changes)
+        .build();
+  }
+
+  @Override
+  public CommandProcessingResult reconcileSubscriptionOperation(
+      String operationReference, boolean gatewaySucceeded) {
+    return reconcileSubscriptionOperation(operationReference, gatewaySucceeded, null, null);
+  }
+
+  @Override
+  public CommandProcessingResult reconcileSubscriptionOperation(
+      String operationReference, boolean gatewaySucceeded, Long reconciledBy, String notes) {
+    if (StringUtils.isBlank(operationReference)) {
+      throw new IllegalArgumentException("operationReference is required for reconciliation.");
+    }
+    if (reconciledBy != null && StringUtils.isBlank(notes)) {
+      throw new IllegalArgumentException(
+          "Reconciliation notes are required for staff-confirmed subscription reconciliation.");
+    }
+    String trimmedRef = operationReference.trim();
+    SelfServiceSinpeSubscriptionOperation op =
+        subscriptionOperationRepository
+            .findByOperationReference(trimmedRef)
+            .orElseThrow(
+                () ->
+                    new IllegalArgumentException(
+                        "SINPE subscription operation not found: " + operationReference));
+    if (!isReconcilableStatus(op.getStatus())) {
+      if (op.getStatus() == SelfServiceSinpeSubscriptionOperation.Status.RECONCILING) {
+        throw new IllegalStateException(
+            "SINPE subscription operation is already being reconciled: " + trimmedRef);
+      }
+      return buildSubscriptionResult(
+          op.getAppSelfServiceUserId(),
+          op.getStatus().name(),
+          false,
+          op.getOperationReference(),
+          op.getOperationType().name());
+    }
+
+    claimSubscriptionOperationForReconciliation(trimmedRef);
+    try {
+      return finalizeSubscriptionReconciliation(op, gatewaySucceeded, reconciledBy, notes);
+    } catch (RuntimeException e) {
+      releaseClaimedSubscriptionOperation(trimmedRef, op.getErrorReason());
+      throw e;
+    }
+  }
+
+  private CommandProcessingResult finalizeSubscriptionReconciliation(
+      SelfServiceSinpeSubscriptionOperation op,
+      boolean gatewaySucceeded,
+      Long reconciledBy,
+      String notes) {
+    String trimmedNotes = StringUtils.trimToNull(notes);
+    return newTransaction()
+        .execute(
+            status -> {
+              LocalDateTime now = currentTenantLocalDateTimeOrNow();
+              if (!gatewaySucceeded) {
+                op.setStatus(SelfServiceSinpeSubscriptionOperation.Status.FAILED);
+                op.setErrorReason("gateway_rejected_on_reconciliation");
+                op.setReconciledBy(reconciledBy);
+                op.setReconciliationNotes(trimmedNotes);
+                op.setUpdatedAt(now);
+                op.setReconciledAt(now);
+                subscriptionOperationRepository.saveAndFlush(op);
+                return buildSubscriptionResult(
+                    op.getAppSelfServiceUserId(),
+                    SelfServiceSinpeSubscriptionOperation.Status.FAILED.name(),
+                    false,
+                    op.getOperationReference(),
+                    op.getOperationType().name());
+              }
+
+              AppSelfServiceUser user =
+                  appSelfServiceUserRepository.findById(op.getAppSelfServiceUserId()).orElse(null);
+
+              if (op.getOperationType()
+                  == SelfServiceSinpeSubscriptionOperation.OperationType.DELETE) {
+                sinpeRepository
+                    .findByAppSelfServiceUserIdAndMobileNumber(
+                        op.getAppSelfServiceUserId(), op.getPhoneNumber())
+                    .ifPresent(
+                        enrollment -> {
+                          sinpeRepository.delete(enrollment);
+                          sinpeRepository.flush();
+                        });
+                if (user != null) {
+                  publishSubscriptionNotification(
+                      user,
+                      SelfServiceNotificationEvent.Type.SINPE_SUBSCRIPTION_DELETED,
+                      op.getPhoneNumber(),
+                      op.getIban());
+                }
+              } else if (op.getOperationType()
+                  == SelfServiceSinpeSubscriptionOperation.OperationType.CREATE) {
+                if (user != null) {
+                  publishSubscriptionNotification(
+                      user,
+                      SelfServiceNotificationEvent.Type.SINPE_SUBSCRIPTION_CREATED,
+                      op.getPhoneNumber(),
+                      op.getIban());
+                }
+              } else if (op.getOperationType()
+                  == SelfServiceSinpeSubscriptionOperation.OperationType.EDIT) {
+                if (user != null) {
+                  publishSubscriptionNotification(
+                      user,
+                      SelfServiceNotificationEvent.Type.SINPE_SUBSCRIPTION_UPDATED,
+                      op.getPhoneNumber(),
+                      op.getIban());
+                }
+              }
+
+              op.setStatus(SelfServiceSinpeSubscriptionOperation.Status.COMPLETED);
+              op.setErrorReason(null);
+              op.setReconciledBy(reconciledBy);
+              op.setReconciliationNotes(trimmedNotes);
+              op.setUpdatedAt(now);
+              op.setReconciledAt(now);
+              subscriptionOperationRepository.saveAndFlush(op);
+
+              return buildSubscriptionResult(
+                  op.getAppSelfServiceUserId(),
+                  SelfServiceSinpeSubscriptionOperation.Status.COMPLETED.name(),
+                  false,
+                  op.getOperationReference(),
+                  op.getOperationType().name());
+            });
+  }
+
+  private static boolean isReconcilableStatus(SelfServiceSinpeSubscriptionOperation.Status status) {
+    return status == SelfServiceSinpeSubscriptionOperation.Status.DISPATCHING
+        || status == SelfServiceSinpeSubscriptionOperation.Status.PENDING_RECONCILIATION;
+  }
+
+  private void claimSubscriptionOperationForReconciliation(String operationReference) {
+    Integer updated =
+        newTransaction()
+            .execute(
+                status ->
+                    subscriptionOperationRepository.transitionStatus(
+                        operationReference,
+                        RECONCILABLE_SUBSCRIPTION_STATUSES,
+                        SelfServiceSinpeSubscriptionOperation.Status.RECONCILING,
+                        currentTenantLocalDateTimeOrNow()));
+    if (updated == null || updated != 1) {
+      throw new IllegalStateException(
+          "SINPE subscription operation is already being reconciled or is not awaiting"
+              + " reconciliation: "
+              + operationReference);
+    }
+  }
+
+  private void releaseClaimedSubscriptionOperation(
+      String operationReference, String preservedErrorReason) {
+    newTransaction()
+        .executeWithoutResult(
+            status -> {
+              LocalDateTime now = currentTenantLocalDateTimeOrNow();
+              subscriptionOperationRepository.transitionStatus(
+                  operationReference,
+                  List.of(SelfServiceSinpeSubscriptionOperation.Status.RECONCILING),
+                  SelfServiceSinpeSubscriptionOperation.Status.PENDING_RECONCILIATION,
+                  now);
+              if (preservedErrorReason != null) {
+                subscriptionOperationRepository
+                    .findByOperationReference(operationReference)
+                    .ifPresent(
+                        current -> {
+                          if (current.getErrorReason() == null) {
+                            current.setErrorReason(preservedErrorReason);
+                            current.setUpdatedAt(now);
+                            subscriptionOperationRepository.saveAndFlush(current);
+                          }
+                        });
+              }
+            });
+  }
+
+  private void ensureNoPendingSubscriptionOperation(Long userId, String phoneNumber) {
+    Optional<SelfServiceSinpeSubscriptionOperation> pending =
+        subscriptionOperationRepository
+            .findFirstByAppSelfServiceUserIdAndPhoneNumberAndStatusInOrderByIdDesc(
+                userId, phoneNumber, ACTIVE_OR_PENDING_SUBSCRIPTION_STATUSES);
+    if (pending.isPresent()) {
+      throw new GeneralPlatformDomainRuleException(
+          "error.msg.sinpe.subscription.pending.reconciliation",
+          "A SINPE subscription operation for this phone number has an uncertain outcome and is"
+              + " pending reconciliation.");
+    }
+  }
+
+  private SelfServiceSinpeSubscriptionOperation createDispatchingSubscriptionOperation(
+      Long userId,
+      Long clientId,
+      String phoneNumber,
+      String iban,
+      SelfServiceSinpeSubscriptionOperation.OperationType operationType) {
+    return newTransaction()
+        .execute(
+            status -> {
+              LocalDateTime now = currentTenantLocalDateTimeOrNow();
+              SelfServiceSinpeSubscriptionOperation op =
+                  SelfServiceSinpeSubscriptionOperation.builder()
+                      .operationReference(UUID.randomUUID().toString())
+                      .appSelfServiceUserId(userId)
+                      .clientId(clientId)
+                      .phoneNumber(phoneNumber)
+                      .iban(iban)
+                      .operationType(operationType)
+                      .status(SelfServiceSinpeSubscriptionOperation.Status.DISPATCHING)
+                      .createdAt(now)
+                      .updatedAt(now)
+                      .build();
+              SelfServiceSinpeSubscriptionOperation saved =
+                  subscriptionOperationRepository.saveAndFlush(op);
+              return saved != null ? saved : op;
+            });
+  }
+
+  private CommandProcessingResult markSubscriptionOperationPendingReconciliation(
+      SelfServiceSinpeSubscriptionOperation op, String reason) {
+    SelfServiceSinpeSubscriptionOperation saved =
+        newTransaction()
+            .execute(
+                status -> {
+                  LocalDateTime now = currentTenantLocalDateTimeOrNow();
+                  op.setStatus(SelfServiceSinpeSubscriptionOperation.Status.PENDING_RECONCILIATION);
+                  op.setErrorReason(reason);
+                  op.setUpdatedAt(now);
+                  SelfServiceSinpeSubscriptionOperation persisted =
+                      subscriptionOperationRepository.saveAndFlush(op);
+                  return persisted != null ? persisted : op;
+                });
+    return buildSubscriptionResult(
+        saved.getAppSelfServiceUserId(),
+        SelfServiceSinpeSubscriptionOperation.Status.PENDING_RECONCILIATION.name(),
+        true,
+        saved.getOperationReference(),
+        saved.getOperationType().name());
+  }
+
+  private void markDispatchingSubscriptionOperationFailed(
+      SelfServiceSinpeSubscriptionOperation op, String reason) {
+    newTransaction()
+        .executeWithoutResult(
+            status -> {
+              LocalDateTime now = currentTenantLocalDateTimeOrNow();
+              op.setStatus(SelfServiceSinpeSubscriptionOperation.Status.FAILED);
+              op.setErrorReason(reason);
+              op.setUpdatedAt(now);
+              subscriptionOperationRepository.saveAndFlush(op);
+            });
+  }
+
+  private void markDispatchingSubscriptionOperationCompleted(
+      SelfServiceSinpeSubscriptionOperation op) {
+    newTransaction()
+        .executeWithoutResult(
+            status -> {
+              LocalDateTime now = currentTenantLocalDateTimeOrNow();
+              op.setStatus(SelfServiceSinpeSubscriptionOperation.Status.COMPLETED);
+              op.setErrorReason(null);
+              op.setUpdatedAt(now);
+              subscriptionOperationRepository.saveAndFlush(op);
+            });
+  }
+
+  private TransactionTemplate newTransaction() {
+    TransactionTemplate template =
+        new TransactionTemplate(transactionTemplate.getTransactionManager());
+    template.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+    return template;
+  }
+
+  private CommandProcessingResult buildSubscriptionResult(
+      Long userId,
+      String status,
+      boolean uncertainOutcome,
+      String operationReference,
+      String operationType) {
+    Map<String, Object> changes = new HashMap<>();
+    changes.put("status", status);
+    changes.put("uncertainOutcome", uncertainOutcome);
+    changes.put("operationReference", operationReference);
+    changes.put("operationType", operationType);
+    return new CommandProcessingResultBuilder().withEntityId(userId).with(changes).build();
+  }
+
+  private void publishSubscriptionNotification(
+      AppSelfServiceUser user,
+      SelfServiceNotificationEvent.Type eventType,
+      String phoneNumber,
+      String iban) {
+    Map<String, Object> contextData = new HashMap<>();
+    contextData.put("phoneNumber", phoneNumber);
+    if (StringUtils.isNotBlank(iban)) {
+      contextData.put("iban", iban);
+    }
+    applicationEventPublisher.publishEvent(
+        SelfServiceNotificationEvent.withTenantContext(
+            this,
+            eventType,
+            user.getId(),
+            user.getFirstname(),
+            user.getLastname(),
+            user.getUsername(),
+            user.getEmail(),
+            phoneNumber,
+            false,
+            null,
+            LocaleContextHolder.getLocale(),
+            contextData));
+  }
+
+  private LocalDateTime currentTenantLocalDateTimeOrNow() {
+    LocalDateTime now = transactionDateUtil.getCurrentTenantLocalDateTime();
+    return now != null ? now : LocalDateTime.now();
   }
 
   // ----------------------------------------------------------------------

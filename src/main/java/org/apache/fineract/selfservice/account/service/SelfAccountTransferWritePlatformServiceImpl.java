@@ -22,6 +22,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -34,6 +35,7 @@ import org.apache.fineract.infrastructure.core.data.ApiParameterError;
 import org.apache.fineract.infrastructure.core.data.CommandProcessingResult;
 import org.apache.fineract.infrastructure.core.data.DataValidatorBuilder;
 import org.apache.fineract.infrastructure.core.exception.AbstractPlatformResourceNotFoundException;
+import org.apache.fineract.infrastructure.core.exception.GeneralPlatformDomainRuleException;
 import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidationException;
 import org.apache.fineract.infrastructure.core.serialization.FromJsonHelper;
 import org.apache.fineract.infrastructure.core.service.ExternalIdFactory;
@@ -73,12 +75,16 @@ import org.apache.fineract.selfservice.account.data.SinpeTransferRequest;
 import org.apache.fineract.selfservice.account.domain.SelfServiceAccountTransferRepository;
 import org.apache.fineract.selfservice.account.domain.SelfServiceSameBankTransferAudit;
 import org.apache.fineract.selfservice.account.domain.SelfServiceSameBankTransferAuditRepository;
+import org.apache.fineract.selfservice.account.domain.SelfServiceSinpeTransfer;
+import org.apache.fineract.selfservice.account.domain.SelfServiceSinpeTransferRepository;
 import org.apache.fineract.selfservice.account.domain.SelfServiceTransferApproval;
 import org.apache.fineract.selfservice.account.domain.SelfServiceTransferApprovalRepository;
 import org.apache.fineract.selfservice.account.domain.SelfServiceTransferAudit;
 import org.apache.fineract.selfservice.account.domain.SelfServiceTransferAuditRepository;
 import org.apache.fineract.selfservice.account.exception.BeneficiaryTransferLimitExceededException;
 import org.apache.fineract.selfservice.account.exception.DailyTPTTransactionAmountLimitExceededException;
+import org.apache.fineract.selfservice.account.exception.SinpeGatewayRejectedException;
+import org.apache.fineract.selfservice.account.exception.SinpeGatewayUncertainOutcomeException;
 import org.apache.fineract.selfservice.api.data.TransactionDateRequest;
 import org.apache.fineract.selfservice.notification.NotificationCooldownCache;
 import org.apache.fineract.selfservice.notification.SelfServiceNotificationEvent;
@@ -98,6 +104,7 @@ import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceU
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.core.env.Environment;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.TransactionDefinition;
@@ -156,6 +163,7 @@ public class SelfAccountTransferWritePlatformServiceImpl
   private final SavingsAccountTransactionRepository savingsAccountTransactionRepository;
   private final SelfServiceAccountTransferRepository selfServiceAccountTransferRepository;
   private final SelfServiceTransferAuditRepository transferAuditRepository;
+  private final SelfServiceSinpeTransferRepository sinpeTransferRepository;
   private final SelfServiceFeeCollectionService feeCollectionService;
 
   /** Centralized multi-tenant LocalDate / LocalDateTime / format helpers. */
@@ -351,7 +359,8 @@ public class SelfAccountTransferWritePlatformServiceImpl
     if (requiresDualApproval(sourceSavingsAccount, request.getTransferAmount())) {
       return holdForApproval(request, user, sourceSavingsAccount, confirmedFee);
     }
-    return executeConfirmedTransfer(request, user, sourceSavingsAccount, httpRequest, confirmedFee);
+    return executeConfirmedTransfer(
+        request, user, sourceSavingsAccount, httpRequest, confirmedFee, null);
   }
 
   /**
@@ -363,7 +372,8 @@ public class SelfAccountTransferWritePlatformServiceImpl
       AppSelfServiceUser user,
       SavingsAccount sourceSavingsAccount,
       HttpServletRequest httpRequest,
-      AccountTransferQuoteResponse confirmedFee) {
+      AccountTransferQuoteResponse confirmedFee,
+      Long approvalId) {
     validateSufficientFunds(
         sourceSavingsAccount,
         request.getTransferAmount(),
@@ -382,7 +392,8 @@ public class SelfAccountTransferWritePlatformServiceImpl
       return executePinTransfer(request, user, sourceSavingsAccount, httpRequest, confirmedFee);
     } else if ("SINPE_MOVIL".equalsIgnoreCase(request.getTransferType())) {
       log.info("CONFIRM -> SINPE_MOVIL account detected. Executing SINPE_MOVIL transfer.");
-      return executeSinpeTransfer(request, user, sourceSavingsAccount, httpRequest, confirmedFee);
+      return executeSinpeTransfer(
+          request, user, sourceSavingsAccount, httpRequest, confirmedFee, approvalId);
     } else if (isSameBankIbanAccount(cleanDestination)
         || "SAME_BANK".equalsIgnoreCase(request.getTransferType())) {
       log.info("CONFIRM -> Internal account detected. Executing local transfer.");
@@ -524,6 +535,7 @@ public class SelfAccountTransferWritePlatformServiceImpl
         feeForBalanceCheck(request, sourceSavingsAccount.getClient(), confirmedFee));
 
     request.setOtp(null);
+    String resolvedDestination = resolveDestination(request);
     SelfServiceTransferApproval approval =
         transferApprovalRepository.saveAndFlush(
             SelfServiceTransferApproval.builder()
@@ -533,6 +545,8 @@ public class SelfAccountTransferWritePlatformServiceImpl
                 .transferAmount(request.getTransferAmount())
                 .currencyCode(sourceSavingsAccount.getCurrency().getCode())
                 .requestJson(gson.toJson(request))
+                .destinationVersion(SelfServiceTransferApproval.PHONE_FIRST_DESTINATION_VERSION)
+                .resolvedDestination(resolvedDestination)
                 .createdAt(transactionDateUtil.getCurrentTenantLocalDateTime())
                 .build());
 
@@ -577,8 +591,25 @@ public class SelfAccountTransferWritePlatformServiceImpl
     AppSelfServiceUser approver = context.authenticatedSelfServiceUser();
     approver.validateHasCreatePermission("ACCOUNTTRANSFER");
 
-    ClaimedApproval claimed =
-        newTransaction().execute(status -> claimApproval(approvalId, approver, httpRequest));
+    ClaimedApproval claimed;
+    try {
+      claimed =
+          newTransaction().execute(status -> claimApproval(approvalId, approver, httpRequest));
+    } catch (LegacyDestinationConflictException e) {
+      newTransaction()
+          .executeWithoutResult(
+              status ->
+                  transferApprovalRepository.decide(
+                      approvalId,
+                      SelfServiceTransferApproval.Status.PENDING,
+                      SelfServiceTransferApproval.Status.INVALIDATED,
+                      approver.getId(),
+                      transactionDateUtil.getCurrentTenantLocalDateTime()));
+      throw approvalError(
+          "destination.reconfirmation.required",
+          "This pending SINPE transfer has conflicting legacy destination details and has been"
+              + " invalidated. Please submit and confirm a new transfer.");
+    }
     Long claimedId = claimed.id();
 
     try {
@@ -596,7 +627,8 @@ public class SelfAccountTransferWritePlatformServiceImpl
                     transfer.initiator(),
                     transfer.source(),
                     httpRequest,
-                    claimed.confirmedFee());
+                    claimed.confirmedFee(),
+                    claimedId);
               });
     } catch (RuntimeException e) {
       log.error(
@@ -663,11 +695,65 @@ public class SelfAccountTransferWritePlatformServiceImpl
 
     AccountTransferConfirmRequest request =
         gson.fromJson(approval.getRequestJson(), AccountTransferConfirmRequest.class);
+    applyApprovalDestinationSemantics(approval, request);
     SavingsAccount source =
         validateSourceAccountOwnership(
             initiator, request.getFromAccount(), request.getFromAccountType());
     return new ApprovedTransfer(initiator, source, request);
   }
+
+  /**
+   * Preserves original destination semantics for held approvals:
+   *
+   * <ul>
+   *   <li>Legacy SINPE_MOVIL approvals with conflicting {@code toAccount} and {@code toPhoneNumber}
+   *       are rejected and invalidated rather than silently redirected.
+   *   <li>Legacy non-conflicting SINPE_MOVIL approvals retain their exact original destination.
+   *   <li>Versioned (v2+) approvals execute using their confirmed phone-first destination.
+   * </ul>
+   */
+  private void applyApprovalDestinationSemantics(
+      SelfServiceTransferApproval approval, AccountTransferConfirmRequest request) {
+    if (!isSinpeMovil(request)) {
+      return;
+    }
+    if (isLegacyApproval(approval)) {
+      if (hasConflictingLegacySinpeDestination(request)) {
+        throw new LegacyDestinationConflictException();
+      }
+      // Retain original legacy destination (toAccount, or matching toPhoneNumber/toAccount)
+      if (StringUtils.isNotBlank(request.getToAccount())) {
+        request.setToPhoneNumber(null);
+      }
+      return;
+    }
+    if (StringUtils.isNotBlank(approval.getResolvedDestination())) {
+      request.setToPhoneNumber(approval.getResolvedDestination());
+    }
+  }
+
+  private static boolean isLegacyApproval(SelfServiceTransferApproval approval) {
+    return approval.getDestinationVersion() == null
+        || approval.getDestinationVersion()
+            < SelfServiceTransferApproval.PHONE_FIRST_DESTINATION_VERSION;
+  }
+
+  private static boolean hasConflictingLegacySinpeDestination(
+      AccountTransferConfirmRequest request) {
+    if (!isSinpeMovil(request) || StringUtils.isBlank(request.getToPhoneNumber())) {
+      return false;
+    }
+    String phone = StringUtils.trimToNull(request.getToPhoneNumber());
+    String account = StringUtils.trimToNull(request.getToAccount());
+    return !Objects.equals(account, phone);
+  }
+
+  private static boolean isConflictingLegacySinpeApproval(
+      SelfServiceTransferApproval approval, AccountTransferConfirmRequest request) {
+    return isLegacyApproval(approval) && hasConflictingLegacySinpeDestination(request);
+  }
+
+  private static final class LegacyDestinationConflictException extends RuntimeException {}
 
   /** A REQUIRES_NEW transaction, so what it commits survives a later failure of the caller. */
   private TransactionTemplate newTransaction() {
@@ -707,6 +793,11 @@ public class SelfAccountTransferWritePlatformServiceImpl
     if (approval.getRequestedBy().equals(approver.getId())) {
       throw approvalError(
           "initiator.cannot.decide", "The initiator cannot approve or reject their own transfer.");
+    }
+    if (approval.getStatus() == SelfServiceTransferApproval.Status.INVALIDATED) {
+      throw approvalError(
+          "destination.reconfirmation.required",
+          "This pending transfer was invalidated and requires fresh confirmation.");
     }
     if (approval.getStatus() != SelfServiceTransferApproval.Status.PENDING) {
       throw alreadyDecided();
@@ -793,6 +884,7 @@ public class SelfAccountTransferWritePlatformServiceImpl
       SelfServiceTransferApproval approval, AppSelfServiceUser viewer) {
     AccountTransferConfirmRequest request =
         gson.fromJson(approval.getRequestJson(), AccountTransferConfirmRequest.class);
+    boolean conflictingLegacy = isConflictingLegacySinpeApproval(approval, request);
     Map<String, Object> view = new HashMap<>();
     view.put("approvalId", approval.getId());
     view.put("clientId", approval.getClientId());
@@ -803,8 +895,17 @@ public class SelfAccountTransferWritePlatformServiceImpl
     view.put("fromAccount", request.getFromAccount());
     view.put("toAccount", request.getToAccount());
     view.put("toPhoneNumber", request.getToPhoneNumber());
+    view.put(
+        "destinationVersion",
+        approval.getDestinationVersion() != null
+            ? approval.getDestinationVersion()
+            : SelfServiceTransferApproval.LEGACY_DESTINATION_VERSION);
+    if (StringUtils.isNotBlank(approval.getResolvedDestination())) {
+      view.put("resolvedDestination", approval.getResolvedDestination());
+    }
+    view.put("requiresFreshConfirmation", conflictingLegacy);
     view.put("createdAt", String.valueOf(approval.getCreatedAt()));
-    view.put("canDecide", !approval.getRequestedBy().equals(viewer.getId()));
+    view.put("canDecide", !conflictingLegacy && !approval.getRequestedBy().equals(viewer.getId()));
     return view;
   }
 
@@ -1366,7 +1467,7 @@ public class SelfAccountTransferWritePlatformServiceImpl
     return datePart + officePart + resourcePart;
   }
 
-  private void persistTransferAudit(
+  private SelfServiceTransferAudit persistTransferAudit(
       Long clientId,
       String transferType,
       String currencyCode,
@@ -1384,9 +1485,11 @@ public class SelfAccountTransferWritePlatformServiceImpl
               .processingDate(currentTenantOffsetDateTime())
               .status(status)
               .build();
-      transferAuditRepository.saveAndFlush(audit);
+      SelfServiceTransferAudit saved = transferAuditRepository.saveAndFlush(audit);
+      return saved != null ? saved : audit;
     } catch (Exception e) {
       log.error("Failed to persist transfer audit", e);
+      return null;
     }
   }
 
@@ -1612,14 +1715,99 @@ public class SelfAccountTransferWritePlatformServiceImpl
     }
   }
 
+  private static final List<SelfServiceSinpeTransfer.Status> ACTIVE_SINPE_TRANSFER_STATES =
+      List.of(
+          SelfServiceSinpeTransfer.Status.DISPATCHING,
+          SelfServiceSinpeTransfer.Status.PENDING_RECONCILIATION,
+          SelfServiceSinpeTransfer.Status.RECONCILING);
+
+  private static final List<SelfServiceSinpeTransfer.Status> RECONCILABLE_SINPE_STATES =
+      List.of(
+          SelfServiceSinpeTransfer.Status.DISPATCHING,
+          SelfServiceSinpeTransfer.Status.PENDING_RECONCILIATION);
+
   private Object executeSinpeTransfer(
       AccountTransferConfirmRequest request,
       AppSelfServiceUser user,
       SavingsAccount sourceSavingsAccount,
       HttpServletRequest httpRequest,
-      AccountTransferQuoteResponse confirmedFee) {
+      AccountTransferQuoteResponse confirmedFee,
+      Long approvalId) {
     final String destinationPhone = requireSinpeDestination(request);
     Client client = sourceSavingsAccount.getClient();
+    String requestKey = resolveSinpeRequestKey(request, approvalId);
+
+    if (requestKey != null) {
+      Optional<SelfServiceSinpeTransfer> existingByKey =
+          sinpeTransferRepository.findByRequestKey(requestKey);
+      if (existingByKey.isPresent()) {
+        SelfServiceSinpeTransfer existing = existingByKey.get();
+        if (ACTIVE_SINPE_TRANSFER_STATES.contains(existing.getStatus())) {
+          log.warn(
+              "CONFIRM SINPE_MOVIL: Duplicate request blocked for unresolved transfer"
+                  + " clientReference={}, status={}",
+              existing.getClientReference(),
+              existing.getStatus());
+          return buildPendingSinpeResponse(request, existing);
+        }
+        if (existing.getStatus() == SelfServiceSinpeTransfer.Status.COMPLETED) {
+          log.info(
+              "CONFIRM SINPE_MOVIL: Idempotent replay of completed transfer clientReference={}",
+              existing.getClientReference());
+          return buildCompletedSinpeResponseFromTracking(request, existing, null);
+        }
+      }
+    }
+
+    Optional<SelfServiceSinpeTransfer> pendingMatch =
+        sinpeTransferRepository
+            .findFirstByClientIdAndFromAccountAndDestinationPhoneAndTransferAmountAndStatusInOrderByIdDesc(
+                client.getId(),
+                request.getFromAccount(),
+                destinationPhone,
+                request.getTransferAmount(),
+                ACTIVE_SINPE_TRANSFER_STATES);
+    if (pendingMatch.isPresent()) {
+      log.warn(
+          "CONFIRM SINPE_MOVIL: Blocking duplicate attempt while transfer clientReference={} is"
+              + " unresolved (status={})",
+          pendingMatch.get().getClientReference(),
+          pendingMatch.get().getStatus());
+      throw new GeneralPlatformDomainRuleException(
+          "error.msg.sinpe.transfer.pending.reconciliation",
+          "A SINPE transfer with these details has an uncertain outcome and is pending"
+              + " reconciliation.");
+    }
+
+    SelfServiceSinpeTransfer dispatching;
+    try {
+      dispatching =
+          newTransaction()
+              .execute(
+                  status ->
+                      saveDispatchingSinpeTransfer(
+                          request,
+                          user,
+                          sourceSavingsAccount,
+                          confirmedFee,
+                          approvalId,
+                          requestKey,
+                          destinationPhone));
+    } catch (DataIntegrityViolationException e) {
+      if (requestKey != null) {
+        Optional<SelfServiceSinpeTransfer> raced =
+            sinpeTransferRepository.findByRequestKey(requestKey);
+        if (raced.isPresent()) {
+          SelfServiceSinpeTransfer existing = raced.get();
+          return existing.getStatus() == SelfServiceSinpeTransfer.Status.COMPLETED
+              ? buildCompletedSinpeResponseFromTracking(request, existing, null)
+              : buildPendingSinpeResponse(request, existing);
+        }
+      }
+      throw new GeneralPlatformDomainRuleException(
+          "error.msg.sinpe.transfer.pending.reconciliation",
+          "A SINPE transfer with these details is already in progress.");
+    }
 
     SinpeTransferRequest sinpeRequest =
         SinpeTransferRequest.builder()
@@ -1639,26 +1827,56 @@ public class SelfAccountTransferWritePlatformServiceImpl
 
     log.info("CONFIRM SINPE_MOVIL: Dispatching funds to the external SINPE gateway...");
 
-    Object sinpeResponse = sinpeExternalApiClient.transferToPhone(sinpeRequest);
+    final Object sinpeResponse;
+    try {
+      sinpeResponse = sinpeExternalApiClient.transferToPhone(sinpeRequest);
+    } catch (GeneralPlatformDomainRuleException | SinpeGatewayRejectedException e) {
+      String reason =
+          e instanceof SinpeGatewayRejectedException rejected
+              ? rejected.getReason()
+              : "service_disabled";
+      markDispatchingSinpeTransferFailed(dispatching, reason);
+      throw e;
+    } catch (SinpeGatewayUncertainOutcomeException e) {
+      log.warn(
+          "CONFIRM SINPE_MOVIL: Gateway outcome uncertain (reason={}); preserving pending state for"
+              + " reconciliation.",
+          e.getReason());
+      SelfServiceSinpeTransfer pending =
+          markDispatchingSinpeTransferPending(
+              dispatching, sourceSavingsAccount.getClient().getId(), request, null, e.getReason());
+      return buildPendingSinpeResponse(request, pending);
+    }
+
     String sinpeServiceResponse =
         sinpeResponse instanceof String ? (String) sinpeResponse : gson.toJson(sinpeResponse);
 
-    if (sinpeServiceResponse != null
-        && (sinpeServiceResponse.contains("\"disabled\"")
-            || sinpeServiceResponse.contains("\"error\"")
-            || sinpeServiceResponse.contains("\"successful\":false"))) {
-      log.error(
-          "CONFIRM SINPE_MOVIL: External gateway rejected the transaction. Response: {}",
-          sinpeServiceResponse);
+    if (isSinpeGatewayRejectionResponse(sinpeServiceResponse)) {
+      log.error("CONFIRM SINPE_MOVIL: External gateway rejected the transaction.");
+      markDispatchingSinpeTransferFailed(dispatching, "gateway_rejected_body");
       throw new IllegalArgumentException("The external SINPE gateway rejected the transaction.");
+    }
+
+    Map<String, Object> externalData =
+        readAcceptedGatewayResponse("SINPE_MOVIL", sinpeServiceResponse);
+    String gatewayReference = extractSinpeGatewayReference(externalData);
+
+    if (isSinpeGatewayPendingResponse(externalData)) {
+      log.info("CONFIRM SINPE_MOVIL: Gateway reported transfer pending reconciliation.");
+      SelfServiceSinpeTransfer pending =
+          markDispatchingSinpeTransferPending(
+              dispatching,
+              sourceSavingsAccount.getClient().getId(),
+              request,
+              gatewayReference,
+              "gateway_reported_pending");
+      return buildPendingSinpeResponse(request, pending);
     }
 
     log.info("CONFIRM SINPE_MOVIL: Successfully processed by the external service.");
 
-    executeFeeTransaction(request, sourceSavingsAccount, confirmedFee);
-
-    Map<String, Object> externalData =
-        readAcceptedGatewayResponse("SINPE_MOVIL", sinpeServiceResponse);
+    FeeCollectionResult feeResult =
+        executeFeeTransactionWithResult(request, sourceSavingsAccount, confirmedFee);
 
     Map<String, Object> homologatedData =
         homologateResponseData(externalData, request.getTransferAmount(), "CRC");
@@ -1667,6 +1885,8 @@ public class SelfAccountTransferWritePlatformServiceImpl
       homologatedData.put("commissionAmount", request.getFeeAmount());
     }
 
+    markDispatchingSinpeTransferCompleted(dispatching, gatewayReference, feeResult);
+
     Map<String, Object> response = new HashMap<>();
     response.put("transferType", "SINPE_MOVIL");
     response.put("data", homologatedData);
@@ -1674,6 +1894,797 @@ public class SelfAccountTransferWritePlatformServiceImpl
     publishSinpeTransferEvent(request, user, client, httpRequest, externalData);
 
     return response;
+  }
+
+  @Override
+  @Transactional(readOnly = true)
+  public List<Map<String, Object>> retrievePendingSinpeTransfersForReconciliation() {
+    List<SelfServiceSinpeTransfer> unresolved =
+        sinpeTransferRepository.findByStatusInOrderByIdAsc(ACTIVE_SINPE_TRANSFER_STATES);
+    List<Map<String, Object>> results = new ArrayList<>();
+    for (SelfServiceSinpeTransfer transfer : unresolved) {
+      Map<String, Object> item = new HashMap<>();
+      item.put("clientReference", transfer.getClientReference());
+      item.put("approvalId", transfer.getApprovalId());
+      item.put("clientId", transfer.getClientId());
+      item.put("savingsAccountId", transfer.getSavingsAccountId());
+      item.put("transferAmount", transfer.getTransferAmount());
+      item.put("currencyCode", transfer.getCurrencyCode());
+      item.put("status", transfer.getStatus().name());
+      item.put("gatewayReference", transfer.getGatewayReference());
+      item.put("errorReason", transfer.getErrorReason());
+      item.put("createdAt", String.valueOf(transfer.getCreatedAt()));
+      item.put("updatedAt", String.valueOf(transfer.getUpdatedAt()));
+      item.put("candidateLedgerReferences", findLocalLedgerCandidates(transfer));
+      results.add(item);
+    }
+    return results;
+  }
+
+  private List<Map<String, Object>> findLocalLedgerCandidates(SelfServiceSinpeTransfer transfer) {
+    if (transfer.getSavingsAccountId() == null || transfer.getTransferAmount() == null) {
+      return List.of();
+    }
+    LocalDate since =
+        transfer.getCreatedAt() != null
+            ? transfer.getCreatedAt().toLocalDate().minusDays(1)
+            : currentTenantLocalDateTimeOrNow().toLocalDate().minusDays(1);
+    final String sql =
+        "SELECT sat.id AS savings_transaction_id, sat.transaction_date, sat.ref_no,"
+            + " pd.routing_code, pd.receipt_number "
+            + "FROM m_savings_account_transaction sat "
+            + "LEFT JOIN m_payment_detail pd ON pd.id = sat.payment_detail_id "
+            + "WHERE sat.savings_account_id = ? "
+            + "  AND sat.transaction_type_enum = 2 "
+            + "  AND sat.is_reversed = ? "
+            + "  AND sat.amount = ? "
+            + "  AND sat.transaction_date >= ? "
+            + "ORDER BY sat.id DESC LIMIT 5";
+    try {
+      return jdbcTemplate.query(
+          sql,
+          (rs, rowNum) -> {
+            Map<String, Object> candidate = new HashMap<>();
+            candidate.put("savingsTransactionId", rs.getLong("savings_transaction_id"));
+            candidate.put("transactionDate", String.valueOf(rs.getDate("transaction_date")));
+            candidate.put("refNo", rs.getString("ref_no"));
+            candidate.put("routingCode", rs.getString("routing_code"));
+            candidate.put("receiptNumber", rs.getString("receipt_number"));
+            return candidate;
+          },
+          transfer.getSavingsAccountId(),
+          false,
+          transfer.getTransferAmount(),
+          java.sql.Date.valueOf(since));
+    } catch (Exception e) {
+      log.debug(
+          "Could not query local ledger candidates for clientReference={}",
+          transfer.getClientReference(),
+          e);
+      return List.of();
+    }
+  }
+
+  @Override
+  public Object reconcileSinpeTransfer(String clientReference, String gatewayReferenceNumber) {
+    return reconcileSinpeTransfer(
+        clientReference, gatewayReferenceNumber, null, "gateway_detail_verified");
+  }
+
+  @Override
+  public Object reconcileSinpeTransfer(
+      String clientReference, String gatewayReferenceNumber, Long reconciledBy, String notes) {
+    if (StringUtils.isBlank(clientReference) || StringUtils.isBlank(gatewayReferenceNumber)) {
+      throw new IllegalArgumentException(
+          "clientReference and gatewayReferenceNumber are required for reconciliation.");
+    }
+    String trimmedClientRef = clientReference.trim();
+    String trimmedGatewayRef = gatewayReferenceNumber.trim();
+
+    SelfServiceSinpeTransfer claimedTracking =
+        claimSinpeTransferForReconciliation(trimmedClientRef);
+    if (claimedTracking.getStatus() == SelfServiceSinpeTransfer.Status.COMPLETED
+        || claimedTracking.getStatus() == SelfServiceSinpeTransfer.Status.FAILED) {
+      return buildReconciledResponseFromTracking(claimedTracking, null);
+    }
+
+    try {
+      ensureGatewayReferenceUnusedByOtherTransfer(trimmedClientRef, trimmedGatewayRef);
+
+      String detailJson = sinpeExternalApiClient.getTransactionDetail(trimmedGatewayRef);
+      if (StringUtils.isBlank(detailJson)) {
+        releaseSinpeTransferReconciliationClaim(trimmedClientRef, null, "gateway_detail_empty");
+        return buildPendingSinpeResponse(
+            reconstructConfirmRequest(claimedTracking), claimedTracking);
+      }
+      if (isSinpeGatewayRejectionResponse(detailJson)) {
+        return finalizeReconciledSinpeTransfer(
+            claimedTracking, false, trimmedGatewayRef, detailJson, reconciledBy, notes);
+      }
+      Map<String, Object> detailMap = parseGatewayDetailObject(detailJson);
+      if (detailMap == null) {
+        releaseSinpeTransferReconciliationClaim(
+            trimmedClientRef, null, "gateway_detail_unparseable");
+        throw new GeneralPlatformDomainRuleException(
+            "error.msg.sinpe.reconciliation.unconfirmed",
+            "Gateway transaction detail could not be verified as valid JSON.");
+      }
+      if (isSinpeGatewayPendingResponse(detailMap)) {
+        releaseSinpeTransferReconciliationClaim(
+            trimmedClientRef, trimmedGatewayRef, "gateway_reported_pending");
+        claimedTracking.setGatewayReference(trimmedGatewayRef);
+        return buildPendingSinpeResponse(
+            reconstructConfirmRequest(claimedTracking), claimedTracking);
+      }
+      if (isSinpeGatewayExplicitRejectionMap(detailMap)) {
+        return finalizeReconciledSinpeTransfer(
+            claimedTracking, false, trimmedGatewayRef, detailJson, reconciledBy, notes);
+      }
+      if (!isSinpeGatewayConfirmedSuccess(detailMap)) {
+        releaseSinpeTransferReconciliationClaim(
+            trimmedClientRef, null, "gateway_detail_unconfirmed");
+        throw new GeneralPlatformDomainRuleException(
+            "error.msg.sinpe.reconciliation.unconfirmed",
+            "Gateway transaction detail does not explicitly confirm completion.");
+      }
+      verifyGatewayDetailMatchesTracking(claimedTracking, detailMap);
+      return finalizeReconciledSinpeTransfer(
+          claimedTracking, true, trimmedGatewayRef, detailJson, reconciledBy, notes);
+    } catch (RuntimeException e) {
+      releaseSinpeTransferReconciliationClaim(trimmedClientRef, null, null);
+      throw e;
+    }
+  }
+
+  @Override
+  public Object reconcileSinpeTransferOutcome(
+      String clientReference,
+      boolean gatewaySucceeded,
+      String gatewayReferenceNumber,
+      String gatewayResponseJson) {
+    return reconcileSinpeTransferOutcome(
+        clientReference, gatewaySucceeded, gatewayReferenceNumber, gatewayResponseJson, null, null);
+  }
+
+  @Override
+  public Object reconcileSinpeTransferOutcome(
+      String clientReference,
+      boolean gatewaySucceeded,
+      String gatewayReferenceNumber,
+      String gatewayResponseJson,
+      Long reconciledBy,
+      String notes) {
+    if (StringUtils.isBlank(clientReference)) {
+      throw new IllegalArgumentException("clientReference is required for reconciliation.");
+    }
+    String trimmedClientRef = clientReference.trim();
+    String trimmedGatewayRef = StringUtils.trimToNull(gatewayReferenceNumber);
+
+    if (reconciledBy != null && StringUtils.isBlank(notes)) {
+      throw new IllegalArgumentException(
+          "Reconciliation notes are required for back-office resolution.");
+    }
+    if (gatewaySucceeded && trimmedGatewayRef == null) {
+      throw new IllegalArgumentException(
+          "gatewayReferenceNumber is required to confirm a SINPE transfer as completed.");
+    }
+
+    SelfServiceSinpeTransfer claimedTracking =
+        claimSinpeTransferForReconciliation(trimmedClientRef);
+    if (claimedTracking.getStatus() == SelfServiceSinpeTransfer.Status.COMPLETED
+        || claimedTracking.getStatus() == SelfServiceSinpeTransfer.Status.FAILED) {
+      return buildReconciledResponseFromTracking(claimedTracking, gatewayResponseJson);
+    }
+
+    try {
+      if (trimmedGatewayRef != null) {
+        ensureGatewayReferenceUnusedByOtherTransfer(trimmedClientRef, trimmedGatewayRef);
+      }
+      return finalizeReconciledSinpeTransfer(
+          claimedTracking,
+          gatewaySucceeded,
+          trimmedGatewayRef,
+          gatewayResponseJson,
+          reconciledBy,
+          notes);
+    } catch (RuntimeException e) {
+      releaseSinpeTransferReconciliationClaim(trimmedClientRef, null, null);
+      throw e;
+    }
+  }
+
+  private SelfServiceSinpeTransfer claimSinpeTransferForReconciliation(String clientReference) {
+    SelfServiceSinpeTransfer existing =
+        sinpeTransferRepository
+            .findByClientReference(clientReference)
+            .orElseThrow(
+                () ->
+                    new IllegalArgumentException(
+                        "SINPE transfer tracking record not found: " + clientReference));
+    if (existing.getStatus() == SelfServiceSinpeTransfer.Status.COMPLETED
+        || existing.getStatus() == SelfServiceSinpeTransfer.Status.FAILED) {
+      return existing;
+    }
+    if (existing.getStatus() == SelfServiceSinpeTransfer.Status.RECONCILING) {
+      throw new GeneralPlatformDomainRuleException(
+          "error.msg.sinpe.reconciliation.in.progress",
+          "Reconciliation is already in progress for this SINPE transfer.");
+    }
+    LocalDateTime now = currentTenantLocalDateTimeOrNow();
+    Integer updated =
+        newTransaction()
+            .execute(
+                status ->
+                    sinpeTransferRepository.transitionStatus(
+                        clientReference,
+                        RECONCILABLE_SINPE_STATES,
+                        SelfServiceSinpeTransfer.Status.RECONCILING,
+                        now));
+    if (updated == null || updated != 1) {
+      SelfServiceSinpeTransfer latest =
+          sinpeTransferRepository.findByClientReference(clientReference).orElse(existing);
+      if (latest.getStatus() == SelfServiceSinpeTransfer.Status.COMPLETED
+          || latest.getStatus() == SelfServiceSinpeTransfer.Status.FAILED) {
+        return latest;
+      }
+      throw new GeneralPlatformDomainRuleException(
+          "error.msg.sinpe.reconciliation.in.progress",
+          "Reconciliation is already in progress for this SINPE transfer.");
+    }
+    existing.setStatus(SelfServiceSinpeTransfer.Status.RECONCILING);
+    existing.setUpdatedAt(now);
+    return existing;
+  }
+
+  private void releaseSinpeTransferReconciliationClaim(
+      String clientReference, String gatewayReference, String errorReason) {
+    newTransaction()
+        .executeWithoutResult(
+            status -> {
+              Optional<SelfServiceSinpeTransfer> opt =
+                  sinpeTransferRepository.findByClientReference(clientReference);
+              if (opt.isPresent()
+                  && opt.get().getStatus() == SelfServiceSinpeTransfer.Status.RECONCILING) {
+                SelfServiceSinpeTransfer tracking = opt.get();
+                tracking.setStatus(SelfServiceSinpeTransfer.Status.PENDING_RECONCILIATION);
+                if (StringUtils.isNotBlank(gatewayReference)
+                    && StringUtils.isBlank(tracking.getGatewayReference())) {
+                  tracking.setGatewayReference(gatewayReference);
+                }
+                if (StringUtils.isNotBlank(errorReason)) {
+                  tracking.setErrorReason(errorReason);
+                }
+                tracking.setUpdatedAt(currentTenantLocalDateTimeOrNow());
+                sinpeTransferRepository.saveAndFlush(tracking);
+              }
+            });
+  }
+
+  private void ensureGatewayReferenceUnusedByOtherTransfer(
+      String clientReference, String gatewayReference) {
+    sinpeTransferRepository
+        .findByGatewayReference(gatewayReference)
+        .ifPresent(
+            other -> {
+              if (!clientReference.equals(other.getClientReference())) {
+                throw new GeneralPlatformDomainRuleException(
+                    "error.msg.sinpe.reconciliation.duplicate.gateway.reference",
+                    "This gateway reference number is already linked to another SINPE transfer.");
+              }
+            });
+  }
+
+  private Object finalizeReconciledSinpeTransfer(
+      SelfServiceSinpeTransfer tracking,
+      boolean gatewaySucceeded,
+      String gatewayReferenceNumber,
+      String gatewayResponseJson,
+      Long reconciledBy,
+      String notes) {
+    LocalDateTime now = currentTenantLocalDateTimeOrNow();
+    String resolvedGatewayRef =
+        StringUtils.isNotBlank(gatewayReferenceNumber)
+            ? gatewayReferenceNumber.trim()
+            : tracking.getGatewayReference();
+    String sanitizedNotes = StringUtils.left(StringUtils.trimToNull(notes), 255);
+
+    if (!gatewaySucceeded) {
+      newTransaction()
+          .executeWithoutResult(
+              status -> {
+                tracking.setStatus(SelfServiceSinpeTransfer.Status.FAILED);
+                tracking.setGatewayReference(resolvedGatewayRef);
+                tracking.setErrorReason("gateway_rejected_on_reconciliation");
+                tracking.setReconciledBy(reconciledBy);
+                tracking.setReconciliationNotes(sanitizedNotes);
+                tracking.setUpdatedAt(now);
+                tracking.setReconciledAt(now);
+                if (tracking.getTransferAuditId() != null) {
+                  transferAuditRepository
+                      .findById(tracking.getTransferAuditId())
+                      .ifPresent(
+                          audit -> {
+                            audit.setStatus("FAILED");
+                            transferAuditRepository.saveAndFlush(audit);
+                          });
+                }
+                if (tracking.getApprovalId() != null) {
+                  transferApprovalRepository.decide(
+                      tracking.getApprovalId(),
+                      SelfServiceTransferApproval.Status.APPROVED,
+                      SelfServiceTransferApproval.Status.FAILED,
+                      tracking.getAppSelfServiceUserId(),
+                      now);
+                }
+                sinpeTransferRepository.saveAndFlush(tracking);
+              });
+      return buildFailedSinpeResponseFromTracking(tracking);
+    }
+
+    AccountTransferConfirmRequest reconstructedRequest = reconstructConfirmRequest(tracking);
+    AccountTransferQuoteResponse confirmedFee = reconstructConfirmedFee(tracking);
+    SavingsAccount sourceSavingsAccount =
+        savingsAccountRepositoryWrapper.findOneWithNotFoundDetection(
+            tracking.getSavingsAccountId());
+    AppSelfServiceUser user =
+        appSelfServiceUserRepository.findById(tracking.getAppSelfServiceUserId()).orElse(null);
+
+    if (!tracking.isFeeCollected()) {
+      FeeCollectionResult feeResult =
+          executeFeeTransactionWithResult(reconstructedRequest, sourceSavingsAccount, confirmedFee);
+      if (feeResult == null || feeResult.isSuccessful()) {
+        newTransaction()
+            .executeWithoutResult(
+                status -> {
+                  tracking.setFeeCollected(true);
+                  if (feeResult != null) {
+                    tracking.setFeeTransactionId(feeResult.getTransactionId());
+                  }
+                  reconcilePendingAuditRow(tracking.getTransferAuditId(), feeResult);
+                  tracking.setTransferAuditId(null);
+                  tracking.setUpdatedAt(currentTenantLocalDateTimeOrNow());
+                  sinpeTransferRepository.saveAndFlush(tracking);
+                });
+      }
+    }
+
+    Map<String, Object> externalData =
+        StringUtils.isNotBlank(gatewayResponseJson)
+            ? readAcceptedGatewayResponse("SINPE_MOVIL", gatewayResponseJson)
+            : new HashMap<>();
+    if (externalData == null) {
+      externalData = new HashMap<>();
+    }
+    if (StringUtils.isNotBlank(resolvedGatewayRef)) {
+      externalData.putIfAbsent("operationId", resolvedGatewayRef);
+      externalData.putIfAbsent("channelRefNumber", resolvedGatewayRef);
+    }
+
+    if (!tracking.isNotificationSent() && user != null) {
+      releaseTransferSuccessCooldown(user);
+      publishSinpeTransferEvent(
+          reconstructedRequest, user, sourceSavingsAccount.getClient(), null, externalData);
+      tracking.setNotificationSent(true);
+    }
+
+    newTransaction()
+        .executeWithoutResult(
+            status -> {
+              tracking.setStatus(SelfServiceSinpeTransfer.Status.COMPLETED);
+              tracking.setGatewayReference(resolvedGatewayRef);
+              tracking.setErrorReason(null);
+              tracking.setReconciledBy(reconciledBy);
+              tracking.setReconciliationNotes(sanitizedNotes);
+              tracking.setUpdatedAt(now);
+              tracking.setReconciledAt(now);
+              sinpeTransferRepository.saveAndFlush(tracking);
+            });
+
+    return buildCompletedSinpeResponseFromTracking(reconstructedRequest, tracking, externalData);
+  }
+
+  private void reconcilePendingAuditRow(Long transferAuditId, FeeCollectionResult feeResult) {
+    if (transferAuditId == null) {
+      return;
+    }
+    boolean feeServicePersistedAudit =
+        feeResult != null
+            && (feeResult.getStatus() == FeeCollectionResult.Status.COMPLETED
+                || (feeResult.getStatus() == FeeCollectionResult.Status.SKIPPED
+                    && "Final fee is zero. Nothing to charge.".equals(feeResult.getMessage())));
+    transferAuditRepository
+        .findById(transferAuditId)
+        .ifPresent(
+            audit -> {
+              if (feeServicePersistedAudit) {
+                transferAuditRepository.delete(audit);
+              } else {
+                audit.setStatus("COMPLETED");
+                transferAuditRepository.saveAndFlush(audit);
+              }
+            });
+  }
+
+  private SelfServiceSinpeTransfer saveDispatchingSinpeTransfer(
+      AccountTransferConfirmRequest request,
+      AppSelfServiceUser user,
+      SavingsAccount sourceSavingsAccount,
+      AccountTransferQuoteResponse confirmedFee,
+      Long approvalId,
+      String requestKey,
+      String destinationPhone) {
+    LocalDateTime now = currentTenantLocalDateTimeOrNow();
+    SelfServiceSinpeTransfer record =
+        SelfServiceSinpeTransfer.builder()
+            .clientReference(UUID.randomUUID().toString())
+            .requestKey(requestKey)
+            .approvalId(approvalId)
+            .appSelfServiceUserId(user.getId())
+            .clientId(sourceSavingsAccount.getClient().getId())
+            .savingsAccountId(sourceSavingsAccount.getId())
+            .fromAccount(request.getFromAccount())
+            .destinationPhone(destinationPhone)
+            .transferAmount(request.getTransferAmount())
+            .currencyCode(
+                StringUtils.isNotBlank(request.getCurrencyCode())
+                    ? request.getCurrencyCode()
+                    : "CRC")
+            .transferMode(request.getTransferMode())
+            .transferDescription(request.getTransferDescription())
+            .clientFeeAmount(request.getFeeAmount())
+            .confirmedConvertedFee(confirmedFee != null ? confirmedFee.getFeeAmount() : null)
+            .confirmedConvertedFeeDescription(
+                confirmedFee != null ? confirmedFee.getFeeDescription() : null)
+            .status(SelfServiceSinpeTransfer.Status.DISPATCHING)
+            .feeCollected(false)
+            .notificationSent(false)
+            .errorReason("dispatch_in_progress")
+            .createdAt(now)
+            .updatedAt(now)
+            .build();
+    SelfServiceSinpeTransfer saved = sinpeTransferRepository.saveAndFlush(record);
+    return saved != null ? saved : record;
+  }
+
+  private SelfServiceSinpeTransfer markDispatchingSinpeTransferPending(
+      SelfServiceSinpeTransfer dispatching,
+      Long clientId,
+      AccountTransferConfirmRequest request,
+      String gatewayReference,
+      String errorReason) {
+    return newTransaction()
+        .execute(
+            status -> {
+              LocalDateTime now = currentTenantLocalDateTimeOrNow();
+              SelfServiceTransferAudit pendingAudit =
+                  persistTransferAudit(
+                      clientId,
+                      "SINPE_MOVIL",
+                      "CRC",
+                      request.getTransferAmount(),
+                      BigDecimal.ZERO,
+                      "PENDING_RECONCILIATION");
+              dispatching.setStatus(SelfServiceSinpeTransfer.Status.PENDING_RECONCILIATION);
+              if (StringUtils.isNotBlank(gatewayReference)) {
+                dispatching.setGatewayReference(gatewayReference);
+              }
+              dispatching.setTransferAuditId(pendingAudit != null ? pendingAudit.getId() : null);
+              dispatching.setErrorReason(errorReason);
+              dispatching.setUpdatedAt(now);
+              SelfServiceSinpeTransfer saved = sinpeTransferRepository.saveAndFlush(dispatching);
+              return saved != null ? saved : dispatching;
+            });
+  }
+
+  private void markDispatchingSinpeTransferFailed(
+      SelfServiceSinpeTransfer dispatching, String errorReason) {
+    newTransaction()
+        .executeWithoutResult(
+            status -> {
+              LocalDateTime now = currentTenantLocalDateTimeOrNow();
+              dispatching.setStatus(SelfServiceSinpeTransfer.Status.FAILED);
+              dispatching.setRequestKey(null);
+              dispatching.setErrorReason(errorReason);
+              dispatching.setUpdatedAt(now);
+              dispatching.setReconciledAt(now);
+              sinpeTransferRepository.saveAndFlush(dispatching);
+            });
+  }
+
+  private void markDispatchingSinpeTransferCompleted(
+      SelfServiceSinpeTransfer dispatching,
+      String gatewayReference,
+      FeeCollectionResult feeResult) {
+    newTransaction()
+        .executeWithoutResult(
+            status -> {
+              LocalDateTime now = currentTenantLocalDateTimeOrNow();
+              dispatching.setStatus(SelfServiceSinpeTransfer.Status.COMPLETED);
+              dispatching.setGatewayReference(gatewayReference);
+              dispatching.setFeeCollected(feeResult == null || feeResult.isSuccessful());
+              dispatching.setFeeTransactionId(
+                  feeResult != null ? feeResult.getTransactionId() : null);
+              dispatching.setNotificationSent(true);
+              dispatching.setErrorReason(null);
+              dispatching.setUpdatedAt(now);
+              dispatching.setReconciledAt(now);
+              sinpeTransferRepository.saveAndFlush(dispatching);
+            });
+  }
+
+  private Map<String, Object> parseGatewayDetailObject(String detailJson) {
+    try {
+      @SuppressWarnings("unchecked")
+      Map<String, Object> map = gson.fromJson(detailJson, Map.class);
+      return map;
+    } catch (JsonParseException e) {
+      return null;
+    }
+  }
+
+  private static boolean isSinpeGatewayExplicitRejectionMap(Map<String, Object> detailMap) {
+    if (detailMap == null) {
+      return false;
+    }
+    if (detailMap.containsKey("error") || detailMap.containsKey("disabled")) {
+      return true;
+    }
+    Object successful = detailMap.get("successful");
+    if (successful != null && Boolean.FALSE.equals(Boolean.parseBoolean(successful.toString()))) {
+      return true;
+    }
+    Integer stateCode = extractSinpeStateCode(detailMap);
+    return stateCode != null && stateCode == 128;
+  }
+
+  private static boolean isSinpeGatewayConfirmedSuccess(Map<String, Object> detailMap) {
+    if (detailMap == null || isSinpeGatewayExplicitRejectionMap(detailMap)) {
+      return false;
+    }
+    Object successful = detailMap.get("successful");
+    if (successful != null && Boolean.parseBoolean(successful.toString())) {
+      return true;
+    }
+    Integer stateCode = extractSinpeStateCode(detailMap);
+    return stateCode != null && stateCode == 32;
+  }
+
+  private static Integer extractSinpeStateCode(Map<String, Object> detailMap) {
+    Object rawState =
+        detailMap.containsKey("stateCode") ? detailMap.get("stateCode") : detailMap.get("state");
+    if (rawState == null) {
+      return null;
+    }
+    try {
+      return Double.valueOf(rawState.toString()).intValue();
+    } catch (NumberFormatException ignored) {
+      return null;
+    }
+  }
+
+  private void verifyGatewayDetailMatchesTracking(
+      SelfServiceSinpeTransfer tracking, Map<String, Object> detailMap) {
+    Object rawAmount =
+        detailMap.get("debitedAmount") != null
+            ? detailMap.get("debitedAmount")
+            : detailMap.get("amount");
+    if (rawAmount != null) {
+      try {
+        BigDecimal gatewayAmount = new BigDecimal(rawAmount.toString().trim());
+        if (tracking.getTransferAmount() != null
+            && gatewayAmount.compareTo(tracking.getTransferAmount()) != 0) {
+          throw new GeneralPlatformDomainRuleException(
+              "error.msg.sinpe.reconciliation.mismatch",
+              "Gateway transaction amount does not match the pending SINPE transfer.");
+        }
+      } catch (NumberFormatException e) {
+        throw new GeneralPlatformDomainRuleException(
+            "error.msg.sinpe.reconciliation.mismatch", "Gateway transaction amount is invalid.");
+      }
+    }
+
+    Object rawCurrency =
+        detailMap.get("debitCurrencyCode") != null
+            ? detailMap.get("debitCurrencyCode")
+            : (detailMap.get("currencyCode") != null
+                ? detailMap.get("currencyCode")
+                : detailMap.get("currency"));
+    if (rawCurrency != null
+        && StringUtils.isNotBlank(rawCurrency.toString())
+        && StringUtils.isNotBlank(tracking.getCurrencyCode())
+        && !tracking.getCurrencyCode().equalsIgnoreCase(rawCurrency.toString().trim())) {
+      throw new GeneralPlatformDomainRuleException(
+          "error.msg.sinpe.reconciliation.mismatch",
+          "Gateway transaction currency does not match the pending SINPE transfer.");
+    }
+
+    Object rawDestination = null;
+    for (String key :
+        List.of("destinationPhone", "toPhoneNumber", "phoneNumber", "toAccountNumber")) {
+      if (detailMap.get(key) != null && StringUtils.isNotBlank(detailMap.get(key).toString())) {
+        rawDestination = detailMap.get(key);
+        break;
+      }
+    }
+    if (rawDestination != null && StringUtils.isNotBlank(tracking.getDestinationPhone())) {
+      String gatewayDest = rawDestination.toString().replaceAll("\\s+", "").trim();
+      String expectedDest = tracking.getDestinationPhone().replaceAll("\\s+", "").trim();
+      if (!gatewayDest.equals(expectedDest)) {
+        throw new GeneralPlatformDomainRuleException(
+            "error.msg.sinpe.reconciliation.mismatch",
+            "Gateway destination phone does not match the pending SINPE transfer.");
+      }
+    }
+  }
+
+  private static String resolveSinpeRequestKey(
+      AccountTransferConfirmRequest request, Long approvalId) {
+    if (approvalId != null) {
+      return "APPROVAL:" + approvalId;
+    }
+    if (request != null && StringUtils.isNotBlank(request.getTransferId())) {
+      return "TXN:" + request.getTransferId().trim();
+    }
+    return null;
+  }
+
+  private LocalDateTime currentTenantLocalDateTimeOrNow() {
+    LocalDateTime now = transactionDateUtil.getCurrentTenantLocalDateTime();
+    return now != null ? now : LocalDateTime.now();
+  }
+
+  private static boolean isSinpeGatewayRejectionResponse(String responseBody) {
+    if (responseBody == null) {
+      return false;
+    }
+    return responseBody.contains("\"disabled\"")
+        || responseBody.contains("\"error\"")
+        || responseBody.contains("\"successful\":false")
+        || responseBody.contains("\"successful\": false");
+  }
+
+  private static boolean isSinpeGatewayPendingResponse(Map<String, Object> externalData) {
+    if (externalData == null) {
+      return false;
+    }
+    Integer code = extractSinpeStateCode(externalData);
+    if (code != null && (code == 256 || code == 1)) {
+      return true;
+    }
+    Object status = externalData.get("status");
+    return status != null && "PENDING".equalsIgnoreCase(status.toString());
+  }
+
+  private static String extractSinpeGatewayReference(Map<String, Object> externalData) {
+    if (externalData == null) {
+      return null;
+    }
+    for (String key :
+        List.of("channelRefNumber", "sinpeRefNumber", "operationId", "referenceNumber")) {
+      Object val = externalData.get(key);
+      if (val != null && StringUtils.isNotBlank(val.toString())) {
+        return val.toString().trim();
+      }
+    }
+    return null;
+  }
+
+  private Map<String, Object> buildPendingSinpeResponse(
+      AccountTransferConfirmRequest request, SelfServiceSinpeTransfer tracking) {
+    Map<String, Object> raw = new HashMap<>();
+    raw.put("operationId", tracking.getClientReference());
+    if (StringUtils.isNotBlank(tracking.getGatewayReference())) {
+      raw.put("channelRefNumber", tracking.getGatewayReference());
+    }
+    raw.put("stateCode", 256);
+    raw.put("successful", false);
+    Map<String, Object> homologatedData =
+        homologateResponseData(raw, tracking.getTransferAmount(), "CRC");
+    homologatedData.put("clientReference", tracking.getClientReference());
+    homologatedData.put("uncertainOutcome", true);
+    if (request != null && request.getFeeAmount() != null) {
+      homologatedData.put("commissionAmount", request.getFeeAmount());
+    }
+    Map<String, Object> response = new HashMap<>();
+    response.put("transferType", "SINPE_MOVIL");
+    response.put("status", SelfServiceSinpeTransfer.Status.PENDING_RECONCILIATION.name());
+    response.put("clientReference", tracking.getClientReference());
+    response.put("uncertainOutcome", true);
+    response.put(
+        "message",
+        "The SINPE transfer outcome is pending verification. Do not resubmit until reconciled.");
+    response.put("data", homologatedData);
+    return response;
+  }
+
+  private Map<String, Object> buildCompletedSinpeResponseFromTracking(
+      AccountTransferConfirmRequest request,
+      SelfServiceSinpeTransfer tracking,
+      Map<String, Object> externalData) {
+    Map<String, Object> raw = externalData != null ? new HashMap<>(externalData) : new HashMap<>();
+    if (StringUtils.isNotBlank(tracking.getGatewayReference())) {
+      raw.putIfAbsent("operationId", tracking.getGatewayReference());
+      raw.putIfAbsent("channelRefNumber", tracking.getGatewayReference());
+    } else {
+      raw.putIfAbsent("operationId", tracking.getClientReference());
+    }
+    raw.put("stateCode", 32);
+    raw.put("successful", true);
+    Map<String, Object> homologatedData =
+        homologateResponseData(raw, tracking.getTransferAmount(), "CRC");
+    homologatedData.put("clientReference", tracking.getClientReference());
+    if (request != null && request.getFeeAmount() != null) {
+      homologatedData.put("commissionAmount", request.getFeeAmount());
+    }
+    Map<String, Object> response = new HashMap<>();
+    response.put("transferType", "SINPE_MOVIL");
+    response.put("status", SelfServiceSinpeTransfer.Status.COMPLETED.name());
+    response.put("clientReference", tracking.getClientReference());
+    response.put("data", homologatedData);
+    return response;
+  }
+
+  private Map<String, Object> buildFailedSinpeResponseFromTracking(
+      SelfServiceSinpeTransfer tracking) {
+    Map<String, Object> raw = new HashMap<>();
+    raw.put(
+        "operationId",
+        StringUtils.isNotBlank(tracking.getGatewayReference())
+            ? tracking.getGatewayReference()
+            : tracking.getClientReference());
+    raw.put("stateCode", 128);
+    raw.put("successful", false);
+    Map<String, Object> homologatedData =
+        homologateResponseData(raw, tracking.getTransferAmount(), "CRC");
+    homologatedData.put("clientReference", tracking.getClientReference());
+    Map<String, Object> response = new HashMap<>();
+    response.put("transferType", "SINPE_MOVIL");
+    response.put("status", SelfServiceSinpeTransfer.Status.FAILED.name());
+    response.put("clientReference", tracking.getClientReference());
+    response.put("data", homologatedData);
+    return response;
+  }
+
+  private Object buildReconciledResponseFromTracking(
+      SelfServiceSinpeTransfer tracking, String gatewayResponseJson) {
+    if (tracking.getStatus() == SelfServiceSinpeTransfer.Status.COMPLETED) {
+      Map<String, Object> externalData =
+          StringUtils.isNotBlank(gatewayResponseJson)
+              ? readAcceptedGatewayResponse("SINPE_MOVIL", gatewayResponseJson)
+              : null;
+      return buildCompletedSinpeResponseFromTracking(
+          reconstructConfirmRequest(tracking), tracking, externalData);
+    }
+    if (tracking.getStatus() == SelfServiceSinpeTransfer.Status.FAILED) {
+      return buildFailedSinpeResponseFromTracking(tracking);
+    }
+    return buildPendingSinpeResponse(reconstructConfirmRequest(tracking), tracking);
+  }
+
+  private AccountTransferConfirmRequest reconstructConfirmRequest(
+      SelfServiceSinpeTransfer tracking) {
+    AccountTransferConfirmRequest request = new AccountTransferConfirmRequest();
+    request.setFromAccount(tracking.getFromAccount());
+    request.setFromAccountType(2);
+    request.setToPhoneNumber(tracking.getDestinationPhone());
+    request.setTransferAmount(tracking.getTransferAmount());
+    request.setCurrencyCode(tracking.getCurrencyCode());
+    request.setTransferType("SINPE_MOVIL");
+    request.setTransferMode(tracking.getTransferMode());
+    request.setTransferDescription(tracking.getTransferDescription());
+    request.setFeeAmount(tracking.getClientFeeAmount());
+    return request;
+  }
+
+  private AccountTransferQuoteResponse reconstructConfirmedFee(SelfServiceSinpeTransfer tracking) {
+    if (tracking.getConfirmedConvertedFee() == null) {
+      return null;
+    }
+    return new AccountTransferQuoteResponse(
+        tracking.getConfirmedConvertedFee(),
+        tracking.getTransferAmount().add(tracking.getConfirmedConvertedFee()),
+        "CRC",
+        tracking.getConfirmedConvertedFeeDescription());
   }
 
   // =====================================================================
@@ -1780,10 +2791,9 @@ public class SelfAccountTransferWritePlatformServiceImpl
       contextData.put("externalTransactionId", externalTransactionId);
 
       log.info(
-          "publishFastPaymentTransferEvent contextData -> currencyCode: {}, toClientName: {},"
+          "publishFastPaymentTransferEvent contextData -> currencyCode: {},"
               + " externalTransactionId: {}",
           resolvedCurrencyCode,
-          toClientName,
           externalTransactionId);
 
       applicationEventPublisher.publishEvent(
@@ -1882,10 +2892,8 @@ public class SelfAccountTransferWritePlatformServiceImpl
       contextData.put("externalTransactionId", transferId);
 
       log.info(
-          "publishSinpeTransferEvent contextData -> currencyCode: {}, toClientName: {},"
-              + " externalTransactionId: {}",
+          "publishSinpeTransferEvent contextData -> currencyCode: {}, externalTransactionId: {}",
           currencyCode,
-          toClientName,
           transferId);
 
       applicationEventPublisher.publishEvent(
@@ -1986,10 +2994,8 @@ public class SelfAccountTransferWritePlatformServiceImpl
       contextData.put("externalTransactionId", transferId);
 
       log.info(
-          "publishSinpeTransferEvent contextData -> currencyCode: {}, toClientName: {},"
-              + " externalTransactionId: {}",
+          "publishPinTransferEvent contextData -> currencyCode: {}, externalTransactionId: {}",
           currencyCode,
-          toClientName,
           transferId);
 
       applicationEventPublisher.publishEvent(
@@ -2054,7 +3060,8 @@ public class SelfAccountTransferWritePlatformServiceImpl
 
       resolveClientAndOfficeNames(contextData, params, originalParams);
 
-      log.debug("Publishing transfer notification with contextData: {}", contextData);
+      log.debug(
+          "Publishing transfer notification for transferId: {}", contextData.get("transferId"));
 
       applicationEventPublisher.publishEvent(
           SelfServiceNotificationEvent.withTenantContext(
@@ -2486,10 +3493,8 @@ public class SelfAccountTransferWritePlatformServiceImpl
                   + ").");
         }
 
-        String holderName = String.valueOf(accountData.get("holder"));
         log.info(
-            "PREPARE [PIN / Same Bank]: Account successfully verified. Holder: {}, Bank: {}",
-            holderName,
+            "PREPARE [PIN / Same Bank]: Account successfully verified. Bank: {}",
             accountData.get("entityName"));
 
       } catch (IllegalArgumentException e) {
@@ -2609,6 +3614,13 @@ public class SelfAccountTransferWritePlatformServiceImpl
       AccountTransferConfirmRequest request,
       SavingsAccount sourceSavingsAccount,
       AccountTransferQuoteResponse confirmedFee) {
+    executeFeeTransactionWithResult(request, sourceSavingsAccount, confirmedFee);
+  }
+
+  private FeeCollectionResult executeFeeTransactionWithResult(
+      AccountTransferConfirmRequest request,
+      SavingsAccount sourceSavingsAccount,
+      AccountTransferQuoteResponse confirmedFee) {
     log.info(
         "ACCOUNTING CONFIRM: Delegating fee collection for type={}, currency={}, amount={}",
         request.getTransferType(),
@@ -2640,12 +3652,15 @@ public class SelfAccountTransferWritePlatformServiceImpl
 
       FeeCollectionResult result = feeCollectionService.collectFee(feeReq);
 
-      log.info(
-          "ACCOUNTING CONFIRM: Fee collection result → status={}, txnId={}, fee={} {}",
-          result.getStatus(),
-          result.getTransactionId(),
-          result.getFeeAmount(),
-          result.getCurrency());
+      if (result != null) {
+        log.info(
+            "ACCOUNTING CONFIRM: Fee collection result → status={}, txnId={}, fee={} {}",
+            result.getStatus(),
+            result.getTransactionId(),
+            result.getFeeAmount(),
+            result.getCurrency());
+      }
+      return result;
 
     } catch (Exception e) {
       log.error(
@@ -2659,6 +3674,10 @@ public class SelfAccountTransferWritePlatformServiceImpl
           request.getTransferAmount(),
           request.getFeeAmount() != null ? request.getFeeAmount() : BigDecimal.ZERO,
           "FAILED");
+      return FeeCollectionResult.builder()
+          .successful(false)
+          .status(FeeCollectionResult.Status.FAILED)
+          .build();
     }
   }
 
@@ -2869,9 +3888,9 @@ public class SelfAccountTransferWritePlatformServiceImpl
     } catch (JsonParseException e) {
       log.warn(
           "CONFIRM {}: the gateway accepted the transfer but its answer is not JSON; using the"
-              + " request data. Answer (truncated): {}",
+              + " request data (responseLength={})",
           channel,
-          StringUtils.abbreviate(body, 200));
+          body != null ? body.length() : 0);
       return null;
     }
   }

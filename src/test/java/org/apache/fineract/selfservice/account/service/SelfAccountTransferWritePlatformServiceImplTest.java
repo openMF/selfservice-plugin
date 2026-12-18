@@ -9,6 +9,8 @@ package org.apache.fineract.selfservice.account.service;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -24,6 +26,10 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import jakarta.servlet.http.HttpServletRequest;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -78,11 +84,16 @@ import org.apache.fineract.selfservice.account.data.SinpeTransferRequest;
 import org.apache.fineract.selfservice.account.domain.SelfServiceAccountForFeesRepository;
 import org.apache.fineract.selfservice.account.domain.SelfServiceAccountTransferRepository;
 import org.apache.fineract.selfservice.account.domain.SelfServiceSameBankTransferAuditRepository;
+import org.apache.fineract.selfservice.account.domain.SelfServiceSinpeTransfer;
+import org.apache.fineract.selfservice.account.domain.SelfServiceSinpeTransferRepository;
 import org.apache.fineract.selfservice.account.domain.SelfServiceTransferApproval;
 import org.apache.fineract.selfservice.account.domain.SelfServiceTransferApprovalRepository;
+import org.apache.fineract.selfservice.account.domain.SelfServiceTransferAudit;
 import org.apache.fineract.selfservice.account.domain.SelfServiceTransferAuditRepository;
 import org.apache.fineract.selfservice.account.exception.BeneficiaryTransferLimitExceededException;
 import org.apache.fineract.selfservice.account.exception.DailyTPTTransactionAmountLimitExceededException;
+import org.apache.fineract.selfservice.account.exception.SinpeGatewayRejectedException;
+import org.apache.fineract.selfservice.account.exception.SinpeGatewayUncertainOutcomeException;
 import org.apache.fineract.selfservice.notification.NotificationCooldownCache;
 import org.apache.fineract.selfservice.notification.SelfServiceNotificationEvent;
 import org.apache.fineract.selfservice.notification.util.NotificationDeliveryModeUtil;
@@ -108,6 +119,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
+import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.core.env.Environment;
 import org.springframework.dao.EmptyResultDataAccessException;
@@ -156,6 +168,7 @@ class SelfAccountTransferWritePlatformServiceImplTest {
   @Mock private SavingsAccountTransactionRepository savingsAccountTransactionRepository;
   @Mock private SelfServiceAccountTransferRepository selfServiceAccountTransferRepository;
   @Mock private SelfServiceTransferAuditRepository transferAuditRepository;
+  @Mock private SelfServiceSinpeTransferRepository sinpeTransferRepository;
   @Mock private SelfServiceFeeCollectionService feeCollectionService;
   @Mock private TransactionDateUtil transactionDateUtil;
   @Mock private TransactionDateManagementService transactionDateManagementService;
@@ -198,6 +211,9 @@ class SelfAccountTransferWritePlatformServiceImplTest {
         .thenReturn(TEST_FINERACT_DATE);
     lenient().when(notificationDeliveryModeUtil.determineMode(any(), any())).thenReturn(true);
     lenient().when(transactionTemplate.getTransactionManager()).thenReturn(transactionManager);
+    lenient()
+        .when(sinpeTransferRepository.transitionStatus(any(), any(), any(), any()))
+        .thenReturn(1);
     ThreadLocalContextUtil.setTenant(
         new FineractPlatformTenant(1L, "default", "Default", "UTC", null));
   }
@@ -2666,6 +2682,808 @@ class SelfAccountTransferWritePlatformServiceImplTest {
     assertDoesNotThrow(() -> service.confirmTransfer(request, httpRequest));
 
     verify(savingsAccountTransactionRepository, never()).findById(TRANSFER_DETAILS_ID);
+  }
+
+  // --- Finding 1: Dual approval destination semantics & versioning ---
+
+  @Test
+  void approveTransfer_legacyPendingSinpeWithConflictingDestinations_invalidatesAndRefuses() {
+    approverOtpProtected(true);
+    AccountTransferConfirmRequest legacyReq = confirmRequest("SINPE_MOVIL");
+    legacyReq.setToAccount("77776666");
+    legacyReq.setToPhoneNumber("88887777");
+    SelfServiceTransferApproval legacyApproval =
+        SelfServiceTransferApproval.builder()
+            .id(APPROVAL_ID)
+            .clientId(OWN_CLIENT_ID)
+            .requestedBy(INITIATOR_ID)
+            .status(SelfServiceTransferApproval.Status.PENDING)
+            .transferAmount(BigDecimal.TEN)
+            .currencyCode("CRC")
+            .requestJson(new com.google.gson.Gson().toJson(legacyReq))
+            .destinationVersion(SelfServiceTransferApproval.LEGACY_DESTINATION_VERSION)
+            .createdAt(TEST_NOW)
+            .build();
+    approvalExists(legacyApproval);
+    callerIsActiveSignatory(true);
+    initiatorCanStillTransfer();
+
+    PlatformApiDataValidationException ex =
+        assertThrows(
+            PlatformApiDataValidationException.class,
+            () -> service.approveTransfer(APPROVAL_ID, httpRequest));
+
+    assertTrue(errorCodes(ex).contains("destination.reconfirmation.required"));
+    verify(transferApprovalRepository)
+        .decide(
+            eq(APPROVAL_ID),
+            eq(SelfServiceTransferApproval.Status.PENDING),
+            eq(SelfServiceTransferApproval.Status.INVALIDATED),
+            eq(USER_ID),
+            any());
+    verify(stepUpGuard, never()).requireIfProtected(any(), any(), any());
+    verifyNoInteractions(sinpeExternalApiClient, feeCollectionService);
+  }
+
+  @Test
+  void approveTransfer_invalidatedLegacyApproval_cannotExecuteEvenWithDualApprovalDisabled() {
+    approverOtpProtected(true);
+    tenantDualApproval(List.of("false"));
+    AccountTransferConfirmRequest legacyReq = confirmRequest("SINPE_MOVIL");
+    legacyReq.setToAccount("77776666");
+    legacyReq.setToPhoneNumber("88887777");
+    SelfServiceTransferApproval invalidated =
+        SelfServiceTransferApproval.builder()
+            .id(APPROVAL_ID)
+            .clientId(OWN_CLIENT_ID)
+            .requestedBy(INITIATOR_ID)
+            .status(SelfServiceTransferApproval.Status.INVALIDATED)
+            .transferAmount(BigDecimal.TEN)
+            .currencyCode("CRC")
+            .requestJson(new com.google.gson.Gson().toJson(legacyReq))
+            .destinationVersion(SelfServiceTransferApproval.LEGACY_DESTINATION_VERSION)
+            .createdAt(TEST_NOW)
+            .build();
+    approvalExists(invalidated);
+    callerIsActiveSignatory(true);
+
+    PlatformApiDataValidationException ex =
+        assertThrows(
+            PlatformApiDataValidationException.class,
+            () -> service.approveTransfer(APPROVAL_ID, httpRequest));
+
+    assertTrue(errorCodes(ex).contains("destination.reconfirmation.required"));
+    verifyNoInteractions(stepUpGuard, sinpeExternalApiClient, feeCollectionService);
+    verify(transferApprovalRepository, never()).decide(any(), any(), any(), any(), any());
+  }
+
+  @Test
+  void confirmAndApprove_newSinpeTransfer_persistsVersion2PhoneFirstAndExecutesToPhoneNumber() {
+    validLegacyOtp();
+    approverOtpProtected(true);
+    entitySourceAccount("10.00");
+    when(transferApprovalRepository.saveAndFlush(any()))
+        .thenAnswer(invocation -> invocation.getArgument(0));
+
+    AccountTransferConfirmRequest req = confirmRequest("SINPE_MOVIL");
+    req.setToAccount("77776666");
+    req.setToPhoneNumber("88887777");
+
+    Object holdResult = service.confirmTransfer(req, httpRequest);
+    assertTrue(holdResult.toString().contains("PENDING_APPROVAL"));
+
+    ArgumentCaptor<SelfServiceTransferApproval> heldCaptor =
+        ArgumentCaptor.forClass(SelfServiceTransferApproval.class);
+    verify(transferApprovalRepository).saveAndFlush(heldCaptor.capture());
+    SelfServiceTransferApproval held = heldCaptor.getValue();
+    assertEquals(
+        SelfServiceTransferApproval.PHONE_FIRST_DESTINATION_VERSION, held.getDestinationVersion());
+    assertEquals("88887777", held.getResolvedDestination());
+
+    // Simulate disabling dual approval before execution; v2 approval still executes phone-first
+    tenantDualApproval(List.of("false"));
+    SelfServiceTransferApproval stored =
+        SelfServiceTransferApproval.builder()
+            .id(APPROVAL_ID)
+            .clientId(OWN_CLIENT_ID)
+            .requestedBy(INITIATOR_ID)
+            .status(SelfServiceTransferApproval.Status.PENDING)
+            .transferAmount(BigDecimal.TEN)
+            .currencyCode("CRC")
+            .requestJson(held.getRequestJson())
+            .destinationVersion(held.getDestinationVersion())
+            .resolvedDestination(held.getResolvedDestination())
+            .createdAt(TEST_NOW)
+            .build();
+    approvalExists(stored);
+    callerIsActiveSignatory(true);
+    decisionWins(true);
+    initiatorCanStillTransfer();
+    when(sinpeExternalApiClient.transferToPhone(any()))
+        .thenReturn("{\"operationId\":\"SINPE-V2-OP\",\"debitedAmount\":10,\"currency\":\"CRC\"}");
+
+    service.approveTransfer(APPROVAL_ID, httpRequest);
+
+    ArgumentCaptor<SinpeTransferRequest> sinpeCaptor =
+        ArgumentCaptor.forClass(SinpeTransferRequest.class);
+    verify(sinpeExternalApiClient).transferToPhone(sinpeCaptor.capture());
+    assertEquals("88887777", sinpeCaptor.getValue().getDestinationPhone());
+  }
+
+  @Test
+  void approveTransfer_legacyNonConflictingSinpeApproval_retainsExactDestinationAfterMigration() {
+    approverOtpProtected(true);
+    AccountTransferConfirmRequest legacyReq = confirmRequest("SINPE_MOVIL");
+    legacyReq.setToAccount("77776666");
+    legacyReq.setToPhoneNumber(null);
+    SelfServiceTransferApproval legacyApproval =
+        SelfServiceTransferApproval.builder()
+            .id(APPROVAL_ID)
+            .clientId(OWN_CLIENT_ID)
+            .requestedBy(INITIATOR_ID)
+            .status(SelfServiceTransferApproval.Status.PENDING)
+            .transferAmount(BigDecimal.TEN)
+            .currencyCode("CRC")
+            .requestJson(new com.google.gson.Gson().toJson(legacyReq))
+            .destinationVersion(SelfServiceTransferApproval.LEGACY_DESTINATION_VERSION)
+            .createdAt(TEST_NOW)
+            .build();
+    approvalExists(legacyApproval);
+    callerIsActiveSignatory(true);
+    decisionWins(true);
+    initiatorCanStillTransfer();
+    when(sinpeExternalApiClient.transferToPhone(any()))
+        .thenReturn("{\"operationId\":\"SINPE-LEG-OP\",\"debitedAmount\":10,\"currency\":\"CRC\"}");
+
+    service.approveTransfer(APPROVAL_ID, httpRequest);
+
+    ArgumentCaptor<SinpeTransferRequest> sinpeCaptor =
+        ArgumentCaptor.forClass(SinpeTransferRequest.class);
+    verify(sinpeExternalApiClient).transferToPhone(sinpeCaptor.capture());
+    assertEquals("77776666", sinpeCaptor.getValue().getDestinationPhone());
+  }
+
+  // --- Finding 2: SINPE gateway timeouts, duplicate prevention, and reconciliation ---
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void confirmTransfer_sinpeReadTimeout_preservesPendingWithoutFeeOrNotificationAndConsumesOtp() {
+    SelfServiceRegistration registration = ownSourceWithValidOtp();
+    when(sinpeExternalApiClient.transferToPhone(any()))
+        .thenThrow(
+            new SinpeGatewayUncertainOutcomeException(
+                "transferToPhone", "gateway_read_timeout", null));
+    when(transferAuditRepository.saveAndFlush(any()))
+        .thenAnswer(
+            invocation -> {
+              SelfServiceTransferAudit audit = invocation.getArgument(0);
+              audit.setId(55L);
+              return audit;
+            });
+    when(sinpeTransferRepository.saveAndFlush(any()))
+        .thenAnswer(invocation -> invocation.getArgument(0));
+
+    AccountTransferConfirmRequest request = confirmRequest("SINPE_MOVIL");
+    request.setToAccount(null);
+    request.setToPhoneNumber("88887777");
+    request.setTransferId("REQ-TIMEOUT-1");
+
+    Map<String, Object> result =
+        (Map<String, Object>) service.confirmTransfer(request, httpRequest);
+
+    assertEquals("SINPE_MOVIL", result.get("transferType"));
+    assertEquals("PENDING_RECONCILIATION", result.get("status"));
+    assertEquals(Boolean.TRUE, result.get("uncertainOutcome"));
+    assertNotNull(result.get("clientReference"));
+    Map<String, Object> data = (Map<String, Object>) result.get("data");
+    assertEquals(256, data.get("stateCode"));
+    assertEquals("Pending", data.get("stateDescription"));
+    assertEquals(Boolean.FALSE, data.get("successful"));
+
+    verify(registration).markConsumed();
+    verify(feeCollectionService, never()).collectFee(any());
+    verify(applicationEventPublisher, never()).publishEvent(any());
+
+    ArgumentCaptor<SelfServiceSinpeTransfer> savedCaptor =
+        ArgumentCaptor.forClass(SelfServiceSinpeTransfer.class);
+    verify(sinpeTransferRepository, times(2)).saveAndFlush(savedCaptor.capture());
+    SelfServiceSinpeTransfer saved = savedCaptor.getValue();
+    assertEquals(SelfServiceSinpeTransfer.Status.PENDING_RECONCILIATION, saved.getStatus());
+    assertEquals("TXN:REQ-TIMEOUT-1", saved.getRequestKey());
+    assertFalse(saved.isFeeCollected());
+    assertFalse(saved.isNotificationSent());
+    assertEquals(55L, saved.getTransferAuditId());
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void confirmTransfer_retryingUncertainTransfer_doesNotCreateDuplicateGatewayTransfer() {
+    ownSourceWithValidOtp();
+    SelfServiceSinpeTransfer existingPending =
+        SelfServiceSinpeTransfer.builder()
+            .id(1L)
+            .clientReference("CLIENT-REF-1")
+            .requestKey("TXN:REQ-RETRY-1")
+            .appSelfServiceUserId(USER_ID)
+            .clientId(OWN_CLIENT_ID)
+            .savingsAccountId(SAVINGS_ID)
+            .fromAccount(String.valueOf(SAVINGS_ID))
+            .destinationPhone("88887777")
+            .transferAmount(BigDecimal.TEN)
+            .currencyCode("CRC")
+            .status(SelfServiceSinpeTransfer.Status.PENDING_RECONCILIATION)
+            .build();
+
+    // Case 1: retry with same transferId returns existing pending state without calling gateway
+    when(sinpeTransferRepository.findByRequestKey("TXN:REQ-RETRY-1"))
+        .thenReturn(Optional.of(existingPending));
+    AccountTransferConfirmRequest replayById = confirmRequest("SINPE_MOVIL");
+    replayById.setToAccount(null);
+    replayById.setToPhoneNumber("88887777");
+    replayById.setTransferId("REQ-RETRY-1");
+
+    Map<String, Object> replayResult =
+        (Map<String, Object>) service.confirmTransfer(replayById, httpRequest);
+    assertEquals("PENDING_RECONCILIATION", replayResult.get("status"));
+    assertEquals("CLIENT-REF-1", replayResult.get("clientReference"));
+    verifyNoInteractions(sinpeExternalApiClient, feeCollectionService, applicationEventPublisher);
+
+    // Case 2: fresh request without transferId while pending reconciliation blocks duplicate
+    when(sinpeTransferRepository
+            .findFirstByClientIdAndFromAccountAndDestinationPhoneAndTransferAmountAndStatusInOrderByIdDesc(
+                eq(OWN_CLIENT_ID),
+                eq(String.valueOf(SAVINGS_ID)),
+                eq("88887777"),
+                eq(BigDecimal.TEN),
+                any()))
+        .thenReturn(Optional.of(existingPending));
+    AccountTransferConfirmRequest freshDuplicate = confirmRequest("SINPE_MOVIL");
+    freshDuplicate.setToAccount(null);
+    freshDuplicate.setToPhoneNumber("88887777");
+    freshDuplicate.setTransferId(null);
+
+    GeneralPlatformDomainRuleException blocked =
+        assertThrows(
+            GeneralPlatformDomainRuleException.class,
+            () -> service.confirmTransfer(freshDuplicate, httpRequest));
+    assertEquals(
+        "error.msg.sinpe.transfer.pending.reconciliation", blocked.getGlobalisationMessageCode());
+    verifyNoInteractions(sinpeExternalApiClient);
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void reconcileSinpeTransfer_whenGatewayConfirmsSuccess_updatesFeeNotificationAuditAndStatus() {
+    SavingsAccount ownSavings = savingsAccount(SAVINGS_ID, ownClient, new BigDecimal("100.00"));
+    when(savingsAccountRepositoryWrapper.findOneWithNotFoundDetection(SAVINGS_ID))
+        .thenReturn(ownSavings);
+    when(appSelfServiceUserRepository.findById(USER_ID)).thenReturn(Optional.of(user));
+    when(feeCollectionService.collectFee(any()))
+        .thenReturn(
+            FeeCollectionResult.builder()
+                .successful(true)
+                .status(FeeCollectionResult.Status.COMPLETED)
+                .transactionId(888L)
+                .feeAmount(new BigDecimal("700.00"))
+                .currency("CRC")
+                .build());
+    SelfServiceTransferAudit pendingAudit =
+        SelfServiceTransferAudit.builder()
+            .id(55L)
+            .clientId(OWN_CLIENT_ID)
+            .transferType("SINPE_MOVIL")
+            .currencyCode("CRC")
+            .transferAmount(BigDecimal.TEN)
+            .status("PENDING_RECONCILIATION")
+            .build();
+    when(transferAuditRepository.findById(55L)).thenReturn(Optional.of(pendingAudit));
+
+    SelfServiceSinpeTransfer pending =
+        SelfServiceSinpeTransfer.builder()
+            .id(10L)
+            .clientReference("CLIENT-REF-REC-1")
+            .appSelfServiceUserId(USER_ID)
+            .clientId(OWN_CLIENT_ID)
+            .savingsAccountId(SAVINGS_ID)
+            .fromAccount(String.valueOf(SAVINGS_ID))
+            .destinationPhone("88887777")
+            .transferAmount(BigDecimal.TEN)
+            .currencyCode("CRC")
+            .status(SelfServiceSinpeTransfer.Status.PENDING_RECONCILIATION)
+            .feeCollected(false)
+            .notificationSent(false)
+            .transferAuditId(55L)
+            .createdAt(TEST_NOW)
+            .updatedAt(TEST_NOW)
+            .build();
+    when(sinpeTransferRepository.findByClientReference("CLIENT-REF-REC-1"))
+        .thenReturn(Optional.of(pending));
+    when(sinpeExternalApiClient.getTransactionDetail("SINPE-REF-100"))
+        .thenReturn(
+            "{\"successful\":true,\"stateCode\":32,\"channelRefNumber\":\"SINPE-REF-100\"}");
+    when(sinpeExternalApiClient.getPhoneInfo("88887777"))
+        .thenReturn("{\"holder\":\"Maria Perez\"}");
+
+    Map<String, Object> result =
+        (Map<String, Object>) service.reconcileSinpeTransfer("CLIENT-REF-REC-1", "SINPE-REF-100");
+
+    assertEquals("COMPLETED", result.get("status"));
+    assertEquals(SelfServiceSinpeTransfer.Status.COMPLETED, pending.getStatus());
+    assertEquals("SINPE-REF-100", pending.getGatewayReference());
+    assertTrue(pending.isFeeCollected());
+    assertEquals(888L, pending.getFeeTransactionId());
+    assertTrue(pending.isNotificationSent());
+    verify(feeCollectionService).collectFee(any());
+    verify(transferAuditRepository).delete(pendingAudit);
+    verify(applicationEventPublisher).publishEvent(any(SelfServiceNotificationEvent.class));
+
+    // Reconciling again is idempotent: no duplicate fee or notification
+    service.reconcileSinpeTransfer("CLIENT-REF-REC-1", "SINPE-REF-100");
+    verify(feeCollectionService, times(1)).collectFee(any());
+    verify(applicationEventPublisher, times(1))
+        .publishEvent(any(SelfServiceNotificationEvent.class));
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void reconcileSinpeTransfer_whenGatewayConfirmsRejection_marksFailedWithoutFeeOrNotification() {
+    SelfServiceTransferAudit pendingAudit =
+        SelfServiceTransferAudit.builder()
+            .id(56L)
+            .clientId(OWN_CLIENT_ID)
+            .transferType("SINPE_MOVIL")
+            .currencyCode("CRC")
+            .transferAmount(BigDecimal.TEN)
+            .status("PENDING_RECONCILIATION")
+            .build();
+    when(transferAuditRepository.findById(56L)).thenReturn(Optional.of(pendingAudit));
+    SelfServiceSinpeTransfer pending =
+        SelfServiceSinpeTransfer.builder()
+            .id(11L)
+            .clientReference("CLIENT-REF-REC-2")
+            .approvalId(APPROVAL_ID)
+            .appSelfServiceUserId(USER_ID)
+            .clientId(OWN_CLIENT_ID)
+            .savingsAccountId(SAVINGS_ID)
+            .fromAccount(String.valueOf(SAVINGS_ID))
+            .destinationPhone("88887777")
+            .transferAmount(BigDecimal.TEN)
+            .currencyCode("CRC")
+            .status(SelfServiceSinpeTransfer.Status.PENDING_RECONCILIATION)
+            .transferAuditId(56L)
+            .createdAt(TEST_NOW)
+            .updatedAt(TEST_NOW)
+            .build();
+    when(sinpeTransferRepository.findByClientReference("CLIENT-REF-REC-2"))
+        .thenReturn(Optional.of(pending));
+    when(sinpeExternalApiClient.getTransactionDetail("SINPE-REF-ERR"))
+        .thenReturn("{\"successful\":false,\"error\":\"Rejected\"}");
+
+    Map<String, Object> result =
+        (Map<String, Object>) service.reconcileSinpeTransfer("CLIENT-REF-REC-2", "SINPE-REF-ERR");
+
+    assertEquals("FAILED", result.get("status"));
+    assertEquals(SelfServiceSinpeTransfer.Status.FAILED, pending.getStatus());
+    assertEquals("FAILED", pendingAudit.getStatus());
+    verify(transferApprovalRepository)
+        .decide(
+            eq(APPROVAL_ID),
+            eq(SelfServiceTransferApproval.Status.APPROVED),
+            eq(SelfServiceTransferApproval.Status.FAILED),
+            eq(USER_ID),
+            any());
+    verifyNoInteractions(feeCollectionService, applicationEventPublisher);
+  }
+
+  @Test
+  void confirmTransfer_sinpeDefinitiveGatewayRejection_marksFailedAndClearsRequestKeyWithoutFee() {
+    ownSourceWithValidOtp();
+    when(sinpeTransferRepository.saveAndFlush(any()))
+        .thenAnswer(invocation -> invocation.getArgument(0));
+    when(sinpeExternalApiClient.transferToPhone(any()))
+        .thenThrow(
+            new SinpeGatewayRejectedException("transferToPhone", "gateway_client_error", 400));
+
+    AccountTransferConfirmRequest request = confirmRequest("SINPE_MOVIL");
+    request.setToAccount(null);
+    request.setToPhoneNumber("88887777");
+    request.setTransferId("REQ-REJ-1");
+
+    assertThrows(
+        SinpeGatewayRejectedException.class, () -> service.confirmTransfer(request, httpRequest));
+
+    ArgumentCaptor<SelfServiceSinpeTransfer> savedCaptor =
+        ArgumentCaptor.forClass(SelfServiceSinpeTransfer.class);
+    verify(sinpeTransferRepository, times(2)).saveAndFlush(savedCaptor.capture());
+    SelfServiceSinpeTransfer finalSaved = savedCaptor.getValue();
+    assertEquals(SelfServiceSinpeTransfer.Status.FAILED, finalSaved.getStatus());
+    assertNull(finalSaved.getRequestKey());
+    assertEquals("gateway_client_error", finalSaved.getErrorReason());
+    verifyNoInteractions(feeCollectionService, applicationEventPublisher);
+  }
+
+  @Test
+  void confirmTransfer_whenSinpeTransferIsInDispatchingState_blocksDuplicateRetry() {
+    ownSourceWithValidOtp();
+    SelfServiceSinpeTransfer inFlight =
+        SelfServiceSinpeTransfer.builder()
+            .id(12L)
+            .clientReference("CLIENT-REF-INFLIGHT")
+            .appSelfServiceUserId(USER_ID)
+            .clientId(OWN_CLIENT_ID)
+            .savingsAccountId(SAVINGS_ID)
+            .fromAccount(String.valueOf(SAVINGS_ID))
+            .destinationPhone("88887777")
+            .transferAmount(BigDecimal.TEN)
+            .currencyCode("CRC")
+            .status(SelfServiceSinpeTransfer.Status.DISPATCHING)
+            .build();
+    when(sinpeTransferRepository
+            .findFirstByClientIdAndFromAccountAndDestinationPhoneAndTransferAmountAndStatusInOrderByIdDesc(
+                eq(OWN_CLIENT_ID),
+                eq(String.valueOf(SAVINGS_ID)),
+                eq("88887777"),
+                eq(BigDecimal.TEN),
+                any()))
+        .thenReturn(Optional.of(inFlight));
+
+    AccountTransferConfirmRequest duplicateReq = confirmRequest("SINPE_MOVIL");
+    duplicateReq.setToAccount(null);
+    duplicateReq.setToPhoneNumber("88887777");
+    duplicateReq.setTransferId(null);
+
+    GeneralPlatformDomainRuleException ex =
+        assertThrows(
+            GeneralPlatformDomainRuleException.class,
+            () -> service.confirmTransfer(duplicateReq, httpRequest));
+    assertEquals(
+        "error.msg.sinpe.transfer.pending.reconciliation", ex.getGlobalisationMessageCode());
+    verifyNoInteractions(sinpeExternalApiClient, feeCollectionService);
+  }
+
+  @Test
+  void reconcileSinpeTransfer_whenAlreadyBeingReconciled_throwsInProgressError() {
+    SelfServiceSinpeTransfer pending =
+        SelfServiceSinpeTransfer.builder()
+            .id(20L)
+            .clientReference("CLIENT-REF-RACE")
+            .appSelfServiceUserId(USER_ID)
+            .clientId(OWN_CLIENT_ID)
+            .savingsAccountId(SAVINGS_ID)
+            .fromAccount(String.valueOf(SAVINGS_ID))
+            .destinationPhone("88887777")
+            .transferAmount(BigDecimal.TEN)
+            .currencyCode("CRC")
+            .status(SelfServiceSinpeTransfer.Status.PENDING_RECONCILIATION)
+            .createdAt(TEST_NOW)
+            .updatedAt(TEST_NOW)
+            .build();
+    when(sinpeTransferRepository.findByClientReference("CLIENT-REF-RACE"))
+        .thenReturn(Optional.of(pending));
+    when(sinpeTransferRepository.transitionStatus(any(), any(), any(), any())).thenReturn(0);
+
+    GeneralPlatformDomainRuleException ex =
+        assertThrows(
+            GeneralPlatformDomainRuleException.class,
+            () -> service.reconcileSinpeTransfer("CLIENT-REF-RACE", "SINPE-REF-RACE"));
+    assertEquals("error.msg.sinpe.reconciliation.in.progress", ex.getGlobalisationMessageCode());
+    verifyNoInteractions(sinpeExternalApiClient, feeCollectionService);
+  }
+
+  @Test
+  void reconcileSinpeTransfer_whenGatewayDetailUnconfirmed_releasesClaimAndRejectsCompletion() {
+    SelfServiceSinpeTransfer pending =
+        SelfServiceSinpeTransfer.builder()
+            .id(21L)
+            .clientReference("CLIENT-REF-UNCONFIRMED")
+            .appSelfServiceUserId(USER_ID)
+            .clientId(OWN_CLIENT_ID)
+            .savingsAccountId(SAVINGS_ID)
+            .fromAccount(String.valueOf(SAVINGS_ID))
+            .destinationPhone("88887777")
+            .transferAmount(BigDecimal.TEN)
+            .currencyCode("CRC")
+            .status(SelfServiceSinpeTransfer.Status.PENDING_RECONCILIATION)
+            .createdAt(TEST_NOW)
+            .updatedAt(TEST_NOW)
+            .build();
+    when(sinpeTransferRepository.findByClientReference("CLIENT-REF-UNCONFIRMED"))
+        .thenReturn(Optional.of(pending));
+    when(sinpeExternalApiClient.getTransactionDetail("SINPE-REF-AMB"))
+        .thenReturn("{\"message\":\"lookup recorded\"}");
+
+    GeneralPlatformDomainRuleException ex =
+        assertThrows(
+            GeneralPlatformDomainRuleException.class,
+            () -> service.reconcileSinpeTransfer("CLIENT-REF-UNCONFIRMED", "SINPE-REF-AMB"));
+    assertEquals("error.msg.sinpe.reconciliation.unconfirmed", ex.getGlobalisationMessageCode());
+    assertEquals(SelfServiceSinpeTransfer.Status.PENDING_RECONCILIATION, pending.getStatus());
+    verifyNoInteractions(feeCollectionService, applicationEventPublisher);
+  }
+
+  @Test
+  void reconcileSinpeTransfer_whenGatewayAmountMismatches_releasesClaimAndRejects() {
+    SelfServiceSinpeTransfer pending =
+        SelfServiceSinpeTransfer.builder()
+            .id(22L)
+            .clientReference("CLIENT-REF-MISMATCH")
+            .appSelfServiceUserId(USER_ID)
+            .clientId(OWN_CLIENT_ID)
+            .savingsAccountId(SAVINGS_ID)
+            .fromAccount(String.valueOf(SAVINGS_ID))
+            .destinationPhone("88887777")
+            .transferAmount(BigDecimal.TEN)
+            .currencyCode("CRC")
+            .status(SelfServiceSinpeTransfer.Status.PENDING_RECONCILIATION)
+            .createdAt(TEST_NOW)
+            .updatedAt(TEST_NOW)
+            .build();
+    when(sinpeTransferRepository.findByClientReference("CLIENT-REF-MISMATCH"))
+        .thenReturn(Optional.of(pending));
+    when(sinpeExternalApiClient.getTransactionDetail("SINPE-REF-MISMATCH"))
+        .thenReturn(
+            "{\"successful\":true,\"stateCode\":32,\"amount\":999,\"currency\":\"CRC\","
+                + "\"phoneNumber\":\"88887777\"}");
+
+    GeneralPlatformDomainRuleException ex =
+        assertThrows(
+            GeneralPlatformDomainRuleException.class,
+            () -> service.reconcileSinpeTransfer("CLIENT-REF-MISMATCH", "SINPE-REF-MISMATCH"));
+    assertEquals("error.msg.sinpe.reconciliation.mismatch", ex.getGlobalisationMessageCode());
+    assertEquals(SelfServiceSinpeTransfer.Status.PENDING_RECONCILIATION, pending.getStatus());
+    verifyNoInteractions(feeCollectionService, applicationEventPublisher);
+  }
+
+  @Test
+  void reconcileSinpeTransfer_whenGatewayRefLinkedToOtherTransfer_rejectsDuplicateReference() {
+    SelfServiceSinpeTransfer pending =
+        SelfServiceSinpeTransfer.builder()
+            .id(23L)
+            .clientReference("CLIENT-REF-DUP1")
+            .appSelfServiceUserId(USER_ID)
+            .clientId(OWN_CLIENT_ID)
+            .savingsAccountId(SAVINGS_ID)
+            .fromAccount(String.valueOf(SAVINGS_ID))
+            .destinationPhone("88887777")
+            .transferAmount(BigDecimal.TEN)
+            .currencyCode("CRC")
+            .status(SelfServiceSinpeTransfer.Status.PENDING_RECONCILIATION)
+            .createdAt(TEST_NOW)
+            .updatedAt(TEST_NOW)
+            .build();
+    SelfServiceSinpeTransfer other =
+        SelfServiceSinpeTransfer.builder()
+            .id(24L)
+            .clientReference("CLIENT-REF-OTHER")
+            .gatewayReference("SINPE-REF-TAKEN")
+            .build();
+    when(sinpeTransferRepository.findByClientReference("CLIENT-REF-DUP1"))
+        .thenReturn(Optional.of(pending));
+    when(sinpeTransferRepository.findByGatewayReference("SINPE-REF-TAKEN"))
+        .thenReturn(Optional.of(other));
+
+    GeneralPlatformDomainRuleException ex =
+        assertThrows(
+            GeneralPlatformDomainRuleException.class,
+            () -> service.reconcileSinpeTransfer("CLIENT-REF-DUP1", "SINPE-REF-TAKEN"));
+    assertEquals(
+        "error.msg.sinpe.reconciliation.duplicate.gateway.reference",
+        ex.getGlobalisationMessageCode());
+    assertEquals(SelfServiceSinpeTransfer.Status.PENDING_RECONCILIATION, pending.getStatus());
+    verifyNoInteractions(sinpeExternalApiClient, feeCollectionService);
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void reconcileSinpeTransfer_whenNotificationFailsAfterFeeCollected_retriesWithoutDuplicateFee() {
+    SavingsAccount ownSavings = savingsAccount(SAVINGS_ID, ownClient, new BigDecimal("100.00"));
+    when(savingsAccountRepositoryWrapper.findOneWithNotFoundDetection(SAVINGS_ID))
+        .thenReturn(ownSavings);
+    when(appSelfServiceUserRepository.findById(USER_ID)).thenReturn(Optional.of(user));
+    when(feeCollectionService.collectFee(any()))
+        .thenReturn(
+            FeeCollectionResult.builder()
+                .successful(true)
+                .status(FeeCollectionResult.Status.COMPLETED)
+                .transactionId(889L)
+                .feeAmount(new BigDecimal("700.00"))
+                .currency("CRC")
+                .build());
+    SelfServiceSinpeTransfer pending =
+        SelfServiceSinpeTransfer.builder()
+            .id(25L)
+            .clientReference("CLIENT-REF-RETRY-FEE")
+            .appSelfServiceUserId(USER_ID)
+            .clientId(OWN_CLIENT_ID)
+            .savingsAccountId(SAVINGS_ID)
+            .fromAccount(String.valueOf(SAVINGS_ID))
+            .destinationPhone("88887777")
+            .transferAmount(BigDecimal.TEN)
+            .currencyCode("CRC")
+            .status(SelfServiceSinpeTransfer.Status.PENDING_RECONCILIATION)
+            .feeCollected(false)
+            .notificationSent(false)
+            .createdAt(TEST_NOW)
+            .updatedAt(TEST_NOW)
+            .build();
+    when(sinpeTransferRepository.findByClientReference("CLIENT-REF-RETRY-FEE"))
+        .thenReturn(Optional.of(pending));
+    when(sinpeExternalApiClient.getTransactionDetail("SINPE-REF-RETRY-FEE"))
+        .thenReturn("{\"successful\":true,\"stateCode\":32}");
+    java.util.concurrent.atomic.AtomicBoolean failFinalSaveOnce =
+        new java.util.concurrent.atomic.AtomicBoolean(true);
+    when(sinpeTransferRepository.saveAndFlush(any()))
+        .thenAnswer(
+            invocation -> {
+              SelfServiceSinpeTransfer arg = invocation.getArgument(0);
+              if (arg.getStatus() == SelfServiceSinpeTransfer.Status.COMPLETED
+                  && failFinalSaveOnce.compareAndSet(true, false)) {
+                arg.setStatus(SelfServiceSinpeTransfer.Status.RECONCILING);
+                throw new RuntimeException("Transient DB error saving COMPLETED");
+              }
+              return arg;
+            });
+
+    assertThrows(
+        RuntimeException.class,
+        () -> service.reconcileSinpeTransfer("CLIENT-REF-RETRY-FEE", "SINPE-REF-RETRY-FEE"));
+    assertTrue(pending.isFeeCollected());
+    assertEquals(889L, pending.getFeeTransactionId());
+    assertTrue(pending.isNotificationSent());
+    assertEquals(SelfServiceSinpeTransfer.Status.PENDING_RECONCILIATION, pending.getStatus());
+
+    Map<String, Object> retryResult =
+        (Map<String, Object>)
+            service.reconcileSinpeTransfer("CLIENT-REF-RETRY-FEE", "SINPE-REF-RETRY-FEE");
+    assertEquals("COMPLETED", retryResult.get("status"));
+    verify(feeCollectionService, times(1)).collectFee(any());
+    verify(applicationEventPublisher, times(1))
+        .publishEvent(any(SelfServiceNotificationEvent.class));
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void reconcileSinpeTransferOutcome_validatesGatewayRefAndNotesAndCompletesWhenConfirmed() {
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            service.reconcileSinpeTransferOutcome(
+                "CLIENT-REF-STAFF", true, " ", null, 77L, "Confirmed on bank portal"));
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            service.reconcileSinpeTransferOutcome(
+                "CLIENT-REF-STAFF", true, "GW-STAFF-1", null, 77L, " "));
+
+    SavingsAccount ownSavings = savingsAccount(SAVINGS_ID, ownClient, new BigDecimal("100.00"));
+    when(savingsAccountRepositoryWrapper.findOneWithNotFoundDetection(SAVINGS_ID))
+        .thenReturn(ownSavings);
+    when(appSelfServiceUserRepository.findById(USER_ID)).thenReturn(Optional.of(user));
+    SelfServiceSinpeTransfer pending =
+        SelfServiceSinpeTransfer.builder()
+            .id(26L)
+            .clientReference("CLIENT-REF-STAFF")
+            .appSelfServiceUserId(USER_ID)
+            .clientId(OWN_CLIENT_ID)
+            .savingsAccountId(SAVINGS_ID)
+            .fromAccount(String.valueOf(SAVINGS_ID))
+            .destinationPhone("88887777")
+            .transferAmount(BigDecimal.TEN)
+            .currencyCode("CRC")
+            .status(SelfServiceSinpeTransfer.Status.PENDING_RECONCILIATION)
+            .createdAt(TEST_NOW)
+            .updatedAt(TEST_NOW)
+            .build();
+    when(sinpeTransferRepository.findByClientReference("CLIENT-REF-STAFF"))
+        .thenReturn(Optional.of(pending));
+
+    Map<String, Object> result =
+        (Map<String, Object>)
+            service.reconcileSinpeTransferOutcome(
+                "CLIENT-REF-STAFF", true, "GW-STAFF-1", null, 77L, "Verified in bank settlement");
+
+    assertEquals("COMPLETED", result.get("status"));
+    assertEquals("GW-STAFF-1", pending.getGatewayReference());
+    assertEquals(77L, pending.getReconciledBy());
+    assertEquals("Verified in bank settlement", pending.getReconciliationNotes());
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void retrievePendingSinpeTransfersForReconciliation_returnsPendingWithLedgerCandidates() {
+    SelfServiceSinpeTransfer pending =
+        SelfServiceSinpeTransfer.builder()
+            .id(27L)
+            .clientReference("CLIENT-REF-LIST")
+            .appSelfServiceUserId(USER_ID)
+            .clientId(OWN_CLIENT_ID)
+            .savingsAccountId(SAVINGS_ID)
+            .fromAccount(String.valueOf(SAVINGS_ID))
+            .destinationPhone("88887777")
+            .transferAmount(BigDecimal.TEN)
+            .currencyCode("CRC")
+            .status(SelfServiceSinpeTransfer.Status.PENDING_RECONCILIATION)
+            .errorReason("gateway_read_timeout")
+            .createdAt(TEST_NOW)
+            .updatedAt(TEST_NOW)
+            .build();
+    when(sinpeTransferRepository.findByStatusInOrderByIdAsc(any())).thenReturn(List.of(pending));
+    when(jdbcTemplate.query(
+            any(String.class),
+            any(org.springframework.jdbc.core.RowMapper.class),
+            any(),
+            any(),
+            any(),
+            any()))
+        .thenReturn(List.of(Map.of("transactionId", 501L, "receiptNumber", "GW-CAND-501")));
+
+    List<Map<String, Object>> pendingList =
+        service.retrievePendingSinpeTransfersForReconciliation();
+
+    assertEquals(1, pendingList.size());
+    assertEquals("CLIENT-REF-LIST", pendingList.get(0).get("clientReference"));
+    List<Map<String, Object>> candidates =
+        (List<Map<String, Object>>) pendingList.get(0).get("candidateLedgerReferences");
+    assertEquals(1, candidates.size());
+    assertEquals("GW-CAND-501", candidates.get(0).get("receiptNumber"));
+  }
+
+  // --- Finding 4: Remove recipient name from success logs ---
+
+  @Test
+  void confirmTransfer_successLogs_doNotContainRecipientName() {
+    Logger logger =
+        (Logger) LoggerFactory.getLogger(SelfAccountTransferWritePlatformServiceImpl.class);
+    Level originalLevel = logger.getLevel();
+    logger.setLevel(Level.DEBUG);
+    ListAppender<ILoggingEvent> logAppender = new ListAppender<>();
+    logAppender.start();
+    logger.addAppender(logAppender);
+
+    try {
+      String sinpeRecipient = "Secret SINPE Recipient";
+      String pinRecipient = "Secret PIN Recipient";
+
+      ownSourceWithValidOtp();
+      when(sinpeExternalApiClient.transferToPhone(any()))
+          .thenReturn(
+              "{\"operationId\":\"SINPE-LOG-1\",\"debitedAmount\":10,\"currency\":\"CRC\"}");
+      when(sinpeExternalApiClient.getPhoneInfo("88887777"))
+          .thenReturn("{\"holder\":\"" + sinpeRecipient + "\"}");
+      AccountTransferConfirmRequest sinpeReq = confirmRequest("SINPE_MOVIL");
+      sinpeReq.setToAccount(null);
+      sinpeReq.setToPhoneNumber("88887777");
+      service.confirmTransfer(sinpeReq, httpRequest);
+
+      when(pinExternalTransferService.getAccountInfo("DEST-IBAN"))
+          .thenReturn(
+              "{\"holder\":\""
+                  + pinRecipient
+                  + "\",\"holderId\":\"1\",\"holderIdType\":1,\"currencyCode\":\"CRC\"}");
+      when(pinExternalTransferService.executePinTransfer(any()))
+          .thenReturn(
+              "{\"operationId\":\"PIN-LOG-1\",\"amount\":10,\"currency\":\"CRC\",\"stateCode\":32}");
+      service.confirmTransfer(confirmRequest("PIN"), httpRequest);
+
+      List<String> messages =
+          logAppender.list.stream().map(ILoggingEvent::getFormattedMessage).toList();
+      assertFalse(
+          messages.stream().anyMatch(m -> m.contains(sinpeRecipient)),
+          "SINPE recipient name must not be logged");
+      assertFalse(
+          messages.stream().anyMatch(m -> m.contains(pinRecipient)),
+          "PIN recipient name must not be logged");
+      assertTrue(
+          messages.stream().anyMatch(m -> m.contains("SINPE-LOG-1")),
+          "Operational transaction ID should still be logged");
+      assertTrue(
+          messages.stream().anyMatch(m -> m.contains("PIN-LOG-1")),
+          "Operational PIN transaction ID should still be logged");
+    } finally {
+      logger.detachAppender(logAppender);
+      logger.setLevel(originalLevel);
+      logAppender.stop();
+    }
   }
 
   private static String errorCodes(PlatformApiDataValidationException ex) {

@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Copyright since 2026 Mifos Initiative
+    This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+    If a copy of the MPL was not distributed with this file, You can obtain one at
+    http://mozilla.org/MPL/2.0/.
+-->
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+
+    <changeSet author="fineract" id="ss-0096-1">
+        <preConditions onFail="MARK_RAN">
+            <not>
+                <tableExists tableName="m_selfservice_sinpe_transfer"/>
+            </not>
+        </preConditions>
+        <comment>Track SINPE Móvil transfers for duplicate prevention and timeout reconciliation.</comment>
+        <createTable tableName="m_selfservice_sinpe_transfer">
+            <column autoIncrement="true" name="id" type="BIGINT">
+                <constraints nullable="false" primaryKey="true"/>
+            </column>
+            <column name="client_reference" type="VARCHAR(64)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="request_key" type="VARCHAR(128)"/>
+            <column name="approval_id" type="BIGINT"/>
+            <column name="app_selfservice_user_id" type="BIGINT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="client_id" type="BIGINT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="savings_account_id" type="BIGINT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="from_account" type="VARCHAR(100)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="destination_phone" type="VARCHAR(30)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="transfer_amount" type="DECIMAL(19,6)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="currency_code" type="VARCHAR(10)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="transfer_mode" type="VARCHAR(30)"/>
+            <column name="transfer_description" type="VARCHAR(255)"/>
+            <column name="client_fee_amount" type="DECIMAL(19,6)"/>
+            <column name="confirmed_converted_fee" type="DECIMAL(19,6)"/>
+            <column name="confirmed_converted_fee_description" type="VARCHAR(255)"/>
+            <column name="status" type="VARCHAR(32)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="gateway_reference" type="VARCHAR(100)"/>
+            <column name="fee_collected" type="BOOLEAN" defaultValueBoolean="false">
+                <constraints nullable="false"/>
+            </column>
+            <column name="fee_transaction_id" type="BIGINT"/>
+            <column name="notification_sent" type="BOOLEAN" defaultValueBoolean="false">
+                <constraints nullable="false"/>
+            </column>
+            <column name="transfer_audit_id" type="BIGINT"/>
+            <column name="error_reason" type="VARCHAR(100)"/>
+            <column name="reconciled_by" type="BIGINT"/>
+            <column name="reconciliation_notes" type="VARCHAR(255)"/>
+            <column name="created_at" type="TIMESTAMP">
+                <constraints nullable="false"/>
+            </column>
+            <column name="updated_at" type="TIMESTAMP">
+                <constraints nullable="false"/>
+            </column>
+            <column name="reconciled_at" type="TIMESTAMP"/>
+        </createTable>
+        <addUniqueConstraint tableName="m_selfservice_sinpe_transfer"
+                             columnNames="client_reference"
+                             constraintName="uq_ss_sinpe_transfer_client_ref"/>
+        <addUniqueConstraint tableName="m_selfservice_sinpe_transfer"
+                             columnNames="request_key"
+                             constraintName="uq_ss_sinpe_transfer_request_key"/>
+        <addUniqueConstraint tableName="m_selfservice_sinpe_transfer"
+                             columnNames="gateway_reference"
+                             constraintName="uq_ss_sinpe_transfer_gateway_ref"/>
+        <createIndex tableName="m_selfservice_sinpe_transfer" indexName="idx_ss_sinpe_transfer_pending_lookup">
+            <column name="client_id"/>
+            <column name="from_account"/>
+            <column name="destination_phone"/>
+            <column name="status"/>
+        </createIndex>
+    </changeSet>
+
+</databaseChangeLog>

@@ -7,6 +7,8 @@
 package org.apache.fineract.selfservice.account.service;
 
 import jakarta.servlet.http.HttpServletRequest;
+import java.util.List;
+import java.util.Map;
 import org.apache.fineract.infrastructure.core.data.CommandProcessingResult;
 import org.apache.fineract.selfservice.account.data.AccountTransferConfirmRequest;
 import org.apache.fineract.selfservice.account.data.AccountTransferPrepareRequest;
@@ -37,4 +39,39 @@ public interface SelfAccountTransferWritePlatformService {
 
   CommandProcessingResult createTransfer(
       String type, String apiRequestBodyAsJson, HttpServletRequest httpRequest);
+
+  /** Lists unresolved SINPE Móvil transfers requiring reconciliation along with ledger hints. */
+  List<Map<String, Object>> retrievePendingSinpeTransfersForReconciliation();
+
+  /**
+   * Reconciles an uncertain SINPE Móvil transfer by querying the gateway with its receipt/reference
+   * number and validating that the gateway details match the pending transfer.
+   */
+  Object reconcileSinpeTransfer(String clientReference, String gatewayReferenceNumber);
+
+  /**
+   * Reconciles an uncertain SINPE Móvil transfer by querying the gateway with its receipt/reference
+   * number, recording the reconciling staff user and audit notes.
+   */
+  Object reconcileSinpeTransfer(
+      String clientReference, String gatewayReferenceNumber, Long reconciledBy, String notes);
+
+  /** Reconciles an uncertain SINPE Móvil transfer from a confirmed gateway outcome. */
+  Object reconcileSinpeTransferOutcome(
+      String clientReference,
+      boolean gatewaySucceeded,
+      String gatewayReferenceNumber,
+      String gatewayResponseJson);
+
+  /**
+   * Reconciles an uncertain SINPE Móvil transfer from an explicit staff-confirmed outcome with
+   * audit metadata.
+   */
+  Object reconcileSinpeTransferOutcome(
+      String clientReference,
+      boolean gatewaySucceeded,
+      String gatewayReferenceNumber,
+      String gatewayResponseJson,
+      Long reconciledBy,
+      String notes);
 }

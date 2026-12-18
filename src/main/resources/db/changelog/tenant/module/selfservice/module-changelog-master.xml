@@ -110,4 +110,8 @@
 
   <include file="parts/093-add-unique-username.xml" relativeToChangelogFile="true"/>
   <include file="parts/094-grant-selfservice-kyc-document-permissions.xml" relativeToChangelogFile="true"/>
+  <include file="parts/095-version-transfer-approval-destination.xml" relativeToChangelogFile="true"/>
+  <include file="parts/096-create-sinpe-transfer-reconciliation.xml" relativeToChangelogFile="true"/>
+  <include file="parts/097-create-sinpe-subscription-operation.xml" relativeToChangelogFile="true"/>
+  <include file="parts/098-add-sinpe-reconciliation-permissions.xml" relativeToChangelogFile="true"/>
 </databaseChangeLog>
