@@ -14,6 +14,8 @@ import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidati
 import org.apache.fineract.infrastructure.core.serialization.FromJsonHelper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class SelfShareAccountsDataValidatorTest {
 
@@ -54,5 +56,14 @@ class SelfShareAccountsDataValidatorTest {
     HashMap<String, Object> result = validator.validateShareAccountApplication(json);
     assertEquals(15L, result.get("clientId"));
     assertEquals(25L, result.get("savingsAccountId"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"\"abc\"", "1.5", "99999999999999999999"})
+  void validateShareAccountApplication_shouldRejectInvalidSavingsAccountId(String value) {
+    String json = "{\"clientId\": \"15\", \"savingsAccountId\": " + value + "}";
+    assertThrows(
+        PlatformApiDataValidationException.class,
+        () -> validator.validateShareAccountApplication(json));
   }
 }

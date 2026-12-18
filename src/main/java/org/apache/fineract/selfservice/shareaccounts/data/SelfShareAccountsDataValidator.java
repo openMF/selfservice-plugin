@@ -60,6 +60,16 @@ public class SelfShareAccountsDataValidator {
         .notNull()
         .longGreaterThanZero();
 
+    final String savingsAccountId =
+        this.fromApiJsonHelper.extractStringNamed(
+            ShareAccountApiConstants.savingsaccountid_paramname, element);
+    baseDataValidator
+        .reset()
+        .parameter(ShareAccountApiConstants.savingsaccountid_paramname)
+        .value(savingsAccountId)
+        .ignoreIfNull()
+        .longGreaterThanZero();
+
     if (!dataValidationErrors.isEmpty()) {
       throw new PlatformApiDataValidationException(dataValidationErrors);
     }
@@ -67,11 +77,9 @@ public class SelfShareAccountsDataValidator {
     HashMap<String, Object> retAttr = new HashMap<>();
     retAttr.put(ShareAccountApiConstants.clientid_paramname, Long.parseLong(clientId));
 
-    final Long savingsAccountId =
-        this.fromApiJsonHelper.extractLongNamed(
-            ShareAccountApiConstants.savingsaccountid_paramname, element);
     if (savingsAccountId != null) {
-      retAttr.put(ShareAccountApiConstants.savingsaccountid_paramname, savingsAccountId);
+      retAttr.put(
+          ShareAccountApiConstants.savingsaccountid_paramname, Long.parseLong(savingsAccountId));
     }
 
     return retAttr;
