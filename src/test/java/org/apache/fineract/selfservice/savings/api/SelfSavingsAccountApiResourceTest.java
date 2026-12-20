@@ -21,6 +21,7 @@ import static org.mockito.Mockito.when;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.ws.rs.core.UriInfo;
+import java.lang.reflect.Field;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -48,6 +49,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -206,6 +208,85 @@ class SelfSavingsAccountApiResourceTest {
         PlatformApiDataValidationException.class,
         () -> resource.retrieveSavings(ACCOUNT_ID, "all", month, year, null, false, uriInfo));
     verifyNoInteractions(savingsAccountsApiResource);
+  }
+
+  @Test
+  void retrieveSavings_nullTransactionTypeIdWithFeeCode_isKept() throws Exception {
+    SavingsAccountTransactionData tx =
+        transactionWithType(null, "savingsAccountTransactionType.fee");
+    SavingsAccountData data = savingsAccountDataWithTransactions(List.of(tx));
+    when(savingsAccountsApiResource.retrieveOne(
+            eq(ACCOUNT_ID), eq(false), eq("all"), isNull(), eq(uriInfo)))
+        .thenReturn(data);
+
+    SavingsAccountData result =
+        resource.retrieveSavings(ACCOUNT_ID, "all", null, null, null, false, uriInfo);
+
+    assertEquals(List.of(tx), result.getTransactions());
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "savingsAccountTransactionType.amountHold",
+        "savingsAccountTransactionType.amountRelease"
+      })
+  void retrieveSavings_nullTransactionTypeIdWithHoldOrReleaseCode_isKept(String code)
+      throws Exception {
+    SavingsAccountTransactionData tx = transactionWithType(null, code);
+    SavingsAccountData data = savingsAccountDataWithTransactions(List.of(tx));
+    when(savingsAccountsApiResource.retrieveOne(
+            eq(ACCOUNT_ID), eq(false), eq("all"), isNull(), eq(uriInfo)))
+        .thenReturn(data);
+
+    SavingsAccountData result =
+        resource.retrieveSavings(ACCOUNT_ID, "all", null, null, null, false, uriInfo);
+
+    assertEquals(List.of(tx), result.getTransactions());
+  }
+
+  @Test
+  void retrieveSavings_nullTransactionTypeIdWithNullCode_isFilteredOut() throws Exception {
+    SavingsAccountTransactionData tx = transactionWithType(null, null);
+    SavingsAccountData data = savingsAccountDataWithTransactions(List.of(tx));
+    when(savingsAccountsApiResource.retrieveOne(
+            eq(ACCOUNT_ID), eq(false), eq("all"), isNull(), eq(uriInfo)))
+        .thenReturn(data);
+
+    SavingsAccountData result =
+        resource.retrieveSavings(ACCOUNT_ID, "all", null, null, null, false, uriInfo);
+
+    assertEquals(List.of(), result.getTransactions());
+  }
+
+  @ParameterizedTest
+  @ValueSource(longs = {16L, 20L, 21L})
+  void retrieveSavings_nonNullFeeOrHoldTransactionTypeId_isKept(long typeId) throws Exception {
+    SavingsAccountTransactionData tx = transactionWithType(typeId, "other");
+    SavingsAccountData data = savingsAccountDataWithTransactions(List.of(tx));
+    when(savingsAccountsApiResource.retrieveOne(
+            eq(ACCOUNT_ID), eq(false), eq("all"), isNull(), eq(uriInfo)))
+        .thenReturn(data);
+
+    SavingsAccountData result =
+        resource.retrieveSavings(ACCOUNT_ID, "all", null, null, null, false, uriInfo);
+
+    assertEquals(List.of(tx), result.getTransactions());
+  }
+
+  private static SavingsAccountTransactionData transactionWithType(Long id, String code) {
+    SavingsAccountTransactionData tx = mock(SavingsAccountTransactionData.class);
+    when(tx.getTransactionType()).thenReturn(new SavingsAccountTransactionEnumData(id, code, null));
+    return tx;
+  }
+
+  private static SavingsAccountData savingsAccountDataWithTransactions(
+      List<SavingsAccountTransactionData> transactions) throws Exception {
+    SavingsAccountData data = createDefaultSavingsAccountData();
+    Field transactionsField = SavingsAccountData.class.getDeclaredField("transactions");
+    transactionsField.setAccessible(true);
+    transactionsField.set(data, transactions);
+    return data;
   }
 
   // --- retrieveSavingsTransaction ---

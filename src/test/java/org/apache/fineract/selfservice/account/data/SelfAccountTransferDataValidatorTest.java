@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
 
+import org.apache.fineract.infrastructure.core.exception.InvalidJsonException;
 import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidationException;
 import org.apache.fineract.infrastructure.core.serialization.FromJsonHelper;
 import org.apache.fineract.selfservice.account.service.SelfAccountTransferReadService;
@@ -26,6 +27,12 @@ class SelfAccountTransferDataValidatorTest {
           mock(SelfAccountTransferReadService.class),
           mock(SelfBeneficiariesTPTReadPlatformService.class),
           new FromJsonHelper());
+
+  @ParameterizedTest
+  @ValueSource(strings = {"[]", "\"x\"", "123", "true", "null"})
+  void validateCreate_nonObjectJson_throwsInvalidJsonException(String body) {
+    assertThrows(InvalidJsonException.class, () -> validator.validateCreate("", body));
+  }
 
   // The ids are read as Long, so a value past Integer.MAX_VALUE must not break the int check.
   @ParameterizedTest
