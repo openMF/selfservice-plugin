@@ -183,7 +183,8 @@ public class SelfSavingsAccountApiResource {
                               != null // account-transfer deposit/withdrawal (e.g. commission
                           // credit)
                           || isFeeOrChargeTransaction(t)
-                          || isHoldOrReleaseTransaction(t))
+                          || isHoldOrReleaseTransaction(t)
+                          || isBalanceAdjustmentTransaction(t))
               .collect(Collectors.toList());
 
       // Hide reversed transactions by default (only affects the "transactions" collection)
@@ -271,9 +272,9 @@ public class SelfSavingsAccountApiResource {
     } catch (Exception ignored) {
       // fall through to id/code checks for older DTOs
     }
-    Integer id = type.getId().intValue();
+    Long id = type.getId();
     // Typical SavingsAccountTransactionType ids: PAY_CHARGE=3, WITHDRAWAL_FEE=4, ANNUAL_FEE=5, ...
-    if (id != null && (id == 3 || id == 4 || id == 5 || id == 6 || id == 7 || id == 16)) {
+    if (id != null && (id == 3L || id == 4L || id == 5L || id == 6L || id == 7L || id == 16L)) {
       return true;
     }
     String code = type.getCode();
@@ -301,8 +302,8 @@ public class SelfSavingsAccountApiResource {
     } catch (Exception ignored) {
       // ignore
     }
-    Integer id = type.getId().intValue();
-    if (id != null && (id == 20 || id == 21)) {
+    Long id = type.getId();
+    if (id != null && (id == 20L || id == 21L)) {
       return true;
     }
     String code = type.getCode();
@@ -311,6 +312,15 @@ public class SelfSavingsAccountApiResource {
     }
     String c = code.toLowerCase();
     return c.contains("hold") || c.contains("release");
+  }
+
+  /** Dividend payouts and overdraft interest affect the balance without payment details. */
+  private static boolean isBalanceAdjustmentTransaction(SavingsAccountTransactionData transaction) {
+    if (transaction == null || transaction.getTransactionType() == null) {
+      return false;
+    }
+    var type = transaction.getTransactionType();
+    return type.isDividendPayout() || type.isOverdraftInterest();
   }
 
   private int getLastDayOfMonth(int year, int month) {

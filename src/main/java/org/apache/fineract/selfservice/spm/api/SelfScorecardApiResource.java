@@ -36,7 +36,10 @@ import org.apache.fineract.selfservice.security.guard.SelfServiceOwnershipGuard;
 import org.apache.fineract.selfservice.security.service.PlatformSelfServiceSecurityContext;
 import org.apache.fineract.spm.api.ScorecardApiResource;
 import org.apache.fineract.spm.api.SpmApiResource;
+import org.apache.fineract.spm.data.QuestionData;
 import org.apache.fineract.spm.data.ScorecardData;
+import org.apache.fineract.spm.data.ScorecardValue;
+import org.apache.fineract.spm.data.SurveyData;
 import org.apache.fineract.spm.exception.SurveyNotFoundException;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -112,18 +115,55 @@ public class SelfScorecardApiResource {
     }
 
     validateAppSelfServiceUserClientsMapping(scorecardData.getClientId());
-    validateSurveyIsActive(surveyId);
+    final SurveyData survey = validateSurveyIsActive(surveyId);
+    validateScorecardValues(survey, scorecardData.getScorecardValues());
     this.scorecardApiResource.createScorecard(surveyId, scorecardData);
   }
 
   // GET /v1/self/surveys lists only active surveys, but Fineract stores a scorecard for any
   // survey id, including a deactivated or replaced one, so check it against the same list.
-  private void validateSurveyIsActive(final Long surveyId) {
-    final boolean active =
-        this.spmApiResource.fetchAllSurveys(true).stream()
-            .anyMatch(survey -> survey.getId().equals(surveyId));
-    if (!active) {
-      throw new SurveyNotFoundException(surveyId);
+  private SurveyData validateSurveyIsActive(final Long surveyId) {
+    return this.spmApiResource.fetchAllSurveys(true).stream()
+        .filter(survey -> survey.getId().equals(surveyId))
+        .findFirst()
+        .orElseThrow(() -> new SurveyNotFoundException(surveyId));
+  }
+
+  // Fineract leaves the question or response empty when the ids do not match the survey, and the
+  // insert then fails on NOT NULL columns with a 500, so reject such values with a 400 first.
+  private void validateScorecardValues(
+      final SurveyData survey, final List<ScorecardValue> scorecardValues) {
+    if (scorecardValues == null) {
+      return;
+    }
+    final List<QuestionData> questions =
+        survey.getQuestionDatas() == null ? List.of() : survey.getQuestionDatas();
+    for (final ScorecardValue scorecardValue : scorecardValues) {
+      final boolean valid =
+          scorecardValue != null
+              && scorecardValue.getValue() != null
+              && questions.stream()
+                  .filter(question -> question.getId().equals(scorecardValue.getQuestionId()))
+                  .anyMatch(
+                      question ->
+                          question.getResponseDatas() != null
+                              && question.getResponseDatas().stream()
+                                  .anyMatch(
+                                      response ->
+                                          response
+                                              .getId()
+                                              .equals(scorecardValue.getResponseId())));
+      if (!valid) {
+        final List<ApiParameterError> dataValidationErrors = new ArrayList<>();
+        new DataValidatorBuilder(dataValidationErrors)
+            .resource(RESOURCE_NAME)
+            .parameter("scorecardValues")
+            .failWithCode(
+                "invalid",
+                "Each scorecard value needs a value and a questionId and responseId of this"
+                    + " survey.");
+        throw new PlatformApiDataValidationException(dataValidationErrors);
+      }
     }
   }
 

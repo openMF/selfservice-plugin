@@ -88,6 +88,14 @@ public class PaymentLinkExternalService {
           "error.msg.payment.client.notlinked.to.account",
           "Client is not linked to that savings account");
     }
+    // Checked after ownership, so the status of another customer's account is never revealed.
+    // A closed, pending or otherwise inactive account cannot receive the payment.
+    if (!savingsAccount.isActive()) {
+      throw new GeneralPlatformDomainRuleException(
+          "error.msg.payment.link.account.not.active",
+          "The savings account must be active to receive a payment",
+          savingsAccountId);
+    }
     if (!Objects.equals(savingsAccount.getCurrency().getCode(), request.getCurrency())) {
       throw new GeneralPlatformDomainRuleException(
           "error.msg.payment.account.currency.doesnt.match",

@@ -83,8 +83,18 @@ public class SelfSavingsDataValidator {
             "year");
       }
 
-      Integer month = Integer.valueOf(monthStr);
-      Integer year = Integer.valueOf(yearStr);
+      int month =
+          parseDateParameter(
+              monthStr,
+              "validation.msg.savingsaccount.invalid.month",
+              "Month must be between 1 and 12.",
+              "month");
+      int year =
+          parseDateParameter(
+              yearStr,
+              "validation.msg.savingsaccount.invalid.year",
+              "Year must be between 2000 and 2100.",
+              "year");
 
       if (month < 1 || month > 12) {
         throw new PlatformApiDataValidationException(
@@ -99,6 +109,19 @@ public class SelfSavingsDataValidator {
             "Year must be between 2000 and 2100.",
             "year");
       }
+    }
+  }
+
+  private static int parseDateParameter(
+      final String value,
+      final String globalisationMessageCode,
+      final String defaultUserMessage,
+      final String parameterName) {
+    try {
+      return Integer.parseInt(value);
+    } catch (NumberFormatException e) {
+      throw new PlatformApiDataValidationException(
+          globalisationMessageCode, defaultUserMessage, parameterName);
     }
   }
 
@@ -135,8 +158,8 @@ public class SelfSavingsDataValidator {
 
     final JsonElement element = this.fromApiJsonHelper.parse(json);
 
-    final Long clientId =
-        this.fromApiJsonHelper.extractLongNamed(
+    final String clientId =
+        this.fromApiJsonHelper.extractStringNamed(
             SelfSavingsAccountConstants.clientIdParameterName, element);
     baseDataValidator
         .reset()
@@ -150,7 +173,7 @@ public class SelfSavingsDataValidator {
     }
 
     HashMap<String, Object> parameterMap = new HashMap<>();
-    parameterMap.put(SelfSavingsAccountConstants.clientIdParameterName, clientId);
+    parameterMap.put(SelfSavingsAccountConstants.clientIdParameterName, Long.parseLong(clientId));
 
     return parameterMap;
   }

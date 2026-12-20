@@ -7,7 +7,12 @@
 package org.apache.fineract.selfservice.savings.data;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
+import jakarta.ws.rs.core.MultivaluedHashMap;
+import jakarta.ws.rs.core.MultivaluedMap;
+import jakarta.ws.rs.core.UriInfo;
 import java.util.HashMap;
 import org.apache.fineract.infrastructure.core.exception.InvalidJsonException;
 import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidationException;
@@ -15,6 +20,7 @@ import org.apache.fineract.infrastructure.core.serialization.FromJsonHelper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -62,6 +68,21 @@ class SelfSavingsDataValidatorTest {
     assertEquals(10L, result.get("clientId"));
   }
 
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "{\"clientId\": \"abc\"}",
+        "{\"clientId\": 1.5}",
+        "{\"clientId\": 99999999999999999999}"
+      })
+  void validateSavingsApplication_shouldRejectNonLongClientId(String json) {
+    PlatformApiDataValidationException error =
+        assertThrows(
+            PlatformApiDataValidationException.class,
+            () -> validator.validateSavingsApplication(json));
+    assertEquals("clientId", error.getErrors().get(0).getParameterName());
+  }
+
   // --- validateModifySavingsApplication ---
 
   @ParameterizedTest
@@ -103,5 +124,76 @@ class SelfSavingsDataValidatorTest {
   void validateModifySavingsApplication_shouldThrowOnBlankNullOrNonObjectJson(String json) {
     assertThrows(
         InvalidJsonException.class, () -> validator.validateModifySavingsApplication(json));
+  }
+
+  // --- validateRetrieveSavings ---
+
+  @ParameterizedTest
+  @ValueSource(strings = {"abc", "", "   ", "1.5", "99999999999", "-99999999999"})
+  void validateRetrieveSavings_shouldRejectInvalidMonth(String month) {
+    UriInfo uriInfo = uriInfoWithParams(month, "2026");
+
+    PlatformApiDataValidationException error =
+        assertThrows(
+            PlatformApiDataValidationException.class,
+            () -> validator.validateRetrieveSavings(uriInfo));
+
+    assertEquals("month", error.getErrors().get(0).getParameterName());
+    assertEquals(
+        "validation.msg.savingsaccount.invalid.month",
+        error.getErrors().get(0).getUserMessageGlobalisationCode());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"abc", "", "   ", "2026.5", "99999999999", "-99999999999"})
+  void validateRetrieveSavings_shouldRejectInvalidYear(String year) {
+    UriInfo uriInfo = uriInfoWithParams("5", year);
+
+    PlatformApiDataValidationException error =
+        assertThrows(
+            PlatformApiDataValidationException.class,
+            () -> validator.validateRetrieveSavings(uriInfo));
+
+    assertEquals("year", error.getErrors().get(0).getParameterName());
+    assertEquals(
+        "validation.msg.savingsaccount.invalid.year",
+        error.getErrors().get(0).getUserMessageGlobalisationCode());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"1999", "2101"})
+  void validateRetrieveSavings_shouldRejectYearOutOfRange(String year) {
+    UriInfo uriInfo = uriInfoWithParams("5", year);
+
+    PlatformApiDataValidationException error =
+        assertThrows(
+            PlatformApiDataValidationException.class,
+            () -> validator.validateRetrieveSavings(uriInfo));
+
+    assertEquals("year", error.getErrors().get(0).getParameterName());
+    assertEquals(
+        "validation.msg.savingsaccount.invalid.year",
+        error.getErrors().get(0).getUserMessageGlobalisationCode());
+  }
+
+  @ParameterizedTest
+  @CsvSource({"1,2000", "5,2026", "12,2100"})
+  void validateRetrieveSavings_shouldAcceptValidMonthAndYear(String month, String year) {
+    UriInfo uriInfo = uriInfoWithParams(month, year);
+
+    assertDoesNotThrow(() -> validator.validateRetrieveSavings(uriInfo));
+  }
+
+  private static UriInfo uriInfoWithParams(String month, String year) {
+    MultivaluedMap<String, String> params = new MultivaluedHashMap<>();
+    if (month != null) {
+      params.putSingle("month", month);
+    }
+    if (year != null) {
+      params.putSingle("year", year);
+    }
+    UriInfo uriInfo = mock(UriInfo.class);
+    when(uriInfo.getQueryParameters()).thenReturn(params);
+    return uriInfo;
   }
 }

@@ -21,9 +21,12 @@ import static org.mockito.Mockito.when;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.ws.rs.core.UriInfo;
+import java.lang.reflect.Field;
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidationException;
 import org.apache.fineract.infrastructure.core.exception.UnrecognizedQueryParamException;
 import org.apache.fineract.portfolio.client.exception.ClientNotFoundException;
@@ -31,6 +34,8 @@ import org.apache.fineract.portfolio.savings.api.SavingsAccountChargesApiResourc
 import org.apache.fineract.portfolio.savings.api.SavingsAccountTransactionsApiResource;
 import org.apache.fineract.portfolio.savings.api.SavingsAccountsApiResource;
 import org.apache.fineract.portfolio.savings.data.SavingsAccountData;
+import org.apache.fineract.portfolio.savings.data.SavingsAccountTransactionData;
+import org.apache.fineract.portfolio.savings.data.SavingsAccountTransactionEnumData;
 import org.apache.fineract.portfolio.savings.exception.SavingsAccountNotFoundException;
 import org.apache.fineract.selfservice.notification.SelfServiceNotificationEvent;
 import org.apache.fineract.selfservice.notification.util.NotificationDeliveryModeUtil;
@@ -44,6 +49,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -165,6 +171,34 @@ class SelfSavingsAccountApiResourceTest {
         () -> resource.retrieveSavings(ACCOUNT_ID, "all", null, null, null, false, uriInfo));
   }
 
+  @Test
+  void retrieveSavings_includesDividendAndOverdraftInterestWithoutPaymentDetails()
+      throws ReflectiveOperationException {
+    mockSavingsMapped();
+    SavingsAccountData data = createDefaultSavingsAccountData();
+    SavingsAccountTransactionData dividend = mock(SavingsAccountTransactionData.class);
+    SavingsAccountTransactionData overdraft = mock(SavingsAccountTransactionData.class);
+    SavingsAccountTransactionData deposit = mock(SavingsAccountTransactionData.class);
+    when(dividend.getTransactionType())
+        .thenReturn(new SavingsAccountTransactionEnumData(8L, "dividendPayout", "Dividend payout"));
+    when(overdraft.getTransactionType())
+        .thenReturn(
+            new SavingsAccountTransactionEnumData(17L, "overdraftInterest", "Overdraft interest"));
+    when(deposit.getTransactionType())
+        .thenReturn(new SavingsAccountTransactionEnumData(1L, "deposit", "Deposit"));
+    var transactions = SavingsAccountData.class.getDeclaredField("transactions");
+    transactions.setAccessible(true);
+    transactions.set(data, List.of(dividend, overdraft, deposit));
+    when(savingsAccountsApiResource.retrieveOne(
+            eq(ACCOUNT_ID), eq(false), eq("all"), isNull(), eq(uriInfo)))
+        .thenReturn(data);
+
+    SavingsAccountData result =
+        resource.retrieveSavings(ACCOUNT_ID, "all", null, null, null, false, uriInfo);
+
+    assertEquals(List.of(dividend, overdraft), new ArrayList<>(result.getTransactions()));
+  }
+
   @ParameterizedTest
   @CsvSource({"13, 2026", "0, 2026", "6, 1000000000"})
   void retrieveSavings_monthOrYearOutOfRange_isAValidationError(int month, int year) {
@@ -174,6 +208,85 @@ class SelfSavingsAccountApiResourceTest {
         PlatformApiDataValidationException.class,
         () -> resource.retrieveSavings(ACCOUNT_ID, "all", month, year, null, false, uriInfo));
     verifyNoInteractions(savingsAccountsApiResource);
+  }
+
+  @Test
+  void retrieveSavings_nullTransactionTypeIdWithFeeCode_isKept() throws Exception {
+    SavingsAccountTransactionData tx =
+        transactionWithType(null, "savingsAccountTransactionType.fee");
+    SavingsAccountData data = savingsAccountDataWithTransactions(List.of(tx));
+    when(savingsAccountsApiResource.retrieveOne(
+            eq(ACCOUNT_ID), eq(false), eq("all"), isNull(), eq(uriInfo)))
+        .thenReturn(data);
+
+    SavingsAccountData result =
+        resource.retrieveSavings(ACCOUNT_ID, "all", null, null, null, false, uriInfo);
+
+    assertEquals(List.of(tx), result.getTransactions());
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "savingsAccountTransactionType.amountHold",
+        "savingsAccountTransactionType.amountRelease"
+      })
+  void retrieveSavings_nullTransactionTypeIdWithHoldOrReleaseCode_isKept(String code)
+      throws Exception {
+    SavingsAccountTransactionData tx = transactionWithType(null, code);
+    SavingsAccountData data = savingsAccountDataWithTransactions(List.of(tx));
+    when(savingsAccountsApiResource.retrieveOne(
+            eq(ACCOUNT_ID), eq(false), eq("all"), isNull(), eq(uriInfo)))
+        .thenReturn(data);
+
+    SavingsAccountData result =
+        resource.retrieveSavings(ACCOUNT_ID, "all", null, null, null, false, uriInfo);
+
+    assertEquals(List.of(tx), result.getTransactions());
+  }
+
+  @Test
+  void retrieveSavings_nullTransactionTypeIdWithNullCode_isFilteredOut() throws Exception {
+    SavingsAccountTransactionData tx = transactionWithType(null, null);
+    SavingsAccountData data = savingsAccountDataWithTransactions(List.of(tx));
+    when(savingsAccountsApiResource.retrieveOne(
+            eq(ACCOUNT_ID), eq(false), eq("all"), isNull(), eq(uriInfo)))
+        .thenReturn(data);
+
+    SavingsAccountData result =
+        resource.retrieveSavings(ACCOUNT_ID, "all", null, null, null, false, uriInfo);
+
+    assertEquals(List.of(), result.getTransactions());
+  }
+
+  @ParameterizedTest
+  @ValueSource(longs = {16L, 20L, 21L})
+  void retrieveSavings_nonNullFeeOrHoldTransactionTypeId_isKept(long typeId) throws Exception {
+    SavingsAccountTransactionData tx = transactionWithType(typeId, "other");
+    SavingsAccountData data = savingsAccountDataWithTransactions(List.of(tx));
+    when(savingsAccountsApiResource.retrieveOne(
+            eq(ACCOUNT_ID), eq(false), eq("all"), isNull(), eq(uriInfo)))
+        .thenReturn(data);
+
+    SavingsAccountData result =
+        resource.retrieveSavings(ACCOUNT_ID, "all", null, null, null, false, uriInfo);
+
+    assertEquals(List.of(tx), result.getTransactions());
+  }
+
+  private static SavingsAccountTransactionData transactionWithType(Long id, String code) {
+    SavingsAccountTransactionData tx = mock(SavingsAccountTransactionData.class);
+    when(tx.getTransactionType()).thenReturn(new SavingsAccountTransactionEnumData(id, code, null));
+    return tx;
+  }
+
+  private static SavingsAccountData savingsAccountDataWithTransactions(
+      List<SavingsAccountTransactionData> transactions) throws Exception {
+    SavingsAccountData data = createDefaultSavingsAccountData();
+    Field transactionsField = SavingsAccountData.class.getDeclaredField("transactions");
+    transactionsField.setAccessible(true);
+    transactionsField.set(data, transactions);
+    return data;
   }
 
   // --- retrieveSavingsTransaction ---
