@@ -23,7 +23,9 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.ws.rs.core.UriInfo;
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidationException;
 import org.apache.fineract.infrastructure.core.exception.UnrecognizedQueryParamException;
 import org.apache.fineract.portfolio.client.exception.ClientNotFoundException;
@@ -31,6 +33,8 @@ import org.apache.fineract.portfolio.savings.api.SavingsAccountChargesApiResourc
 import org.apache.fineract.portfolio.savings.api.SavingsAccountTransactionsApiResource;
 import org.apache.fineract.portfolio.savings.api.SavingsAccountsApiResource;
 import org.apache.fineract.portfolio.savings.data.SavingsAccountData;
+import org.apache.fineract.portfolio.savings.data.SavingsAccountTransactionData;
+import org.apache.fineract.portfolio.savings.data.SavingsAccountTransactionEnumData;
 import org.apache.fineract.portfolio.savings.exception.SavingsAccountNotFoundException;
 import org.apache.fineract.selfservice.notification.SelfServiceNotificationEvent;
 import org.apache.fineract.selfservice.notification.util.NotificationDeliveryModeUtil;
@@ -163,6 +167,34 @@ class SelfSavingsAccountApiResourceTest {
     assertThrows(
         SavingsAccountNotFoundException.class,
         () -> resource.retrieveSavings(ACCOUNT_ID, "all", null, null, null, false, uriInfo));
+  }
+
+  @Test
+  void retrieveSavings_includesDividendAndOverdraftInterestWithoutPaymentDetails()
+      throws ReflectiveOperationException {
+    mockSavingsMapped();
+    SavingsAccountData data = createDefaultSavingsAccountData();
+    SavingsAccountTransactionData dividend = mock(SavingsAccountTransactionData.class);
+    SavingsAccountTransactionData overdraft = mock(SavingsAccountTransactionData.class);
+    SavingsAccountTransactionData deposit = mock(SavingsAccountTransactionData.class);
+    when(dividend.getTransactionType())
+        .thenReturn(new SavingsAccountTransactionEnumData(8L, "dividendPayout", "Dividend payout"));
+    when(overdraft.getTransactionType())
+        .thenReturn(
+            new SavingsAccountTransactionEnumData(17L, "overdraftInterest", "Overdraft interest"));
+    when(deposit.getTransactionType())
+        .thenReturn(new SavingsAccountTransactionEnumData(1L, "deposit", "Deposit"));
+    var transactions = SavingsAccountData.class.getDeclaredField("transactions");
+    transactions.setAccessible(true);
+    transactions.set(data, List.of(dividend, overdraft, deposit));
+    when(savingsAccountsApiResource.retrieveOne(
+            eq(ACCOUNT_ID), eq(false), eq("all"), isNull(), eq(uriInfo)))
+        .thenReturn(data);
+
+    SavingsAccountData result =
+        resource.retrieveSavings(ACCOUNT_ID, "all", null, null, null, false, uriInfo);
+
+    assertEquals(List.of(dividend, overdraft), new ArrayList<>(result.getTransactions()));
   }
 
   @ParameterizedTest
