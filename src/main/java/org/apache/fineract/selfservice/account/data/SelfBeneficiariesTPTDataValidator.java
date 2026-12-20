@@ -185,8 +185,8 @@ public class SelfBeneficiariesTPTDataValidator {
         .notNull()
         .isOneOfTheseValues(allowedAccountTypes);
 
-    final Long transferLimit =
-        this.fromApiJsonHelper.extractLongNamed(TRANSFER_LIMIT_PARAM_NAME, element);
+    final String transferLimit =
+        this.fromApiJsonHelper.extractStringNamed(TRANSFER_LIMIT_PARAM_NAME, element);
     baseDataValidator
         .reset()
         .parameter(TRANSFER_LIMIT_PARAM_NAME)
@@ -299,7 +299,8 @@ public class SelfBeneficiariesTPTDataValidator {
     ret.put(OFFICE_NAME_PARAM_NAME, officeName);
     ret.put(ACCOUNT_NUMBER_PARAM_NAME, accountNo);
     ret.put(ACCOUNT_TYPE_PARAM_NAME, accountType);
-    ret.put(TRANSFER_LIMIT_PARAM_NAME, transferLimit);
+    ret.put(
+        TRANSFER_LIMIT_PARAM_NAME, transferLimit == null ? null : Long.valueOf(transferLimit));
     ret.put(PAYMENT_TYPE_PARAM_NAME, paymentType);
     ret.put(CURRENCY_PARAM_NAME, currency);
     ret.put("customAccountNumber", customAccountNumber);
@@ -341,15 +342,17 @@ public class SelfBeneficiariesTPTDataValidator {
     }
 
     if (this.fromApiJsonHelper.parameterExists(TRANSFER_LIMIT_PARAM_NAME, element)) {
-      final Long transferLimit =
-          this.fromApiJsonHelper.extractLongNamed(TRANSFER_LIMIT_PARAM_NAME, element);
+      final String transferLimit =
+          this.fromApiJsonHelper.extractStringNamed(TRANSFER_LIMIT_PARAM_NAME, element);
       baseDataValidator
           .reset()
           .parameter(TRANSFER_LIMIT_PARAM_NAME)
           .value(transferLimit)
           .ignoreIfNull()
           .longGreaterThanZero();
-      ret.put(TRANSFER_LIMIT_PARAM_NAME, transferLimit);
+      throwExceptionIfValidationWarningsExist(dataValidationErrors);
+      ret.put(
+          TRANSFER_LIMIT_PARAM_NAME, transferLimit == null ? null : Long.valueOf(transferLimit));
     }
 
     throwExceptionIfValidationWarningsExist(dataValidationErrors);

@@ -287,6 +287,26 @@ class SelfLoansApiResourceTest {
   }
 
   @Test
+  void calculateLoanScheduleOrSubmitLoanApplication_calculateCommandWithSpace_doesNotPublishEvent() {
+    mockClientMapped();
+    HashMap<String, Object> map = new HashMap<>();
+    map.put("clientId", CLIENT_ID);
+    when(dataValidator.validateLoanApplication(any())).thenReturn(map);
+    when(loansApiResource.calculateLoanScheduleOrSubmitLoanApplication(
+            "calculateLoanSchedule ", uriInfo, "body"))
+        .thenReturn("{}");
+    // lenient: only used if the code wrongly takes the submit path
+    org.mockito.Mockito.lenient()
+        .when(context.authenticatedSelfServiceUser())
+        .thenReturn(mock(AppSelfServiceUser.class));
+
+    resource.calculateLoanScheduleOrSubmitLoanApplication(
+        "calculateLoanSchedule ", uriInfo, "body", httpRequest);
+
+    verify(applicationEventPublisher, never()).publishEvent(any());
+  }
+
+  @Test
   void calculateLoanScheduleOrSubmitLoanApplication_unmappedClient_throws() {
     mockClientNotMapped();
     HashMap<String, Object> map = new HashMap<>();
