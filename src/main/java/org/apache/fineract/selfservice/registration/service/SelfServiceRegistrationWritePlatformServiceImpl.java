@@ -593,6 +593,10 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
     if (originalJson.has(SelfServiceApiConstants.legalFormIdParamName)) {
       legalFormIdFrom(originalJson.get(SelfServiceApiConstants.legalFormIdParamName));
     }
+    if (originalJson.has(SelfServiceApiConstants.officeIdParamName)
+        && !originalJson.get(SelfServiceApiConstants.officeIdParamName).isJsonNull()) {
+      officeIdFrom(originalJson.get(SelfServiceApiConstants.officeIdParamName));
+    }
 
     validateForDuplicateUsernameForEnrollment(username);
 
@@ -1252,6 +1256,28 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
                 value.toString())));
   }
 
+  /** Reads officeId from the request; anything but a positive whole number is a 400. */
+  private static long officeIdFrom(JsonElement value) {
+    try {
+      if (value.isJsonPrimitive()) {
+        // longValueExact so 2.7 is refused instead of truncated to office 2
+        final long officeId = value.getAsBigDecimal().longValueExact();
+        if (officeId > 0) {
+          return officeId;
+        }
+      }
+    } catch (NumberFormatException | ArithmeticException e) {
+      // falls through to the validation error
+    }
+    throw new PlatformApiDataValidationException(
+        List.of(
+            ApiParameterError.parameterErrorWithValue(
+                "validation.msg.user.officeId.not.greater.than.zero",
+                "The parameter `officeId` must be a whole number greater than 0.",
+                SelfServiceApiConstants.officeIdParamName,
+                value.toString())));
+  }
+
   /**
    * Builds the Fineract client-create payload for self-enrollment.
    *
@@ -1393,7 +1419,7 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
     long officeId;
     if (originalJson.has(SelfServiceApiConstants.officeIdParamName)
         && !originalJson.get(SelfServiceApiConstants.officeIdParamName).isJsonNull()) {
-      officeId = originalJson.get(SelfServiceApiConstants.officeIdParamName).getAsLong();
+      officeId = officeIdFrom(originalJson.get(SelfServiceApiConstants.officeIdParamName));
     } else {
       officeId =
           Long.parseLong(env.getProperty("fineract.selfservice.enrollment.default-office-id", "1"));
