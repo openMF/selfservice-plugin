@@ -183,7 +183,8 @@ public class SelfSavingsAccountApiResource {
                               != null // account-transfer deposit/withdrawal (e.g. commission
                           // credit)
                           || isFeeOrChargeTransaction(t)
-                          || isHoldOrReleaseTransaction(t))
+                          || isHoldOrReleaseTransaction(t)
+                          || isBalanceAdjustmentTransaction(t))
               .collect(Collectors.toList());
 
       // Hide reversed transactions by default (only affects the "transactions" collection)
@@ -311,6 +312,15 @@ public class SelfSavingsAccountApiResource {
     }
     String c = code.toLowerCase();
     return c.contains("hold") || c.contains("release");
+  }
+
+  /** Dividend payouts and overdraft interest affect the balance without payment details. */
+  private static boolean isBalanceAdjustmentTransaction(SavingsAccountTransactionData transaction) {
+    if (transaction == null || transaction.getTransactionType() == null) {
+      return false;
+    }
+    var type = transaction.getTransactionType();
+    return type.isDividendPayout() || type.isOverdraftInterest();
   }
 
   private int getLastDayOfMonth(int year, int month) {

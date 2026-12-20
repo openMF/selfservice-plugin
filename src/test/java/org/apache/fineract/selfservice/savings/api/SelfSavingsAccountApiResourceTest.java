@@ -24,6 +24,7 @@ import jakarta.ws.rs.core.UriInfo;
 import java.lang.reflect.Field;
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidationException;
@@ -168,6 +169,34 @@ class SelfSavingsAccountApiResourceTest {
     assertThrows(
         SavingsAccountNotFoundException.class,
         () -> resource.retrieveSavings(ACCOUNT_ID, "all", null, null, null, false, uriInfo));
+  }
+
+  @Test
+  void retrieveSavings_includesDividendAndOverdraftInterestWithoutPaymentDetails()
+      throws ReflectiveOperationException {
+    mockSavingsMapped();
+    SavingsAccountData data = createDefaultSavingsAccountData();
+    SavingsAccountTransactionData dividend = mock(SavingsAccountTransactionData.class);
+    SavingsAccountTransactionData overdraft = mock(SavingsAccountTransactionData.class);
+    SavingsAccountTransactionData deposit = mock(SavingsAccountTransactionData.class);
+    when(dividend.getTransactionType())
+        .thenReturn(new SavingsAccountTransactionEnumData(8L, "dividendPayout", "Dividend payout"));
+    when(overdraft.getTransactionType())
+        .thenReturn(
+            new SavingsAccountTransactionEnumData(17L, "overdraftInterest", "Overdraft interest"));
+    when(deposit.getTransactionType())
+        .thenReturn(new SavingsAccountTransactionEnumData(1L, "deposit", "Deposit"));
+    var transactions = SavingsAccountData.class.getDeclaredField("transactions");
+    transactions.setAccessible(true);
+    transactions.set(data, List.of(dividend, overdraft, deposit));
+    when(savingsAccountsApiResource.retrieveOne(
+            eq(ACCOUNT_ID), eq(false), eq("all"), isNull(), eq(uriInfo)))
+        .thenReturn(data);
+
+    SavingsAccountData result =
+        resource.retrieveSavings(ACCOUNT_ID, "all", null, null, null, false, uriInfo);
+
+    assertEquals(List.of(dividend, overdraft), new ArrayList<>(result.getTransactions()));
   }
 
   @ParameterizedTest
