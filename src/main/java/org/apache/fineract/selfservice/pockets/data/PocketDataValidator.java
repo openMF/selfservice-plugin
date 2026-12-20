@@ -97,14 +97,16 @@ public class PocketDataValidator {
         this.fromApiJsonHelper.checkForUnsupportedParameters(
             accountDetails.getAsJsonObject(), ACCOUNT_DETAIL_SUPPORTED_PARAMETERS);
 
-        final Long accountId =
-            this.fromApiJsonHelper.extractLongNamed(
+        // Read as a string so a bad id fails validation (400) instead of throwing (500)
+        final String accountId =
+            this.fromApiJsonHelper.extractStringNamed(
                 PocketApiConstants.accountIdParamName, accountDetails);
         baseDataValidator
             .reset()
             .parameter(PocketApiConstants.accountIdParamName)
             .value(accountId)
-            .notBlank();
+            .notBlank()
+            .longGreaterThanZero();
 
         final String accountType =
             this.fromApiJsonHelper.extractStringNamed(
