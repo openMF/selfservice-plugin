@@ -209,10 +209,28 @@ class PaymentLinkExternalServiceTest {
     gateway.verify();
   }
 
+  @Test
+  void rejectsAnAccountThatIsNotActiveBeforeCallingTheGateway() {
+    linkClients(client(2L));
+    when(savingsAccount.getId()).thenReturn(SAVINGS_ID);
+    when(savingsMapper.isSavingsMappedToUser(SAVINGS_ID, USER_ID)).thenReturn(true);
+    when(savingsAccount.isActive()).thenReturn(false);
+
+    var exception =
+        assertThrows(
+            GeneralPlatformDomainRuleException.class, () -> service.createPaymentLink(request()));
+
+    assertEquals(
+        "error.msg.payment.link.account.not.active", exception.getGlobalisationMessageCode());
+    verifyNoInteractions(configurationService, paymentLinkRepository);
+    gateway.verify();
+  }
+
   private void assertCreatesLinkFor(Client owner, PaymentLinkRequest request) {
     when(savingsAccount.getClient()).thenReturn(owner);
     when(savingsAccount.getId()).thenReturn(SAVINGS_ID);
     when(savingsMapper.isSavingsMappedToUser(SAVINGS_ID, USER_ID)).thenReturn(true);
+    when(savingsAccount.isActive()).thenReturn(true);
     when(savingsAccount.getCurrency()).thenReturn(new MonetaryCurrency("USD", 2, null));
 
     when(configurationService.getConfiguration("PaymentLinkService"))
