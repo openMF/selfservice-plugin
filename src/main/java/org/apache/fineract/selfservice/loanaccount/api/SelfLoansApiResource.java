@@ -373,7 +373,7 @@ public class SelfLoansApiResource {
 
     // Only publish notification if the user actually submitted the loan, not just calculating the
     // schedule
-    if (!"calculateLoanSchedule".equalsIgnoreCase(commandParam)) {
+    if (!is(commandParam, "calculateLoanSchedule")) {
       Map<String, Object> contextData = new HashMap<>();
       Long loanId = null;
       try {
