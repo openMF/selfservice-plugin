@@ -17,6 +17,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import java.util.Arrays;
 import java.util.List;
 import org.apache.fineract.infrastructure.core.exception.InvalidJsonException;
 import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidationException;
@@ -25,7 +26,10 @@ import org.apache.fineract.selfservice.security.guard.SelfServiceOwnershipGuard;
 import org.apache.fineract.selfservice.security.service.PlatformSelfServiceSecurityContext;
 import org.apache.fineract.spm.api.ScorecardApiResource;
 import org.apache.fineract.spm.api.SpmApiResource;
+import org.apache.fineract.spm.data.QuestionData;
+import org.apache.fineract.spm.data.ResponseData;
 import org.apache.fineract.spm.data.ScorecardData;
+import org.apache.fineract.spm.data.ScorecardValue;
 import org.apache.fineract.spm.data.SurveyData;
 import org.apache.fineract.spm.exception.SurveyNotFoundException;
 import org.junit.jupiter.api.BeforeEach;
@@ -124,5 +128,38 @@ class SelfScorecardApiResourceTest {
 
     verify(selfServiceOwnershipGuard).validateClientOwnership(CLIENT_ID);
     verify(scorecardApiResource, never()).createScorecard(anyLong(), any(ScorecardData.class));
+  }
+
+  @Test
+  void createScorecard_unknownScorecardValue_isBadRequestAndNotSaved() {
+    final SurveyData survey = survey(SURVEY_ID);
+    survey.setQuestionDatas(
+        List.of(
+            new QuestionData(
+                10L, List.of(new ResponseData(100L, "Yes", 1, 1)), null, "Q", "Q", null, 1)));
+    when(spmApiResource.fetchAllSurveys(true)).thenReturn(List.of(survey));
+
+    final List<List<ScorecardValue>> invalid =
+        List.of(
+            List.of(ScorecardValue.instance(999999L, 100L, 1, null)), // unknown question
+            List.of(ScorecardValue.instance(10L, 999L, 1, null)), // response of no such question
+            List.of(ScorecardValue.instance(10L, 100L, null, null)), // missing value
+            Arrays.asList((ScorecardValue) null)); // null entry
+    for (List<ScorecardValue> values : invalid) {
+      ScorecardData data = scorecardWithClient(CLIENT_ID);
+      data.setScorecardValues(values);
+
+      PlatformApiDataValidationException ex =
+          assertThrows(
+              PlatformApiDataValidationException.class,
+              () -> resource.createScorecard(SURVEY_ID, data));
+      assertEquals("scorecardValues", ex.getErrors().get(0).getParameterName());
+    }
+    verify(scorecardApiResource, never()).createScorecard(anyLong(), any(ScorecardData.class));
+
+    ScorecardData valid = scorecardWithClient(CLIENT_ID);
+    valid.setScorecardValues(List.of(ScorecardValue.instance(10L, 100L, 1, null)));
+    resource.createScorecard(SURVEY_ID, valid);
+    verify(scorecardApiResource).createScorecard(SURVEY_ID, valid);
   }
 }
