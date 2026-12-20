@@ -135,8 +135,8 @@ public class SelfSavingsDataValidator {
 
     final JsonElement element = this.fromApiJsonHelper.parse(json);
 
-    final Long clientId =
-        this.fromApiJsonHelper.extractLongNamed(
+    final String clientId =
+        this.fromApiJsonHelper.extractStringNamed(
             SelfSavingsAccountConstants.clientIdParameterName, element);
     baseDataValidator
         .reset()
@@ -150,7 +150,7 @@ public class SelfSavingsDataValidator {
     }
 
     HashMap<String, Object> parameterMap = new HashMap<>();
-    parameterMap.put(SelfSavingsAccountConstants.clientIdParameterName, clientId);
+    parameterMap.put(SelfSavingsAccountConstants.clientIdParameterName, Long.parseLong(clientId));
 
     return parameterMap;
   }
