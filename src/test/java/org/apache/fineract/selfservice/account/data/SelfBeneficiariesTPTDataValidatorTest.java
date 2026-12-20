@@ -12,8 +12,10 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidationException;
 import org.apache.fineract.infrastructure.core.serialization.FromJsonHelper;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * MX-516: an external beneficiary is only listed with account type 3 or 4, and a same-bank one
@@ -22,6 +24,9 @@ import org.junit.jupiter.params.provider.CsvSource;
  *
  * <p>MX-519: the destination of an external beneficiary must be a Costa Rican IBAN (SINPE, PIN) or
  * an 8-digit phone number (SINPE_MOVIL).
+ *
+ * <p>A transfer limit that is not a whole number must be rejected as a validation error, not fail
+ * with a server error.
  */
 class SelfBeneficiariesTPTDataValidatorTest {
 
@@ -136,5 +141,34 @@ class SelfBeneficiariesTPTDataValidatorTest {
             PlatformApiDataValidationException.class,
             () -> validator.validateForCreate(request(paymentType, accountType)));
     assertEquals("accountType", error.getErrors().get(0).getParameterName());
+  }
+
+  private static String withTransferLimit(final String transferLimit) {
+    final String create = request("SAME_BANK", 2);
+    return create.substring(0, create.length() - 1) + ",\"transferLimit\":" + transferLimit + "}";
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"1500.5", "\"abc\""})
+  void transferLimitsThatAreNotWholeNumbersAreRejected(final String transferLimit) {
+    PlatformApiDataValidationException createError =
+        assertThrows(
+            PlatformApiDataValidationException.class,
+            () -> validator.validateForCreate(withTransferLimit(transferLimit)));
+    assertEquals("transferLimit", createError.getErrors().get(0).getParameterName());
+
+    PlatformApiDataValidationException updateError =
+        assertThrows(
+            PlatformApiDataValidationException.class,
+            () -> validator.validateForUpdate("{\"transferLimit\":" + transferLimit + "}"));
+    assertEquals("transferLimit", updateError.getErrors().get(0).getParameterName());
+  }
+
+  @Test
+  void wholeTransferLimitIsStoredAsLong() {
+    assertEquals(
+        1500L, validator.validateForCreate(withTransferLimit("1500")).get("transferLimit"));
+    assertEquals(
+        1500L, validator.validateForUpdate("{\"transferLimit\":1500}").get("transferLimit"));
   }
 }
