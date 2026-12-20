@@ -68,6 +68,21 @@ class SelfSavingsDataValidatorTest {
     assertEquals(10L, result.get("clientId"));
   }
 
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "{\"clientId\": \"abc\"}",
+        "{\"clientId\": 1.5}",
+        "{\"clientId\": 99999999999999999999}"
+      })
+  void validateSavingsApplication_shouldRejectNonLongClientId(String json) {
+    PlatformApiDataValidationException error =
+        assertThrows(
+            PlatformApiDataValidationException.class,
+            () -> validator.validateSavingsApplication(json));
+    assertEquals("clientId", error.getErrors().get(0).getParameterName());
+  }
+
   // --- validateModifySavingsApplication ---
 
   @ParameterizedTest

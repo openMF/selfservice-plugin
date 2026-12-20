@@ -95,11 +95,13 @@ Apache Fineract is an open-source core banking platform. Out of the box, its API
 |---|---|
 | Java (JDK) | **25** |
 | Maven | 3.6+ (or use the included `./mvnw` wrapper) |
-| Apache Fineract build used by Maven | `0.0.1748-ae8cc63` (`fineract.version`) |
-| Default Apache Fineract image for integration tests | `apache/fineract:develop` (`fineract.it.image`) |
+| Apache Fineract build used by Maven | `fineract.version` in [pom.xml](pom.xml) |
+| Apache Fineract image used by integration tests | `fineract.it.image` in [pom.xml](pom.xml) |
 | Database | PostgreSQL or MySQL (managed by Fineract) |
 
-See `fineract.version` and `fineract.it.image` in [pom.xml](pom.xml) for the current values.
+The Maven build resolves the Fineract artifacts specified by `fineract.version`.
+Integration tests use the image specified by `fineract.it.image`. The plugin version
+`1.16.0-SNAPSHOT` is separate from the Fineract build version.
 Maven downloads the Fineract dependencies when you build the plugin. To deploy it, use a
 compatible running Fineract instance (JAR or Docker).
 
