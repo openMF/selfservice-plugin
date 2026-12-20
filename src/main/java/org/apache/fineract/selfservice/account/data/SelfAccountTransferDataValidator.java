@@ -137,6 +137,9 @@ public class SelfAccountTransferDataValidator {
     }
 
     JsonElement element = this.fromApiJsonHelper.parse(apiRequestBodyAsJson);
+    if (element == null || !element.isJsonObject()) {
+      throw new InvalidJsonException();
+    }
 
     final List<ApiParameterError> dataValidationErrors = new ArrayList<>();
     final DataValidatorBuilder baseDataValidator =
