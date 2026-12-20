@@ -600,6 +600,58 @@ class SelfAccountTransferWritePlatformServiceImplTest {
   }
 
   @Test
+  void confirmTransfer_stopsBeforeDispatchWhenFeeSettingsCannotBeRead() {
+    numericSourceAccount(SAVINGS_ID, savingsAccount(SAVINGS_ID, ownClient, BigDecimal.TEN));
+    var request = confirmRequest("PIN");
+    request.setFeeAmount(new BigDecimal("3"));
+    when(quoteService.calculateConvertedFeeForConfirmation(request, ownClient))
+        .thenThrow(new EmptyResultDataAccessException(1));
+
+    assertThrows(
+        EmptyResultDataAccessException.class, () -> service.confirmTransfer(request, httpRequest));
+
+    verifyNoInteractions(pinExternalTransferService, feeCollectionService);
+  }
+
+  @Test
+  void confirmTransfer_doesNotReportAnUncollectedPinFee() throws Exception {
+    ownSourceWithValidOtp();
+    when(pinExternalTransferService.getAccountInfo("DEST-IBAN"))
+        .thenReturn(
+            """
+            {"holder":"Receiver","holderId":"1","holderIdType":1,"currencyCode":"CRC"}
+            """);
+    when(pinExternalTransferService.executePinTransfer(any())).thenReturn("OK");
+    when(feeCollectionService.collectFee(any()))
+        .thenReturn(
+            FeeCollectionResult.builder()
+                .status(FeeCollectionResult.Status.FAILED)
+                .feeAmount(new BigDecimal("3"))
+                .build());
+
+    var response = (Map<?, ?>) service.confirmTransfer(confirmRequest("PIN"), httpRequest);
+
+    assertEquals(BigDecimal.ZERO, ((Map<?, ?>) response.get("data")).get("commissionAmount"));
+  }
+
+  @Test
+  void confirmTransfer_reportsTheCollectedSinpeCommission() throws Exception {
+    ownSourceWithValidOtp();
+    when(sinpeExternalApiClient.transferToPhone(any())).thenReturn(null);
+    when(feeCollectionService.collectFee(any()))
+        .thenReturn(
+            FeeCollectionResult.builder()
+                .successful(true)
+                .status(FeeCollectionResult.Status.COMPLETED)
+                .feeAmount(new BigDecimal("3"))
+                .build());
+
+    var response = (Map<?, ?>) service.confirmTransfer(confirmRequest("SINPE_MOVIL"), httpRequest);
+
+    assertEquals(new BigDecimal("3"), ((Map<?, ?>) response.get("data")).get("commissionAmount"));
+  }
+
+  @Test
   void confirmTransfer_requiresAFreshQuoteBeforeAnyDebitWhenTheConvertedFeeChanges() {
     numericSourceAccount(SAVINGS_ID, savingsAccount(SAVINGS_ID, ownClient, new BigDecimal("3000")));
     AccountTransferConfirmRequest request = confirmRequest("PIN");
@@ -1799,7 +1851,12 @@ class SelfAccountTransferWritePlatformServiceImplTest {
     Object response = service.confirmTransfer(request, httpRequest);
 
     assertTrue(response.toString().contains("PENDING_APPROVAL"));
-    assertEquals(BigDecimal.ZERO, request.getFeeAmount());
+    var held = ArgumentCaptor.forClass(SelfServiceTransferApproval.class);
+    verify(transferApprovalRepository).saveAndFlush(held.capture());
+    var saved =
+        new com.google.gson.Gson()
+            .fromJson(held.getValue().getRequestJson(), AccountTransferConfirmRequest.class);
+    assertEquals(new BigDecimal("3"), saved.getFeeAmount());
   }
 
   @Test

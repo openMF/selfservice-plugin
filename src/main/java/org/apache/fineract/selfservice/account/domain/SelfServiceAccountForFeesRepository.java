@@ -3,13 +3,11 @@ package org.apache.fineract.selfservice.account.domain;
 import java.util.HashMap;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 @Repository
 @RequiredArgsConstructor
-@Slf4j
 public class SelfServiceAccountForFeesRepository {
 
   private final JdbcTemplate jdbcTemplate;
@@ -25,17 +23,12 @@ public class SelfServiceAccountForFeesRepository {
             + "JOIN c_external_service es ON esp.external_service_id = es.id "
             + "WHERE es.name = ?";
     Map<String, String> properties = new HashMap<>();
-    try {
-      jdbcTemplate.query(
-          sql,
-          new Object[] {serviceName},
-          rs -> {
-            properties.put(rs.getString("name"), rs.getString("value"));
-          });
-    } catch (Exception e) {
-      log.error(
-          "Error fetching external service properties for {}: {}", serviceName, e.getMessage());
-    }
+    jdbcTemplate.query(
+        sql,
+        rs -> {
+          properties.put(rs.getString("name"), rs.getString("value"));
+        },
+        serviceName);
     return properties;
   }
 }

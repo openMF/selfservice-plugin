@@ -11,6 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -55,7 +56,9 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowCallbackHandler;
 
 @ExtendWith(MockitoExtension.class)
 class SelfServiceFeeCollectionServiceImplTest {
@@ -100,6 +103,18 @@ class SelfServiceFeeCollectionServiceImplTest {
   @AfterEach
   void tearDown() {
     ThreadLocalContextUtil.reset();
+  }
+
+  @Test
+  void feeSettingsQueryFailureIsNotAnEmptyConfiguration() {
+    var repository = new SelfServiceAccountForFeesRepository(jdbcTemplate);
+    doThrow(new DataAccessResourceFailureException("Database unavailable"))
+        .when(jdbcTemplate)
+        .query(any(String.class), any(RowCallbackHandler.class), eq("SELF_SERVICE_FEE_CONFIG"));
+
+    assertThrows(
+        DataAccessResourceFailureException.class,
+        () -> repository.getProperties("SELF_SERVICE_FEE_CONFIG"));
   }
 
   @ParameterizedTest

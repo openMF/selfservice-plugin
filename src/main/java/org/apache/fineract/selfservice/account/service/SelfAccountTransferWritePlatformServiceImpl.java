@@ -98,6 +98,7 @@ import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceU
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.core.env.Environment;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.TransactionDefinition;
@@ -207,6 +208,8 @@ public class SelfAccountTransferWritePlatformServiceImpl
       if (quote != null && quote.getFeeAmount() != null) {
         feeAmount = quote.getFeeAmount();
       }
+    } catch (DataAccessException e) {
+      throw e;
     } catch (Exception e) {
       log.warn("PREPARE: Could not calculate fee during prepare stage, defaulting to 0", e);
     }
@@ -426,7 +429,6 @@ public class SelfAccountTransferWritePlatformServiceImpl
     if (feeAmountFromClient.compareTo(BigDecimal.ZERO) > 0) {
       // The tenant may have disabled fees since the client received its quote.
       if (!quoteService.isFeeCollectionEnabled()) {
-        request.setFeeAmount(BigDecimal.ZERO);
         return BigDecimal.ZERO;
       }
       return feeAmountFromClient;
@@ -439,9 +441,10 @@ public class SelfAccountTransferWritePlatformServiceImpl
       quoteReq.setTransferAmount(request.getTransferAmount());
       AccountTransferQuoteResponse quote = quoteService.calculateFee(quoteReq, client);
       if (quote != null && quote.getFeeAmount() != null) {
-        request.setFeeAmount(feeAmountFromClient);
         return quote.getFeeAmount();
       }
+    } catch (DataAccessException e) {
+      throw e;
     } catch (Exception e) {
       log.warn("CONFIRM: Could not re-calculate fee for balance check, using client value", e);
     }
@@ -1047,10 +1050,7 @@ public class SelfAccountTransferWritePlatformServiceImpl
     }
 
     log.info("Build the structured SAME_BANK response");
-    BigDecimal feeAmount =
-        request.getFeeAmount() != null ? request.getFeeAmount() : BigDecimal.ZERO;
     BigDecimal transferAmount = request.getTransferAmount();
-    BigDecimal totalAmount = transferAmount.add(feeAmount);
 
     String internalRefNumber =
         generateInternalRefNumber(processingDate, fromOfficeId, result.getResourceId());
@@ -1080,6 +1080,9 @@ public class SelfAccountTransferWritePlatformServiceImpl
 
     Map<String, Object> destinationCustomer =
         buildDestinationCustomer(toSavingsAccount, toAccountIdentifier);
+
+    BigDecimal feeAmount = executeFeeTransaction(request, sourceSavingsAccount, confirmedFee);
+    BigDecimal totalAmount = transferAmount.add(feeAmount);
 
     // PIN-parity customData: identifiers + destinationCustomer + legacy fee fields
     SameBankTransferCustomData customData =
@@ -1136,8 +1139,6 @@ public class SelfAccountTransferWritePlatformServiceImpl
         "",
         registrationDate,
         processingDate);
-
-    executeFeeTransaction(request, sourceSavingsAccount, confirmedFee);
 
     log.info("Homologating SAME_BANK response structure");
     Map<String, Object> rawInternalMap = gson.fromJson(gson.toJson(responseData), Map.class);
@@ -1586,16 +1587,14 @@ public class SelfAccountTransferWritePlatformServiceImpl
 
       log.info("CONFIRM PIN: Successfully processed and debited by the external service.");
 
-      executeFeeTransaction(request, sourceSavingsAccount, confirmedFee);
+      BigDecimal collectedFee = executeFeeTransaction(request, sourceSavingsAccount, confirmedFee);
 
       Map<String, Object> externalData = readAcceptedGatewayResponse("PIN", pinServiceResponse);
 
       Map<String, Object> homologatedData =
           homologateResponseData(externalData, request.getTransferAmount(), dynamicCurrencyCode);
 
-      if (request.getFeeAmount() != null) {
-        homologatedData.put("commissionAmount", request.getFeeAmount());
-      }
+      homologatedData.put("commissionAmount", collectedFee);
 
       Map<String, Object> response = new HashMap<>();
       response.put("transferType", "PIN");
@@ -1655,7 +1654,7 @@ public class SelfAccountTransferWritePlatformServiceImpl
 
     log.info("CONFIRM SINPE_MOVIL: Successfully processed by the external service.");
 
-    executeFeeTransaction(request, sourceSavingsAccount, confirmedFee);
+    BigDecimal collectedFee = executeFeeTransaction(request, sourceSavingsAccount, confirmedFee);
 
     Map<String, Object> externalData =
         readAcceptedGatewayResponse("SINPE_MOVIL", sinpeServiceResponse);
@@ -1663,9 +1662,7 @@ public class SelfAccountTransferWritePlatformServiceImpl
     Map<String, Object> homologatedData =
         homologateResponseData(externalData, request.getTransferAmount(), "CRC");
 
-    if (request.getFeeAmount() != null) {
-      homologatedData.put("commissionAmount", request.getFeeAmount());
-    }
+    homologatedData.put("commissionAmount", collectedFee);
 
     Map<String, Object> response = new HashMap<>();
     response.put("transferType", "SINPE_MOVIL");
@@ -2600,7 +2597,7 @@ public class SelfAccountTransferWritePlatformServiceImpl
     return "N/A";
   }
 
-  private void executeFeeTransaction(
+  private BigDecimal executeFeeTransaction(
       AccountTransferConfirmRequest request,
       SavingsAccount sourceSavingsAccount,
       AccountTransferQuoteResponse confirmedFee) {
@@ -2641,7 +2638,10 @@ public class SelfAccountTransferWritePlatformServiceImpl
           result.getTransactionId(),
           result.getFeeAmount(),
           result.getCurrency());
-
+      return result.getStatus() == FeeCollectionResult.Status.COMPLETED
+              && result.getFeeAmount() != null
+          ? result.getFeeAmount()
+          : BigDecimal.ZERO;
     } catch (Exception e) {
       log.error(
           "ACCOUNTING CONFIRM: Commission collection failed (non-fatal). "
@@ -2654,6 +2654,7 @@ public class SelfAccountTransferWritePlatformServiceImpl
           request.getTransferAmount(),
           request.getFeeAmount() != null ? request.getFeeAmount() : BigDecimal.ZERO,
           "FAILED");
+      return BigDecimal.ZERO;
     }
   }
 
