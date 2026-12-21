@@ -183,4 +183,62 @@ class StepUpPayloadHasherTest {
             StepUpPayloadHasher.valuesFromJson(StepUpAction.TPT_TRANSFER, json)),
         StepUpPayloadHasher.hash(StepUpAction.TPT_TRANSFER, tpt("1", "2", "100")));
   }
+
+  // Beneficiaries (MX-803) -----------------------------------------------------------------------
+
+  private static String hashOf(final StepUpAction action, final String json) {
+    final JsonObject body = JsonParser.parseString(json).getAsJsonObject();
+    return StepUpPayloadHasher.hash(action, StepUpPayloadHasher.valuesFromJson(action, body));
+  }
+
+  private static final String BENEFICIARY =
+      "{\"name\":\"Ana P\",\"officeName\":\"Head\",\"accountNumber\":\"001\","
+          + "\"accountType\":2,\"paymentType\":\"SINPE\",\"transferLimit\":500,"
+          + "\"destinationIban\":\"CR0000000000000000001\",\"locale\":\"en\"}";
+
+  @Test
+  void addBeneficiary_isBoundToEveryDestinationField_butNotToTheLocaleOrKeyOrder() {
+    final String base = hashOf(StepUpAction.ADD_BENEFICIARY, BENEFICIARY);
+
+    assertEquals(
+        base,
+        hashOf(
+            StepUpAction.ADD_BENEFICIARY,
+            "{\"transferLimit\":\"500.00\",\"destinationIban\":\"CR0000000000000000001\","
+                + "\"paymentType\":\"SINPE\",\"accountType\":\"2\",\"accountNumber\":\"001\","
+                + "\"officeName\":\"Head\",\"name\":\"Ana P\",\"locale\":\"es\"}"));
+    assertNotEquals(
+        base,
+        hashOf(
+            StepUpAction.ADD_BENEFICIARY,
+            BENEFICIARY.replace("CR0000000000000000001", "CR0000000000000000002")));
+    assertNotEquals(
+        base, hashOf(StepUpAction.ADD_BENEFICIARY, BENEFICIARY.replace("500", "5000")));
+    assertNotEquals(
+        base, hashOf(StepUpAction.ADD_BENEFICIARY, BENEFICIARY.replace("\"SINPE\"", "\"PIN\"")));
+  }
+
+  @Test
+  void updateAndDeleteBeneficiary_areBoundToTheBeneficiaryAndTheNewValues() {
+    final String update = "{\"beneficiaryId\":7,\"name\":\"Ana\",\"transferLimit\":100}";
+    final String base = hashOf(StepUpAction.UPDATE_BENEFICIARY, update);
+
+    assertNotEquals(base, hashOf(StepUpAction.UPDATE_BENEFICIARY, update.replace("7", "8")));
+    assertNotEquals(base, hashOf(StepUpAction.UPDATE_BENEFICIARY, update.replace("100", "101")));
+    assertNotEquals(base, hashOf(StepUpAction.UPDATE_BENEFICIARY, update.replace("Ana", "Eve")));
+    assertNotEquals(
+        hashOf(StepUpAction.DELETE_BENEFICIARY, "{\"beneficiaryId\":7}"),
+        hashOf(StepUpAction.DELETE_BENEFICIARY, "{\"beneficiaryId\":8}"));
+    // One action's grant can never serve another.
+    assertNotEquals(
+        hashOf(StepUpAction.DELETE_BENEFICIARY, "{\"beneficiaryId\":7}"),
+        hashOf(StepUpAction.UPDATE_BENEFICIARY, "{\"beneficiaryId\":7}"));
+  }
+
+  @Test
+  void theAmountOfABeneficiaryActionIsItsTransferLimit() {
+    assertEquals("transferLimit", StepUpAction.ADD_BENEFICIARY.amountField());
+    assertEquals("transferLimit", StepUpAction.UPDATE_BENEFICIARY.amountField());
+    assertEquals("transferAmount", StepUpAction.TPT_TRANSFER.amountField());
+  }
 }

@@ -140,6 +140,50 @@ class TransactionPinMigrationIntegrationTest {
 
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
+  void beneficiaryActions_areAddedToTheStockPolicyOnly(boolean mariaDb) throws Exception {
+    final String stock = "TPT_TRANSFER,OWN_TRANSFER,CONFIRM_TRANSFER,APPROVE_SECOND_SIGNATURE";
+    final String read =
+        "SELECT esp.value FROM c_external_service_properties esp WHERE esp.name ="
+            + " 'protectedActions' AND esp.external_service_id = (SELECT id FROM"
+            + " c_external_service WHERE name = 'SELF_SERVICE_TRANSACTION_PIN')";
+    try (GenericContainer<?> database = newDatabase(mariaDb)) {
+      final var dataSource = prepareDatabase(database, mariaDb);
+      final var jdbc = new JdbcTemplate(dataSource);
+      migrate(dataSource, "096-transaction-pin.xml");
+      assertThat(jdbc.queryForObject(read, String.class)).isEqualTo(stock);
+
+      migrate(dataSource, "099-transaction-pin-beneficiary-actions.xml");
+      migrate(dataSource, "099-transaction-pin-beneficiary-actions.xml");
+
+      assertThat(jdbc.queryForObject(read, String.class))
+          .isEqualTo(stock + ",ADD_BENEFICIARY,UPDATE_BENEFICIARY,DELETE_BENEFICIARY");
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void aNarrowedOrCustomPolicy_isLeftAlone(boolean mariaDb) throws Exception {
+    try (GenericContainer<?> database = newDatabase(mariaDb)) {
+      final var dataSource = prepareDatabase(database, mariaDb);
+      final var jdbc = new JdbcTemplate(dataSource);
+      migrate(dataSource, "096-transaction-pin.xml");
+      jdbc.update(
+          "UPDATE c_external_service_properties SET value = 'TPT_TRANSFER' WHERE name ="
+              + " 'protectedActions'");
+
+      migrate(dataSource, "099-transaction-pin-beneficiary-actions.xml");
+
+      assertThat(
+              jdbc.queryForObject(
+                  "SELECT value FROM c_external_service_properties WHERE name ="
+                      + " 'protectedActions'",
+                  String.class))
+          .isEqualTo("TPT_TRANSFER");
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
   void aUserCanHaveOnlyOnePin(boolean mariaDb) throws Exception {
     try (GenericContainer<?> database = newDatabase(mariaDb)) {
       final var dataSource = prepareDatabase(database, mariaDb);
