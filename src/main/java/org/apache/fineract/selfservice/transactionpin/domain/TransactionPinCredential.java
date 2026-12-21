@@ -62,6 +62,13 @@ public class TransactionPinCredential extends AbstractPersistableCustom<Long> {
   @Column(name = "reset_at")
   private LocalDateTime resetAt;
 
+  /**
+   * Raised whenever the PIN is changed or recovered. A grant remembers the version it was issued
+   * under, so it can never be used after the PIN changed (AC-14).
+   */
+  @Column(name = "credential_version", nullable = false)
+  private long credentialVersion;
+
   @Version
   @Column(name = "version", nullable = false)
   private Long version;
@@ -82,6 +89,7 @@ public class TransactionPinCredential extends AbstractPersistableCustom<Long> {
     credential.state = State.ACTIVE;
     credential.failedAttempts = 0;
     credential.enrolledAt = now;
+    credential.credentialVersion = 1L;
     return credential;
   }
 
@@ -141,6 +149,7 @@ public class TransactionPinCredential extends AbstractPersistableCustom<Long> {
   public void markChanged(final LocalDateTime now) {
     this.changedAt = now;
     this.state = State.ACTIVE;
+    this.credentialVersion++;
     registerSuccess();
   }
 
@@ -148,6 +157,7 @@ public class TransactionPinCredential extends AbstractPersistableCustom<Long> {
     this.resetAt = now;
     this.changedAt = now;
     this.state = State.ACTIVE;
+    this.credentialVersion++;
     registerSuccess();
   }
 
@@ -165,6 +175,10 @@ public class TransactionPinCredential extends AbstractPersistableCustom<Long> {
 
   public State getState() {
     return state;
+  }
+
+  public long getCredentialVersion() {
+    return credentialVersion;
   }
 
   public int getFailedAttempts() {

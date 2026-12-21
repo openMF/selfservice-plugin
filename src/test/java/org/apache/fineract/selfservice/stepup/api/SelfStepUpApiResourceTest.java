@@ -40,7 +40,6 @@ import org.apache.fineract.selfservice.stepup.service.StepUpCrypto;
 import org.apache.fineract.selfservice.stepup.service.StepUpSettings;
 import org.apache.fineract.selfservice.stepup.service.StepUpSettingsProvider;
 import org.apache.fineract.selfservice.stepup.totp.TotpService;
-import org.apache.fineract.selfservice.transactionpin.service.TransactionPinService;
 import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUser;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -62,7 +61,6 @@ class SelfStepUpApiResourceTest {
   @Mock private StepUpChallengeService challengeService;
   @Mock private StepUpSettingsProvider settingsProvider;
   @Mock private TotpService totpService;
-  @Mock private TransactionPinService transactionPinService;
   @Mock private HttpServletRequest request;
   @Mock private AppSelfServiceUser user;
 
@@ -82,7 +80,7 @@ class SelfStepUpApiResourceTest {
             new StepUpDataValidator(new FromJsonHelper()),
             new AuthorizationHeaderStepUpSessionResolver(),
             totpService,
-            transactionPinService);
+            java.util.List.of());
     when(context.authenticatedSelfServiceUser()).thenReturn(user);
     when(user.getId()).thenReturn(7L);
     when(user.getUsername()).thenReturn("ana");

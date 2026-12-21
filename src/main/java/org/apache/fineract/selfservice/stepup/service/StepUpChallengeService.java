@@ -13,7 +13,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.fineract.infrastructure.core.util.TransactionDateUtil;
 import org.apache.fineract.selfservice.stepup.data.StepUpChallengeData;
@@ -26,9 +25,6 @@ import org.apache.fineract.selfservice.stepup.domain.StepUpStatus;
 import org.apache.fineract.selfservice.stepup.event.StepUpEvent;
 import org.apache.fineract.selfservice.stepup.exception.StepUpException;
 import org.apache.fineract.selfservice.stepup.totp.TotpService;
-import org.apache.fineract.selfservice.transactionpin.exception.TransactionPinException;
-import org.apache.fineract.selfservice.transactionpin.service.TransactionPinService;
-import org.apache.fineract.selfservice.transactionpin.service.TransactionPinSettings;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -63,7 +59,7 @@ public class StepUpChallengeService {
   private final Map<StepUpChannel, StepUpDeliveryChannel> deliveryChannels;
   private final TransactionDateUtil transactionDateUtil;
   private final ApplicationEventPublisher eventPublisher;
-  private final TransactionPinService transactionPinService;
+  private final List<StepUpProtectionExtension> extensions;
 
   public StepUpChallengeService(
       final StepUpChallengeRepository repository,
@@ -73,9 +69,9 @@ public class StepUpChallengeService {
       final List<StepUpDeliveryChannel> deliveryChannelList,
       final TransactionDateUtil transactionDateUtil,
       final ApplicationEventPublisher eventPublisher,
-      final TransactionPinService transactionPinService) {
+      final List<StepUpProtectionExtension> extensions) {
+    this.extensions = extensions;
     this.repository = repository;
-    this.transactionPinService = transactionPinService;
     this.settingsProvider = settingsProvider;
     this.crypto = crypto;
     this.totpService = totpService;
@@ -110,21 +106,13 @@ public class StepUpChallengeService {
     if (!settings.enabled()) {
       throw StepUpException.disabled();
     }
-    if (!settings.isProtected(action) && !transactionPinService.protects(action)) {
+    if (!settings.isProtected(action)
+        && extensions.stream().noneMatch(e -> e.allowsChallenges(action))) {
       throw StepUpException.actionNotProtected(action);
     }
     final Long userId = contact.userId();
     final boolean totp = channel == StepUpChannel.TOTP;
-    final boolean pin = channel == StepUpChannel.TRANSACTION_PIN;
-    // Nothing is generated or sent for these: the user types the code of the app or the PIN.
-    final boolean codeless = totp || pin;
-    if (pin) {
-      // Only operations that the tenant protects with the PIN; never the management of the PIN.
-      if (!transactionPinService.requiresPin(action)) {
-        throw StepUpException.channelUnavailable();
-      }
-      transactionPinService.requireUsable(userId);
-    } else if (totp) {
+    if (totp) {
       if (!settings.isChannelAllowed(channel) || !totpService.hasActive(userId)) {
         throw StepUpException.channelUnavailable();
       }
@@ -133,7 +121,7 @@ public class StepUpChallengeService {
         || onlyAuthenticatorAllowed(settings, userId)) {
       throw StepUpException.channelUnavailable();
     }
-    if (!codeless && !crypto.hasUsableSecret()) {
+    if (!totp && !crypto.hasUsableSecret()) {
       log.error(
           "Step-up is enabled but the tenant property '{}' of '{}' is missing or shorter than {}"
               + " characters; refusing to issue challenges.",
@@ -162,15 +150,9 @@ public class StepUpChallengeService {
       throw StepUpException.rateLimited(settings.challengeRateWindowSeconds());
     }
 
-    // A PIN challenge and the additional-factor challenge of the same operation coexist (AC-11):
-    // only a challenge of the same kind is superseded.
     final List<StepUpChallenge> open =
-        repository
-            .findByUserActionAndStatusIn(
-                userId, action, List.of(StepUpStatus.PENDING, StepUpStatus.VERIFIED))
-            .stream()
-            .filter(c -> (c.getChannel() == StepUpChannel.TRANSACTION_PIN) == pin)
-            .toList();
+        repository.findByUserActionAndStatusIn(
+            userId, action, List.of(StepUpStatus.PENDING, StepUpStatus.VERIFIED));
     for (final StepUpChallenge previous : open) {
       previous.supersede();
     }
@@ -180,10 +162,8 @@ public class StepUpChallengeService {
 
     // The code of an authenticator app is produced by the app: nothing is generated, stored or
     // sent.
-    final String otp = codeless ? null : crypto.generateOtp(settings.otpLength());
-    final String salt = codeless ? null : crypto.newSalt();
-    final TransactionPinSettings pinSettings = pin ? transactionPinService.settings() : null;
-    final int ttlSeconds = pin ? pinSettings.challengeTtlSeconds() : settings.otpTtlSeconds();
+    final String otp = totp ? null : crypto.generateOtp(settings.otpLength());
+    final String salt = totp ? null : crypto.newSalt();
     final StepUpChallenge challenge =
         StepUpChallenge.issue(
             userId,
@@ -191,15 +171,15 @@ public class StepUpChallengeService {
             action,
             StepUpPayloadHasher.hash(action, payloadValues),
             channel,
-            codeless ? null : crypto.hashOtp(otp, salt),
+            totp ? null : crypto.hashOtp(otp, salt),
             salt,
-            pin ? pinSettings.maxAttempts() : settings.maxAttempts(),
+            settings.maxAttempts(),
             now,
-            now.plusSeconds(ttlSeconds),
+            now.plusSeconds(settings.otpTtlSeconds()),
             ipAddress);
     repository.saveAndFlush(challenge);
 
-    if (!codeless) {
+    if (!totp) {
       deliverAfterCommit(
           contact, channel, otp, action, settings.otpTtlSeconds(), locale, ipAddress);
     }
@@ -237,23 +217,6 @@ public class StepUpChallengeService {
       final Long userId,
       final String sessionHash,
       final String ipAddress) {
-    return verify(challengeId, otp, recoveryCode, null, userId, sessionHash, ipAddress);
-  }
-
-  /**
-   * Checks the code. A {@code TRANSACTION_PIN} challenge takes only {@code pin}; the other channels
-   * never accept it. The PIN is passed straight to {@link TransactionPinService#verify} and is not
-   * kept, logged or echoed.
-   */
-  @Transactional(noRollbackFor = StepUpException.class)
-  public StepUpGrantData verify(
-      final Long challengeId,
-      final String otp,
-      final String recoveryCode,
-      final String pin,
-      final Long userId,
-      final String sessionHash,
-      final String ipAddress) {
     final StepUpSettings settings = settingsProvider.current();
     if (!settings.enabled()) {
       throw StepUpException.disabled();
@@ -287,14 +250,7 @@ public class StepUpChallengeService {
     // What the client is told is left: for the app the smaller of the two counts, because the
     // authenticator (per user) can lock before this challenge runs out of attempts.
     int attemptsLeftForClient = Integer.MAX_VALUE;
-    if (challenge.getChannel() == StepUpChannel.TRANSACTION_PIN) {
-      return verifyPin(challenge, otp, recoveryCode, pin, userId, now, ipAddress);
-    }
-    if (pin != null) {
-      // A PIN is never accepted on another channel; counted as a malformed code.
-      correct = false;
-      failureReason = "otp.malformed";
-    } else if (challenge.getChannel() == StepUpChannel.TOTP) {
+    if (challenge.getChannel() == StepUpChannel.TOTP) {
       // The authenticator keeps its own count of wrong codes (per user, so new challenges do not
       // reset it); when that count locks it, the request is refused without counting twice.
       final TotpService.Verification result =
@@ -366,8 +322,7 @@ public class StepUpChallengeService {
     if (!challenge.isPending()) {
       throw StepUpException.invalid();
     }
-    if (challenge.getChannel() == StepUpChannel.TOTP
-        || challenge.getChannel() == StepUpChannel.TRANSACTION_PIN) {
+    if (challenge.getChannel() == StepUpChannel.TOTP) {
       throw StepUpException.resendUnsupported();
     }
     if (challenge.isExpired(now)) {
@@ -463,61 +418,6 @@ public class StepUpChallengeService {
     throw StepUpException.invalid();
   }
 
-  /**
-   * Like {@link #consumeGrant(String, Long, String, StepUpAction, String, String)}, but the grant
-   * must come from one of {@code channels}: a transfer protected by the transaction PIN accepts
-   * only a PIN grant as its main token, and only an SMS, e-mail or authenticator grant as its
-   * additional factor. A grant from another channel is refused like any mismatch and is not
-   * consumed.
-   */
-  @Transactional(noRollbackFor = StepUpException.class)
-  public void consumeGrant(
-      final String grantToken,
-      final Long userId,
-      final String sessionHash,
-      final StepUpAction action,
-      final String payloadHash,
-      final Set<StepUpChannel> channels,
-      final String ipAddress) {
-    final LocalDateTime now = now();
-    final String grantHash = StepUpCrypto.sha256Hex(grantToken);
-    final int consumed =
-        repository.consumeGrantFromChannels(
-            grantHash,
-            userId,
-            sessionHash,
-            action,
-            payloadHash,
-            StepUpStatus.VERIFIED,
-            StepUpStatus.CONSUMED,
-            now,
-            channels);
-    final Optional<StepUpChallenge> challenge = repository.findByGrantHash(grantHash);
-    if (consumed == 1) {
-      challenge.ifPresent(c -> publish(StepUpEvent.Type.CONSUMED, c, null, now, ipAddress));
-      return;
-    }
-    final String reason =
-        challenge
-            .map(
-                c ->
-                    c.getStatus() == StepUpStatus.VERIFIED && !channels.contains(c.getChannel())
-                        ? "channel.mismatch"
-                        : rejectionReason(c, userId, sessionHash, action, payloadHash, now))
-            .orElse("token.unknown");
-    eventPublisher.publishEvent(
-        new StepUpEvent(
-            StepUpEvent.Type.REJECTED,
-            challenge.map(StepUpChallenge::getId).orElse(null),
-            userId,
-            action,
-            challenge.map(StepUpChallenge::getChannel).orElse(null),
-            reason,
-            now,
-            ipAddress));
-    throw StepUpException.invalid();
-  }
-
   private static String rejectionReason(
       final StepUpChallenge c,
       final Long userId,
@@ -544,64 +444,6 @@ public class StepUpChallengeService {
       return "grant.expired";
     }
     return "unknown";
-  }
-
-  // ---------------------------------------------------------------------------------------------
-  // Transaction PIN
-  // ---------------------------------------------------------------------------------------------
-
-  /**
-   * Second half of {@link #verify} for a PIN challenge (the challenge is already loaded under a
-   * lock, pending and not expired). The per-user counter of {@link TransactionPinService} is the
-   * one that locks; the challenge counts too, so one challenge can never be used for more guesses
-   * than the policy allows.
-   */
-  private StepUpGrantData verifyPin(
-      final StepUpChallenge challenge,
-      final String otp,
-      final String recoveryCode,
-      final String pin,
-      final Long userId,
-      final LocalDateTime now,
-      final String ipAddress) {
-    final TransactionPinSettings pinSettings = transactionPinService.settings();
-    // Only the PIN is accepted here; an OTP or recovery code is checked as a (wrong) PIN so the
-    // channel does not become a format oracle.
-    final String candidate = otp == null && recoveryCode == null ? pin : null;
-    final TransactionPinService.Verification result =
-        transactionPinService.verify(userId, candidate, challenge.getId(), ipAddress);
-    if (result.outcome() == TransactionPinService.Outcome.LOCKED) {
-      throw TransactionPinException.locked(result.retryAfterSeconds());
-    }
-    if (!result.accepted()) {
-      final boolean challengeLocked =
-          challenge.registerFailedAttempt(now, pinSettings.lockoutSeconds());
-      repository.saveAndFlush(challenge);
-      final boolean userLocked = result.failuresRemaining() <= 0;
-      publish(
-          challengeLocked || userLocked ? StepUpEvent.Type.LOCKED : StepUpEvent.Type.FAILED,
-          challenge,
-          candidate == null ? "pin.malformed" : "pin.mismatch",
-          now,
-          ipAddress);
-      if (userLocked) {
-        throw TransactionPinException.locked(
-            result.retryAfterSeconds() > 0
-                ? result.retryAfterSeconds()
-                : pinSettings.lockoutSeconds());
-      }
-      if (challengeLocked) {
-        throw TransactionPinException.locked(pinSettings.lockoutSeconds());
-      }
-      throw TransactionPinException.invalid(
-          Math.min(challenge.attemptsRemaining(), result.failuresRemaining()));
-    }
-    final String grantToken = crypto.newGrantToken();
-    final LocalDateTime grantExpiry = now.plusSeconds(pinSettings.grantTtlSeconds());
-    challenge.markVerified(StepUpCrypto.sha256Hex(grantToken), grantExpiry, now);
-    repository.saveAndFlush(challenge);
-    publish(StepUpEvent.Type.VERIFIED, challenge, null, now, ipAddress);
-    return new StepUpGrantData(grantToken, challenge.getAction().name(), grantExpiry.toString());
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -641,7 +483,6 @@ public class StepUpChallengeService {
         challenge.attemptsRemaining(),
         challenge.resendAvailableAt(settings.resendCooldownSeconds()).toString(),
         challenge.getChannel() == StepUpChannel.TOTP
-                || challenge.getChannel() == StepUpChannel.TRANSACTION_PIN
             ? 0
             : Math.max(0, settings.maxResends() - challenge.getResendCount()));
   }

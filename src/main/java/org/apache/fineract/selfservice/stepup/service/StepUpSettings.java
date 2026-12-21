@@ -98,10 +98,6 @@ public record StepUpSettings(
    * which would switch the authenticator on for tenants that never asked for it.
    */
   public boolean isChannelAllowed(final StepUpChannel channel) {
-    if (channel == StepUpChannel.TRANSACTION_PIN) {
-      // Governed by SELF_SERVICE_TRANSACTION_PIN, never by this list.
-      return false;
-    }
     if (channel == StepUpChannel.TOTP) {
       return totpEnabled;
     }

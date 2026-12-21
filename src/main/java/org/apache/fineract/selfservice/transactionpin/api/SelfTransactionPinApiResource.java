@@ -6,7 +6,6 @@
  */
 package org.apache.fineract.selfservice.transactionpin.api;
 
-import com.google.gson.Gson;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
@@ -17,7 +16,6 @@ import jakarta.ws.rs.GET;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.Produces;
-import jakarta.ws.rs.core.CacheControl;
 import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
@@ -60,9 +58,6 @@ import org.springframework.stereotype.Component;
             + " on too).")
 @RequiredArgsConstructor
 public class SelfTransactionPinApiResource {
-
-  private static final Gson GSON = new Gson();
-  private static final CacheControl NO_STORE = noStore();
 
   private final PlatformSelfServiceSecurityContext context;
   private final TransactionPinService transactionPinService;
@@ -205,17 +200,6 @@ public class SelfTransactionPinApiResource {
   }
 
   private static Response ok(final Object body) {
-    return Response.ok(GSON.toJson(body), MediaType.APPLICATION_JSON)
-        .cacheControl(NO_STORE)
-        .header("Pragma", "no-cache")
-        .build();
-  }
-
-  private static CacheControl noStore() {
-    final CacheControl cacheControl = new CacheControl();
-    cacheControl.setNoStore(true);
-    cacheControl.setNoCache(true);
-    cacheControl.setPrivate(true);
-    return cacheControl;
+    return NoStoreResponses.ok(body);
   }
 }

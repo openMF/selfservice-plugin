@@ -15,14 +15,15 @@ import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.apache.fineract.infrastructure.core.util.TransactionDateUtil;
 import org.apache.fineract.selfservice.stepup.domain.StepUpAction;
-import org.apache.fineract.selfservice.stepup.domain.StepUpChallenge;
-import org.apache.fineract.selfservice.stepup.domain.StepUpChallengeRepository;
-import org.apache.fineract.selfservice.stepup.domain.StepUpChannel;
-import org.apache.fineract.selfservice.stepup.domain.StepUpStatus;
 import org.apache.fineract.selfservice.stepup.exception.StepUpException;
 import org.apache.fineract.selfservice.stepup.service.StepUpSettingsProvider;
 import org.apache.fineract.selfservice.transactionpin.data.TransactionPinResultData;
 import org.apache.fineract.selfservice.transactionpin.data.TransactionPinStatusData;
+import org.apache.fineract.selfservice.transactionpin.domain.TransactionAuthorizationChallenge;
+import org.apache.fineract.selfservice.transactionpin.domain.TransactionAuthorizationChallengeRepository;
+import org.apache.fineract.selfservice.transactionpin.domain.TransactionAuthorizationGrant;
+import org.apache.fineract.selfservice.transactionpin.domain.TransactionAuthorizationGrantRepository;
+import org.apache.fineract.selfservice.transactionpin.domain.TransactionAuthorizationStatus;
 import org.apache.fineract.selfservice.transactionpin.domain.TransactionPinCredential;
 import org.apache.fineract.selfservice.transactionpin.domain.TransactionPinCredentialRepository;
 import org.apache.fineract.selfservice.transactionpin.domain.TransactionPinHistory;
@@ -74,8 +75,10 @@ public class TransactionPinService {
     }
   }
 
-  private static final List<StepUpStatus> OPEN =
-      List.of(StepUpStatus.PENDING, StepUpStatus.VERIFIED);
+  private static final List<TransactionAuthorizationStatus> OPEN =
+      List.of(
+          TransactionAuthorizationStatus.PENDING,
+          TransactionAuthorizationStatus.AWAITING_ADDITIONAL_FACTOR);
 
   private final TransactionPinCredentialRepository credentialRepository;
   private final TransactionPinHistoryRepository historyRepository;
@@ -83,7 +86,8 @@ public class TransactionPinService {
   private final StepUpSettingsProvider stepUpSettingsProvider;
   private final TransactionPinHasher hasher;
   private final TransactionPinBindingResolver bindingResolver;
-  private final StepUpChallengeRepository challengeRepository;
+  private final TransactionAuthorizationChallengeRepository challengeRepository;
+  private final TransactionAuthorizationGrantRepository grantRepository;
   private final TransactionDateUtil transactionDateUtil;
   private final ApplicationEventPublisher eventPublisher;
 
@@ -94,6 +98,14 @@ public class TransactionPinService {
   /** Current tenant policy. */
   public TransactionPinSettings settings() {
     return settingsProvider.current();
+  }
+
+  /** Version of the user's PIN credential; a grant is only valid under the version it had. */
+  @Transactional(readOnly = true)
+  public Optional<Long> currentCredentialVersion(final Long userId) {
+    return credentialRepository
+        .findByAppUserId(userId)
+        .map(TransactionPinCredential::getCredentialVersion);
   }
 
   /** {@code true} when step-up and the PIN are both on for the tenant. */
@@ -248,7 +260,11 @@ public class TransactionPinService {
             .findByAppUserIdForUpdate(userId)
             .orElseThrow(TransactionPinException::notEnrolled);
     requireNotBlockedByState(credential);
+    final boolean lockEnded = credential.getLockedUntil() != null && !credential.isLocked(now);
     credential.releaseExpiredLock(now);
+    if (lockEnded) {
+      publish(TransactionPinEvent.Type.UNLOCKED, userId, challengeId, null, now, ipAddress);
+    }
     if (credential.isLocked(now)) {
       credentialRepository.saveAndFlush(credential);
       publish(
@@ -435,7 +451,7 @@ public class TransactionPinService {
     replace(credential, newPin, binding, settings, now);
     credential.markChanged(now);
     credentialRepository.saveAndFlush(credential);
-    cancelOpenPinChallenges(userId);
+    invalidateAuthorizations(userId);
     publish(TransactionPinEvent.Type.CHANGED, userId, null, null, now, ipAddress);
     return new TransactionPinResultData(credential.status(now).name(), now.toString());
   }
@@ -487,7 +503,7 @@ public class TransactionPinService {
     replace(credential, newPin, binding, settings, now);
     credential.markRecovered(now);
     credentialRepository.saveAndFlush(credential);
-    cancelOpenPinChallenges(userId);
+    invalidateAuthorizations(userId);
     publish(TransactionPinEvent.Type.RECOVERED, userId, null, null, now, ipAddress);
     return new TransactionPinResultData(credential.status(now).name(), now.toString());
   }
@@ -585,12 +601,15 @@ public class TransactionPinService {
     credential.replaceHash(hashed.encoded(), hashed.pepperVersion());
   }
 
-  /** Supersedes every open PIN challenge of the user, which also voids their unused grants. */
-  private void cancelOpenPinChallenges(final Long userId) {
-    final List<StepUpChallenge> open =
-        challengeRepository.findByUserChannelAndStatusIn(
-            userId, StepUpChannel.TRANSACTION_PIN, OPEN);
-    for (final StepUpChallenge challenge : open) {
+  /** Voids every unused grant and open challenge of the user (PIN changed or recovered). */
+  private void invalidateAuthorizations(final Long userId) {
+    grantRepository.revokeIssued(
+        userId,
+        TransactionAuthorizationGrant.Status.ISSUED,
+        TransactionAuthorizationGrant.Status.REVOKED);
+    final List<TransactionAuthorizationChallenge> open =
+        challengeRepository.findByUserAndStatusIn(userId, OPEN);
+    for (final TransactionAuthorizationChallenge challenge : open) {
       challenge.supersede();
     }
     if (!open.isEmpty()) {

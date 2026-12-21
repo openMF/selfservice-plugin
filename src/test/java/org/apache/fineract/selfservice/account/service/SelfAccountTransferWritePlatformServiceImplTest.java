@@ -92,6 +92,7 @@ import org.apache.fineract.selfservice.security.service.PlatformSelfServiceSecur
 import org.apache.fineract.selfservice.stepup.domain.StepUpAction;
 import org.apache.fineract.selfservice.stepup.exception.StepUpException;
 import org.apache.fineract.selfservice.stepup.service.StepUpGuard;
+import org.apache.fineract.selfservice.transactionpin.service.TransactionAuthorizationGuard;
 import org.apache.fineract.selfservice.stepup.service.StepUpPayloadHasher;
 import org.apache.fineract.selfservice.stepup.service.StepUpTransferPayloads;
 import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUser;
@@ -161,6 +162,7 @@ class SelfAccountTransferWritePlatformServiceImplTest {
   @Mock private HttpServletRequest httpRequest;
   @Mock private NotificationDeliveryModeUtil notificationDeliveryModeUtil;
   @Mock private StepUpGuard stepUpGuard;
+  @Mock private TransactionAuthorizationGuard authorizationGuard;
   @Mock private SelfServiceTransferApprovalRepository transferApprovalRepository;
   @Mock private AppSelfServiceUserRepository appSelfServiceUserRepository;
   @Mock private TransactionTemplate transactionTemplate;
@@ -1292,7 +1294,7 @@ class SelfAccountTransferWritePlatformServiceImplTest {
     numericSourceAccount(SAVINGS_ID, ownSavings);
     org.mockito.Mockito.doThrow(StepUpException.required(StepUpAction.CONFIRM_TRANSFER))
         .when(stepUpGuard)
-        .requireIfProtected(eq(StepUpAction.CONFIRM_TRANSFER), any(), any(), any());
+        .requireIfProtected(eq(StepUpAction.CONFIRM_TRANSFER), any(), any());
 
     StepUpException ex =
         assertThrows(
@@ -1317,14 +1319,14 @@ class SelfAccountTransferWritePlatformServiceImplTest {
     numericSourceAccount(SAVINGS_ID, ownSavings);
     org.mockito.Mockito.doThrow(StepUpException.invalid())
         .when(stepUpGuard)
-        .requireIfProtected(any(), any(), any(), any());
+        .requireIfProtected(any(), any(), any());
 
     assertThrows(
         StepUpException.class, () -> service.confirmTransfer(confirmRequest("PIN"), httpRequest));
 
     ArgumentCaptor<Supplier<String>> hash = ArgumentCaptor.forClass(Supplier.class);
     verify(stepUpGuard)
-        .requireIfProtected(eq(StepUpAction.CONFIRM_TRANSFER), eq(httpRequest), hash.capture(), any());
+        .requireIfProtected(eq(StepUpAction.CONFIRM_TRANSFER), eq(httpRequest), hash.capture());
     assertEquals(
         StepUpPayloadHasher.hash(
             StepUpAction.CONFIRM_TRANSFER,
@@ -1359,7 +1361,7 @@ class SelfAccountTransferWritePlatformServiceImplTest {
 
     assertDoesNotThrow(() -> service.confirmTransfer(confirmRequest("PIN"), httpRequest));
 
-    verify(stepUpGuard).requireIfProtected(eq(StepUpAction.CONFIRM_TRANSFER), any(), any(), any());
+    verify(stepUpGuard).requireIfProtected(eq(StepUpAction.CONFIRM_TRANSFER), any(), any());
     verify(pinExternalTransferService).executePinTransfer(any());
     // the legacy in-line OTP is not consulted at all
     verifyNoInteractions(registrationRepository);
@@ -1424,13 +1426,13 @@ class SelfAccountTransferWritePlatformServiceImplTest {
     numericSourceAccount(1L, savingsAccount(1L, ownClient, BigDecimal.TEN));
     org.mockito.Mockito.doThrow(StepUpException.required(StepUpAction.TPT_TRANSFER))
         .when(stepUpGuard)
-        .requireIfProtected(any(), any(), any(), any());
+        .requireIfProtected(any(), any(), any());
 
     assertThrows(StepUpException.class, () -> service.createTransfer("tpt", "{}", httpRequest));
 
     ArgumentCaptor<Supplier<String>> hash = ArgumentCaptor.forClass(Supplier.class);
     verify(stepUpGuard)
-        .requireIfProtected(eq(StepUpAction.TPT_TRANSFER), eq(httpRequest), hash.capture(), any());
+        .requireIfProtected(eq(StepUpAction.TPT_TRANSFER), eq(httpRequest), hash.capture());
     assertEquals(
         StepUpPayloadHasher.hash(
             StepUpAction.TPT_TRANSFER,
@@ -1445,11 +1447,11 @@ class SelfAccountTransferWritePlatformServiceImplTest {
     numericSourceAccount(1L, savingsAccount(1L, ownClient, BigDecimal.TEN));
     org.mockito.Mockito.doThrow(StepUpException.invalid())
         .when(stepUpGuard)
-        .requireIfProtected(any(), any(), any(), any());
+        .requireIfProtected(any(), any(), any());
 
     assertThrows(StepUpException.class, () -> service.createTransfer("", "{}", httpRequest));
 
-    verify(stepUpGuard).requireIfProtected(eq(StepUpAction.OWN_TRANSFER), any(), any(), any());
+    verify(stepUpGuard).requireIfProtected(eq(StepUpAction.OWN_TRANSFER), any(), any());
     verifyNoInteractions(accountTransfersWritePlatformService);
   }
 
@@ -2029,7 +2031,7 @@ class SelfAccountTransferWritePlatformServiceImplTest {
     ArgumentCaptor<Supplier<String>> hash = ArgumentCaptor.forClass(Supplier.class);
     verify(stepUpGuard)
         .requireIfProtected(
-            eq(StepUpAction.APPROVE_SECOND_SIGNATURE), eq(httpRequest), hash.capture(), any());
+            eq(StepUpAction.APPROVE_SECOND_SIGNATURE), eq(httpRequest), hash.capture());
     assertEquals(
         StepUpPayloadHasher.hash(StepUpAction.APPROVE_SECOND_SIGNATURE, Map.of("approvalId", "5")),
         hash.getValue().get());
@@ -2056,7 +2058,7 @@ class SelfAccountTransferWritePlatformServiceImplTest {
     initiatorCanStillTransfer();
     org.mockito.Mockito.doThrow(StepUpException.invalid())
         .when(stepUpGuard)
-        .requireIfProtected(eq(StepUpAction.APPROVE_SECOND_SIGNATURE), any(), any(), any());
+        .requireIfProtected(eq(StepUpAction.APPROVE_SECOND_SIGNATURE), any(), any());
 
     assertThrows(StepUpException.class, () -> service.approveTransfer(APPROVAL_ID, httpRequest));
 
@@ -2164,7 +2166,7 @@ class SelfAccountTransferWritePlatformServiceImplTest {
 
     assertTrue(errorCodes(ex).contains("initiator.inactive"));
     verifyNoInteractions(pinExternalTransferService);
-    verify(stepUpGuard, never()).requireIfProtected(any(), any(), any(), any());
+    verify(stepUpGuard, never()).requireIfProtected(any(), any(), any());
     verify(transferApprovalRepository, never()).decide(any(), any(), any(), any(), any());
   }
 
@@ -2183,7 +2185,7 @@ class SelfAccountTransferWritePlatformServiceImplTest {
             () -> service.approveTransfer(APPROVAL_ID, httpRequest));
 
     assertEquals("validation.msg.accounttransfer.toAccountType.not.supported", errorCodes(ex));
-    verify(stepUpGuard, never()).requireIfProtected(any(), any(), any(), any());
+    verify(stepUpGuard, never()).requireIfProtected(any(), any(), any());
     verify(transferApprovalRepository, never()).decide(any(), any(), any(), any(), any());
     verifyNoInteractions(accountTransfersWritePlatformService);
   }
@@ -2208,7 +2210,7 @@ class SelfAccountTransferWritePlatformServiceImplTest {
             () -> service.approveTransfer(APPROVAL_ID, httpRequest));
 
     assertTrue(errorCodes(error).contains("fee.reconfirmation.required"));
-    verify(stepUpGuard, never()).requireIfProtected(any(), any(), any(), any());
+    verify(stepUpGuard, never()).requireIfProtected(any(), any(), any());
     verify(transferApprovalRepository, never()).decide(any(), any(), any(), any(), any());
     verifyNoInteractions(pinExternalTransferService, feeCollectionService);
   }
@@ -2229,7 +2231,7 @@ class SelfAccountTransferWritePlatformServiceImplTest {
 
     assertTrue(errorCodes(ex).contains("insufficient.account.balance"));
     verifyNoInteractions(pinExternalTransferService);
-    verify(stepUpGuard, never()).requireIfProtected(any(), any(), any(), any());
+    verify(stepUpGuard, never()).requireIfProtected(any(), any(), any());
     verify(transferApprovalRepository, never()).decide(any(), any(), any(), any(), any());
   }
 
@@ -2468,7 +2470,7 @@ class SelfAccountTransferWritePlatformServiceImplTest {
         BeneficiaryTransferLimitExceededException.class,
         () -> service.approveTransfer(APPROVAL_ID, httpRequest));
 
-    verify(stepUpGuard, never()).requireIfProtected(any(), any(), any(), any());
+    verify(stepUpGuard, never()).requireIfProtected(any(), any(), any());
     verify(transferApprovalRepository, never()).decide(any(), any(), any(), any(), any());
     verifyNoInteractions(accountTransfersWritePlatformService);
   }

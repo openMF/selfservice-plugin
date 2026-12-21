@@ -32,12 +32,13 @@ import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.apache.fineract.infrastructure.core.util.TransactionDateUtil;
 import org.apache.fineract.selfservice.stepup.domain.StepUpAction;
-import org.apache.fineract.selfservice.stepup.domain.StepUpChallenge;
-import org.apache.fineract.selfservice.stepup.domain.StepUpChallengeRepository;
-import org.apache.fineract.selfservice.stepup.domain.StepUpChannel;
 import org.apache.fineract.selfservice.stepup.service.StepUpSettings;
 import org.apache.fineract.selfservice.stepup.service.StepUpSettingsProvider;
 import org.apache.fineract.selfservice.transactionpin.data.TransactionPinStatusData;
+import org.apache.fineract.selfservice.transactionpin.domain.TransactionAuthorizationChallenge;
+import org.apache.fineract.selfservice.transactionpin.domain.TransactionAuthorizationChallengeRepository;
+import org.apache.fineract.selfservice.transactionpin.domain.TransactionAuthorizationGrant;
+import org.apache.fineract.selfservice.transactionpin.domain.TransactionAuthorizationGrantRepository;
 import org.apache.fineract.selfservice.transactionpin.domain.TransactionPinCredential;
 import org.apache.fineract.selfservice.transactionpin.domain.TransactionPinCredentialRepository;
 import org.apache.fineract.selfservice.transactionpin.domain.TransactionPinHistory;
@@ -72,7 +73,8 @@ class TransactionPinServiceTest {
   @Mock private TransactionPinSettingsProvider settingsProvider;
   @Mock private StepUpSettingsProvider stepUpSettingsProvider;
   @Mock private TransactionPinBindingResolver bindingResolver;
-  @Mock private StepUpChallengeRepository challengeRepository;
+  @Mock private TransactionAuthorizationChallengeRepository challengeRepository;
+  @Mock private TransactionAuthorizationGrantRepository grantRepository;
   @Mock private TransactionDateUtil transactionDateUtil;
   @Mock private ApplicationEventPublisher eventPublisher;
 
@@ -138,8 +140,7 @@ class TransactionPinServiceTest {
             })
         .when(historyRepository)
         .deleteAll(anyList());
-    when(challengeRepository.findByUserChannelAndStatusIn(any(), any(), anyList()))
-        .thenReturn(List.of());
+    when(challengeRepository.findByUserAndStatusIn(any(), anyList())).thenReturn(List.of());
     service =
         new TransactionPinService(
             credentialRepository,
@@ -149,6 +150,7 @@ class TransactionPinServiceTest {
             hasher,
             bindingResolver,
             challengeRepository,
+            grantRepository,
             transactionDateUtil,
             eventPublisher);
   }
@@ -336,9 +338,8 @@ class TransactionPinServiceTest {
   void change_replacesTheHash_keepsHistory_andCancelsOpenPinChallenges() {
     final TransactionPinCredential credential = enrolled(PIN);
     final String oldHash = credential.getPinHash();
-    final StepUpChallenge open = mock(StepUpChallenge.class);
-    when(challengeRepository.findByUserChannelAndStatusIn(
-            eq(USER), eq(StepUpChannel.TRANSACTION_PIN), anyList()))
+    final TransactionAuthorizationChallenge open = mock(TransactionAuthorizationChallenge.class);
+    when(challengeRepository.findByUserAndStatusIn(eq(USER), anyList()))
         .thenReturn(List.of(open));
 
     service.change(USER, PIN, OTHER_PIN, OTHER_PIN, IP, () -> {});
@@ -348,6 +349,12 @@ class TransactionPinServiceTest {
     assertEquals(oldHash, history.get(0).getPinHash());
     assertEquals(T0, credential.getChangedAt());
     verify(open).supersede();
+    verify(grantRepository)
+        .revokeIssued(
+            USER,
+            TransactionAuthorizationGrant.Status.ISSUED,
+            TransactionAuthorizationGrant.Status.REVOKED);
+    assertEquals(2L, credential.getCredentialVersion());
   }
 
   @Test

@@ -14,14 +14,13 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import org.apache.fineract.infrastructure.core.data.ApiParameterError;
 import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidationException;
 import org.apache.fineract.infrastructure.core.serialization.FromJsonHelper;
-import org.apache.fineract.selfservice.stepup.api.StepUpDataValidator;
+import org.apache.fineract.selfservice.stepup.domain.StepUpAction;
 import org.junit.jupiter.api.Test;
 
 class TransactionPinDataValidatorTest {
 
   private final TransactionPinDataValidator validator =
       new TransactionPinDataValidator(new FromJsonHelper());
-  private final StepUpDataValidator stepUpValidator = new StepUpDataValidator(new FromJsonHelper());
 
   @Test
   void enroll_readsPinAndConfirmation() {
@@ -48,27 +47,38 @@ class TransactionPinDataValidatorTest {
   }
 
   @Test
-  void stepUpVerify_acceptsThePinAlone() {
-    final StepUpDataValidator.VerifyRequest request =
-        stepUpValidator.validateVerify("{\"pin\":\"284719\"}");
-    assertEquals("284719", request.pin());
-    assertNull(request.otp());
-    assertFalse(request.toString().contains("284719"));
+  void challenge_readsTheOperationAndItsPayload() {
+    final TransactionPinDataValidator.ChallengeRequest request =
+        validator.validateChallenge(
+            "{\"operationType\":\"tpt_transfer\",\"payload\":{\"fromAccountId\":\"1\","
+                + "\"fromAccountType\":\"2\",\"toAccountId\":\"3\",\"toAccountType\":\"2\","
+                + "\"transferAmount\":\"150.50\"}}");
+    assertEquals(StepUpAction.TPT_TRANSFER, request.operation());
+    assertEquals("150.5", request.payloadValues().get("transferAmount").replaceAll("0+$", ""));
   }
 
   @Test
-  void stepUpVerify_refusesThePinTogetherWithAnOtp() {
+  void challenge_refusesMissingPayloadFields_unknownOperations_andThePinsOwnManagement() {
     assertThrows(
         PlatformApiDataValidationException.class,
-        () -> stepUpValidator.validateVerify("{\"pin\":\"284719\",\"otp\":\"123456\"}"));
+        () -> validator.validateChallenge("{\"operationType\":\"TPT_TRANSFER\",\"payload\":{}}"));
+    assertThrows(
+        PlatformApiDataValidationException.class,
+        () -> validator.validateChallenge("{\"operationType\":\"NOPE\"}"));
+    assertThrows(
+        PlatformApiDataValidationException.class,
+        () -> validator.validateChallenge("{\"operationType\":\"MANAGE_TRANSACTION_PIN\"}"));
+    assertThrows(
+        PlatformApiDataValidationException.class, () -> validator.validateChallenge("{}"));
   }
 
   @Test
-  void stepUpVerify_aTooLongPinIsRefusedWithoutEchoingIt() {
+  void verifyPin_readsThePin_andNeverEchoesARejectedValue() {
+    assertEquals("284719", validator.validateVerifyPin("{\"pin\":\"284719\"}"));
     final PlatformApiDataValidationException ex =
         assertThrows(
             PlatformApiDataValidationException.class,
-            () -> stepUpValidator.validateVerify("{\"pin\":\"12345678901234567890\"}"));
+            () -> validator.validateVerifyPin("{\"pin\":\"12345678901234567890\"}"));
     assertNull(ex.getErrors().get(0).getValue());
   }
 }
