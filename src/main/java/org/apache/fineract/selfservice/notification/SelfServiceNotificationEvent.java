@@ -54,7 +54,8 @@ public class SelfServiceNotificationEvent extends ApplicationEvent {
     LOGIN_UNKNOWN_DEVICE("login-unknown-device"),
     SAVINGS_WITHDRAWAL("savings-withdrawal"),
     PAYMENT_LINK_CREATED("payment-link-created"),
-    STEP_UP_OTP("step-up-otp");
+    STEP_UP_OTP("step-up-otp"),
+    TRANSACTION_PIN_CHANGED("transaction-pin-changed");
 
     private final String templatePrefix;
 

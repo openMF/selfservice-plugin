@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+
+ Copyright since 2026 Mifos Initiative
+
+ <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
+ of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+-->
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+
+    <!--
+        Security notice sent when the transaction PIN is set up, changed or recovered
+        (event TRANSACTION_PIN_CHANGED). Never contains the PIN.
+        The unsuffixed template is Spanish (es-MX, the product default); "_EN" is English.
+        Placeholders: ${firstname} ${pinEvent} ${occurredAt}
+    -->
+
+    <changeSet author="fineract" id="ss-0097-1">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM m_template WHERE name = 'SELF_SERVICE_TRANSACTION_PIN_CHANGED_EMAIL_SUBJECT'
+            </sqlCheck>
+        </preConditions>
+        <insert tableName="m_template">
+            <column name="entity" valueNumeric="0"/>
+            <column name="type" valueNumeric="1"/>
+            <column name="name" value="SELF_SERVICE_TRANSACTION_PIN_CHANGED_EMAIL_SUBJECT"/>
+            <column name="text" value="Aviso de seguridad: NIP de transacciones"/>
+        </insert>
+    </changeSet>
+
+    <changeSet author="fineract" id="ss-0097-2">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM m_template WHERE name = 'SELF_SERVICE_TRANSACTION_PIN_CHANGED_EMAIL'
+            </sqlCheck>
+        </preConditions>
+        <insert tableName="m_template">
+            <column name="entity" valueNumeric="0"/>
+            <column name="type" valueNumeric="1"/>
+            <column name="name" value="SELF_SERVICE_TRANSACTION_PIN_CHANGED_EMAIL"/>
+            <column name="text" value="&lt;p&gt;Hola ${firstname},&lt;/p&gt;&lt;p&gt;Te avisamos que ${pinEvent} (${occurredAt}).&lt;/p&gt;&lt;p&gt;Si no fuiste tú, comunícate de inmediato con tu institución. Nunca te pediremos tu NIP por teléfono, correo o mensaje.&lt;/p&gt;"/>
+        </insert>
+    </changeSet>
+
+    <changeSet author="fineract" id="ss-0097-3">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM m_template WHERE name = 'SELF_SERVICE_TRANSACTION_PIN_CHANGED_SMS'
+            </sqlCheck>
+        </preConditions>
+        <insert tableName="m_template">
+            <column name="entity" valueNumeric="0"/>
+            <column name="type" valueNumeric="1"/>
+            <column name="name" value="SELF_SERVICE_TRANSACTION_PIN_CHANGED_SMS"/>
+            <column name="text" value="Aviso de seguridad: ${pinEvent}. Si no fuiste tú, comunícate de inmediato con tu institución. Nunca compartas tu NIP."/>
+        </insert>
+    </changeSet>
+
+    <changeSet author="fineract" id="ss-0097-4">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM m_template WHERE name = 'SELF_SERVICE_TRANSACTION_PIN_CHANGED_EMAIL_SUBJECT_EN'
+            </sqlCheck>
+        </preConditions>
+        <insert tableName="m_template">
+            <column name="entity" valueNumeric="0"/>
+            <column name="type" valueNumeric="1"/>
+            <column name="name" value="SELF_SERVICE_TRANSACTION_PIN_CHANGED_EMAIL_SUBJECT_EN"/>
+            <column name="text" value="Security notice: transaction PIN"/>
+        </insert>
+    </changeSet>
+
+    <changeSet author="fineract" id="ss-0097-5">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM m_template WHERE name = 'SELF_SERVICE_TRANSACTION_PIN_CHANGED_EMAIL_EN'
+            </sqlCheck>
+        </preConditions>
+        <insert tableName="m_template">
+            <column name="entity" valueNumeric="0"/>
+            <column name="type" valueNumeric="1"/>
+            <column name="name" value="SELF_SERVICE_TRANSACTION_PIN_CHANGED_EMAIL_EN"/>
+            <column name="text" value="&lt;p&gt;Hi ${firstname},&lt;/p&gt;&lt;p&gt;This is to let you know that ${pinEvent} (${occurredAt}).&lt;/p&gt;&lt;p&gt;If this was not you, contact your institution immediately. We will never ask for your PIN by phone, e-mail or message.&lt;/p&gt;"/>
+        </insert>
+    </changeSet>
+
+    <changeSet author="fineract" id="ss-0097-6">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM m_template WHERE name = 'SELF_SERVICE_TRANSACTION_PIN_CHANGED_SMS_EN'
+            </sqlCheck>
+        </preConditions>
+        <insert tableName="m_template">
+            <column name="entity" valueNumeric="0"/>
+            <column name="type" valueNumeric="1"/>
+            <column name="name" value="SELF_SERVICE_TRANSACTION_PIN_CHANGED_SMS_EN"/>
+            <column name="text" value="Security notice: ${pinEvent}. If this was not you, contact your institution immediately. Never share your PIN."/>
+        </insert>
+    </changeSet>
+
+</databaseChangeLog>

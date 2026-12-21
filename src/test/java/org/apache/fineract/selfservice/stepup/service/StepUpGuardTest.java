@@ -59,7 +59,8 @@ class StepUpGuardTest {
             settingsProvider,
             challengeService,
             securityContext,
-            new AuthorizationHeaderStepUpSessionResolver());
+            new AuthorizationHeaderStepUpSessionResolver(),
+            java.util.List.of());
     final AppSelfServiceUser user = mock(AppSelfServiceUser.class);
     when(user.getId()).thenReturn(7L);
     when(securityContext.authenticatedSelfServiceUser()).thenReturn(user);

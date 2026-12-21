@@ -26,6 +26,10 @@ final class StepUpMessages {
           english ? "authenticator app change" : "cambio de la app de autenticación";
       case APPROVE_SECOND_SIGNATURE ->
           english ? "transfer approval" : "aprobación de transferencia";
+      case MANAGE_TRANSACTION_PIN ->
+          english ? "transaction PIN setup or change" : "configuración o cambio del NIP";
+      case RESET_TRANSACTION_PIN ->
+          english ? "transaction PIN recovery" : "recuperación del NIP de transacciones";
     };
   }
 }
