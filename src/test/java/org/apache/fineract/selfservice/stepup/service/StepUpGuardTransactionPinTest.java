@@ -78,7 +78,7 @@ class StepUpGuardTransactionPinTest {
     final String basic =
         "Basic "
             + Base64.getEncoder()
-                .encodeToString(("ana:" + SESSION_TOKEN).getBytes(StandardCharsets.UTF_8));
+                .encodeToString(SESSION_TOKEN.getBytes(StandardCharsets.UTF_8));
     when(request.getHeader("Authorization")).thenReturn(basic);
     when(request.getHeader("X-Step-Up-Token")).thenReturn("pin-grant");
     when(request.getRemoteAddr()).thenReturn("10.0.0.9");

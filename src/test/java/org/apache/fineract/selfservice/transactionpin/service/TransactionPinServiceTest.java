@@ -225,6 +225,20 @@ class TransactionPinServiceTest {
   }
 
   @Test
+  void enroll_losingARaceOnTheUniqueConstraint_isAConflictNotAServerError() {
+    when(credentialRepository.findByAppUserIdForUpdate(USER)).thenReturn(Optional.empty());
+    when(credentialRepository.saveAndFlush(any(TransactionPinCredential.class)))
+        .thenThrow(new org.springframework.dao.DataIntegrityViolationException("uq"));
+
+    final TransactionPinException e =
+        assertThrows(
+            TransactionPinException.class, () -> service.enroll(USER, PIN, PIN, IP, () -> {}));
+
+    assertEquals("already.enrolled", code(e));
+    assertEquals(409, e.getHttpStatus());
+  }
+
+  @Test
   void enroll_isRefusedWhileStepUpIsOff() {
     when(stepUpSettingsProvider.current()).thenReturn(StepUpSettings.defaults());
     final TransactionPinException e =

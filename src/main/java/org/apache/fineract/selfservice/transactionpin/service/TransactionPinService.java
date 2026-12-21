@@ -33,6 +33,7 @@ import org.apache.fineract.selfservice.transactionpin.exception.TransactionPinEx
 import org.apache.fineract.selfservice.transactionpin.security.TransactionPinHasher;
 import org.apache.fineract.selfservice.transactionpin.security.TransactionPinStrengthPolicy;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -336,7 +337,19 @@ public class TransactionPinService {
     final TransactionPinHasher.HashedPin hashed = hasher.hash(pin, bindingResolver.forUser(userId));
     final TransactionPinCredential credential =
         TransactionPinCredential.enroll(userId, hashed.encoded(), hashed.pepperVersion(), now);
-    credentialRepository.saveAndFlush(credential);
+    try {
+      credentialRepository.saveAndFlush(credential);
+    } catch (DataIntegrityViolationException e) {
+      // Two enrolments raced: there was no row to lock, so the unique constraint decided.
+      publish(
+          TransactionPinEvent.Type.ENROLLMENT_REJECTED,
+          userId,
+          null,
+          "already.enrolled",
+          now,
+          ipAddress);
+      throw TransactionPinException.alreadyEnrolled();
+    }
     publish(TransactionPinEvent.Type.ENROLLED, userId, null, null, now, ipAddress);
     return new TransactionPinResultData(credential.status(now).name(), now.toString());
   }
