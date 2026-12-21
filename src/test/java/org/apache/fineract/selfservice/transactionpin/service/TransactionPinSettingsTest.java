@@ -34,7 +34,10 @@ class TransactionPinSettingsTest {
             StepUpAction.TPT_TRANSFER,
             StepUpAction.OWN_TRANSFER,
             StepUpAction.CONFIRM_TRANSFER,
-            StepUpAction.APPROVE_SECOND_SIGNATURE),
+            StepUpAction.APPROVE_SECOND_SIGNATURE,
+            StepUpAction.ADD_BENEFICIARY,
+            StepUpAction.UPDATE_BENEFICIARY,
+            StepUpAction.DELETE_BENEFICIARY),
         s.protectedActions());
     assertFalse(s.requiresPin(StepUpAction.TPT_TRANSFER));
   }

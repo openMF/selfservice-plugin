@@ -61,7 +61,6 @@ public class TransactionAuthorizationService {
 
   private static final Gson GSON = new Gson();
   private static final Type DETAILS_TYPE = new TypeToken<Map<String, String>>() {}.getType();
-  private static final String AMOUNT_FIELD = "transferAmount";
   private static final List<TransactionAuthorizationStatus> OPEN =
       List.of(
           TransactionAuthorizationStatus.PENDING,
@@ -112,7 +111,7 @@ public class TransactionAuthorizationService {
             sessionHash,
             operation,
             StepUpPayloadHasher.hash(operation, payloadValues),
-            amountOf(payloadValues),
+            amountOf(operation, payloadValues),
             settings.maxAttempts(),
             now,
             now.plusSeconds(settings.challengeTtlSeconds()),
@@ -450,8 +449,9 @@ public class TransactionAuthorizationService {
     return TransactionPinException.authorizationInvalid();
   }
 
-  private static BigDecimal amountOf(final Map<String, String> payloadValues) {
-    final String raw = payloadValues == null ? null : payloadValues.get(AMOUNT_FIELD);
+  private static BigDecimal amountOf(
+      final StepUpAction operation, final Map<String, String> payloadValues) {
+    final String raw = payloadValues == null ? null : payloadValues.get(operation.amountField());
     if (raw == null || raw.isBlank()) {
       return null;
     }
