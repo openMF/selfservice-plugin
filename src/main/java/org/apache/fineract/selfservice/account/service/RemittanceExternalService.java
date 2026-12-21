@@ -161,20 +161,14 @@ public class RemittanceExternalService {
   }
 
   public String findTransaction(String vendor, String id) {
-    Map<String, String> props = getServiceProperties();
-    if (!isEnabled(props)) {
-      return "{\"status\":\"disabled\"}";
-    }
+    Map<String, String> props = requireEnabledPayoutProperties();
     String v = vendor != null ? vendor : getDefaultVendor(props);
     String url = getHost(props) + "/" + getTenantIdentifier() + "/" + v + "/transactions/" + id;
     return executeGetRequest(url, buildHeaders(props));
   }
 
   public String validateRecipient(String vendor, String transactionId, Object recipientBody) {
-    Map<String, String> props = getServiceProperties();
-    if (!isEnabled(props)) {
-      return "{\"status\":\"disabled\"}";
-    }
+    Map<String, String> props = requireEnabledPayoutProperties();
     String v = vendor != null ? vendor : getDefaultVendor(props);
     String url =
         getHost(props)
