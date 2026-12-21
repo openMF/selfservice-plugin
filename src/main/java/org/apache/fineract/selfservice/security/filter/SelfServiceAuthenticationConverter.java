@@ -23,7 +23,7 @@ public class SelfServiceAuthenticationConverter implements AuthenticationConvert
   @Override
   public Authentication convert(HttpServletRequest request) {
     String header = request.getHeader("Authorization");
-    if (header == null || !header.toLowerCase().startsWith("basic ")) {
+    if (header == null || !header.regionMatches(true, 0, "Basic ", 0, 6)) {
       return null;
     }
 
