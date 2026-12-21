@@ -86,7 +86,8 @@ class BranchDirectoryIntegrationTest {
       assertThat(directory.assignments(directory.schema(), ".1.%", java.util.List.of(1L)))
           .isEmpty();
       var wednesday = LocalDateTime.of(2026, 1, 7, 10, 0);
-      assertThat(directory.stops(directory.schema(), ".1.%", null, wednesday)).isEmpty();
+      assertThat(directory.nextStops(directory.schema(), ".1.%", java.util.List.of(1L), wednesday))
+          .isEmpty();
       jdbc.execute(
           """
           CREATE TABLE m_office_operational_profile(office_id bigint,office_type text,status text,status_reason text,planned_reenable_on date);
@@ -103,16 +104,36 @@ class BranchDirectoryIntegrationTest {
       assertThat(directory.stops(schema, ".1.%", 1L, wednesday).get(1L))
           .extracting(Stop::name)
           .containsExactly("B", "A");
-      assertThat(directory.stops(schema, ".1.%", null, wednesday).get(1L))
+      assertThat(directory.nextStops(schema, ".1.%", java.util.List.of(2L), wednesday)).isEmpty();
+      assertThat(directory.nextStops(schema, ".1.%", java.util.List.of(1L), wednesday).get(1L))
           .extracting(Stop::name)
           .containsExactly("B");
       var thursday = wednesday.plusDays(1);
       assertThat(
-              directory.stops(schema, ".1.%", null, thursday).get(1L).getFirst().ongoing(thursday))
+              directory
+                  .nextStops(schema, ".1.%", java.util.List.of(1L), thursday)
+                  .get(1L)
+                  .getFirst()
+                  .ongoing(thursday))
           .isTrue();
       assertThat(directory.stops(schema, ".1.%", 1L, thursday.plusHours(2)).get(1L))
           .extracting(Stop::name)
           .containsExactly("A", "B");
+
+      jdbc.execute(
+          "INSERT INTO m_office_mobile_stop VALUES"
+              + " (5,1,'Night',7,'22:00','02:00',1,2,null,true,null)");
+      var sunday = LocalDateTime.of(2026, 1, 11, 22, 0);
+      var night = directory.stops(schema, ".1.%", 1L, sunday).get(1L).getFirst();
+      assertThat(night.ongoing(sunday)).isTrue();
+      var monday = sunday.plusHours(3);
+      assertThat(directory.nextStops(schema, ".1.%", java.util.List.of(1L), monday).get(1L))
+          .containsExactly(night);
+      assertThat(night.ongoing(monday)).isTrue();
+      var departure = monday.plusHours(1);
+      assertThat(night.ongoing(departure)).isFalse();
+      assertThat(directory.stops(schema, ".1.%", 1L, departure).get(1L).getFirst().name())
+          .isEqualTo("A");
     }
   }
 

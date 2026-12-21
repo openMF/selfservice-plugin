@@ -205,7 +205,9 @@ final class SelfOfficesApiResourceSwagger {
     @Schema(
         example = "true",
         nullable = true,
-        description = "Whether the office is open now; null when it has no weekly schedule")
+        description =
+            "Whether the office is open now. Null for fixed offices without a weekly schedule."
+                + " Mobile offices use the stop visit times.")
     public Boolean openNow;
 
     @Schema(description = "Included unless fields leaves out address")

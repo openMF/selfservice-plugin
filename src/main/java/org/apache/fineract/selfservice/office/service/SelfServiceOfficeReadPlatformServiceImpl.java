@@ -489,17 +489,23 @@ public class SelfServiceOfficeReadPlatformServiceImpl
 
     var schema = directory.schema();
     final LocalDateTime now = tenantNow.get();
-    var stops = directory.stops(schema, hierarchy, null, now);
     final NearestOfficeQuery query =
         NearestOfficeQuery.build(search, hierarchy, addressTableAvailable, schema, code);
     final Double radiusMeters = search.radiusKm() == null ? null : search.radiusKm() * 1000;
+    var candidates =
+        jdbcTemplate.query(
+            query.sql(),
+            (rs, rowNum) -> mapCandidate(rs, schema.hasOperationalProfiles()),
+            query.args().toArray());
+    var mobileIds =
+        candidates.stream()
+            .filter(c -> c.source() == OfficeGeolocationData.Source.MOBILE_STOP)
+            .map(Candidate::id)
+            .toList();
+    var stops = directory.nextStops(schema, hierarchy, mobileIds, now);
     final List<RankedOffice> ranked =
-        jdbcTemplate
-            .query(
-                query.sql(),
-                (rs, rowNum) -> mapCandidate(rs, schema.hasOperationalProfiles(), stops),
-                query.args().toArray())
-            .stream()
+        candidates.stream()
+            .map(c -> c.locate(stops))
             .filter(candidate -> candidate != null)
             .map(
                 candidate ->
@@ -593,29 +599,13 @@ public class SelfServiceOfficeReadPlatformServiceImpl
     return OfficeOpeningHours.isOpen(days, now);
   }
 
-  private static Candidate mapCandidate(
-      ResultSet rs, boolean profiles, Map<Long, List<BranchData.Stop>> stops) throws SQLException {
-    if (profiles && "MOBILE".equals(rs.getString("office_type"))) {
-      long id = rs.getLong("id");
-      if (!stops.containsKey(id)) return null;
-      var stop = stops.get(id).getFirst();
-      if (stop.latitude() == null || stop.longitude() == null) return null;
-      return new Candidate(
-          id,
-          rs.getString("name"),
-          rs.getString("external_id"),
-          rs.getObject("parent_id", Long.class),
-          rs.getString("parent_name"),
-          stop.latitude(),
-          stop.longitude(),
-          OfficeGeolocationData.Source.MOBILE_STOP);
-    }
+  private static Candidate mapCandidate(ResultSet rs, boolean profiles) throws SQLException {
+    boolean mobile = profiles && "MOBILE".equals(rs.getString("office_type"));
     final boolean pinned = rs.getObject("pin_office_id") != null;
-    final BigDecimal latitude = rs.getBigDecimal(pinned ? "pin_latitude" : "address_latitude");
-    final BigDecimal longitude = rs.getBigDecimal(pinned ? "pin_longitude" : "address_longitude");
-    if (latitude == null || longitude == null) {
-      return null;
-    }
+    final BigDecimal latitude =
+        mobile ? null : rs.getBigDecimal(pinned ? "pin_latitude" : "address_latitude");
+    final BigDecimal longitude =
+        mobile ? null : rs.getBigDecimal(pinned ? "pin_longitude" : "address_longitude");
     return new Candidate(
         rs.getLong("id"),
         rs.getString("name"),
@@ -624,9 +614,11 @@ public class SelfServiceOfficeReadPlatformServiceImpl
         rs.getString("parent_name"),
         latitude,
         longitude,
-        pinned
-            ? OfficeGeolocationData.Source.OFFICE_GEOLOCATION
-            : OfficeGeolocationData.Source.OFFICE_ADDRESS);
+        mobile
+            ? OfficeGeolocationData.Source.MOBILE_STOP
+            : pinned
+                ? OfficeGeolocationData.Source.OFFICE_GEOLOCATION
+                : OfficeGeolocationData.Source.OFFICE_ADDRESS);
   }
 
   private Map<Long, List<SelfOfficeWorkingHoursData.Day>> readSchedules(
@@ -693,7 +685,7 @@ public class SelfServiceOfficeReadPlatformServiceImpl
     return offices.stream().map(office -> office.candidate().id()).toList();
   }
 
-  /** An office with coordinates that passed the SQL filters. */
+  /** An office that passed the SQL filters. Mobile coordinates come from the next stop. */
   private record Candidate(
       long id,
       String name,
@@ -702,7 +694,19 @@ public class SelfServiceOfficeReadPlatformServiceImpl
       String parentName,
       BigDecimal latitude,
       BigDecimal longitude,
-      OfficeGeolocationData.Source source) {}
+      OfficeGeolocationData.Source source) {
+    Candidate locate(Map<Long, List<BranchData.Stop>> stops) {
+      if (source != OfficeGeolocationData.Source.MOBILE_STOP) {
+        return latitude == null || longitude == null ? null : this;
+      }
+      var visits = stops.get(id);
+      if (visits == null) return null;
+      var stop = visits.getFirst();
+      if (stop.latitude() == null || stop.longitude() == null) return null;
+      return new Candidate(
+          id, name, externalId, parentId, parentName, stop.latitude(), stop.longitude(), source);
+    }
+  }
 
   private record RankedOffice(Candidate candidate, double distanceMeters) {}
 

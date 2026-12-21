@@ -141,7 +141,14 @@ class NearestOfficeQueryTest {
     assertEquals(query.args().size(), placeholders(query.sql()));
     assertEquals(List.of(HIERARCHY, "REM", "cash", "cash", "cash"), query.args().subList(0, 5));
     assertTrue(query.sql().contains("COALESCE(op.status,'ACTIVE')='ACTIVE'"));
-    assertTrue(query.sql().contains("op.office_type='MOBILE'"));
+    assertTrue(
+        query
+            .sql()
+            .contains(
+                "AND (op.office_type='MOBILE' OR (1=1 AND CASE WHEN g.office_id IS NOT NULL"
+                    + " THEN g.latitude ELSE a.latitude END BETWEEN ? AND ?"
+                    + " AND CASE WHEN g.office_id IS NOT NULL THEN g.longitude ELSE a.longitude END"
+                    + " BETWEEN ? AND ?))"));
     assertTrue(query.sql().contains("s.is_active=true"));
     assertTrue(query.sql().contains("c.is_active=true"));
     assertTrue(query.sql().contains("c.deleted_on IS NULL"));

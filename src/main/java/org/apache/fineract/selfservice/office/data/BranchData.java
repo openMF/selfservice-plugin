@@ -29,9 +29,15 @@ public final class BranchData {
       BigDecimal longitude,
       String address) {
     public boolean ongoing(LocalDateTime now) {
-      return now.getDayOfWeek().name().equals(weekday)
-          && !now.toLocalTime().isBefore(LocalTime.parse(arrivalTime))
-          && now.toLocalTime().isBefore(LocalTime.parse(departureTime));
+      var arrival = LocalTime.parse(arrivalTime);
+      var departure = LocalTime.parse(departureTime);
+      var time = now.toLocalTime();
+      boolean today = now.getDayOfWeek().name().equals(weekday);
+      if (departure.isBefore(arrival)) {
+        return (today && !time.isBefore(arrival))
+            || (now.minusDays(1).getDayOfWeek().name().equals(weekday) && time.isBefore(departure));
+      }
+      return today && !time.isBefore(arrival) && time.isBefore(departure);
     }
   }
 

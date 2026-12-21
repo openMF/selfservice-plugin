@@ -182,31 +182,51 @@ final class BranchDirectory {
   }
 
   Map<Long, List<Stop>> stops(Schema schema, String hierarchy, Long office, LocalDateTime now) {
+    return readStops(schema, hierarchy, List.of(office), now, false);
+  }
+
+  Map<Long, List<Stop>> nextStops(
+      Schema schema, String hierarchy, List<Long> ids, LocalDateTime now) {
+    Map<Long, List<Stop>> result = new HashMap<>();
+    for (int start = 0; start < ids.size(); start += BATCH_SIZE) {
+      var batch = ids.subList(start, Math.min(ids.size(), start + BATCH_SIZE));
+      result.putAll(readStops(schema, hierarchy, batch, now, true));
+    }
+    return result;
+  }
+
+  private Map<Long, List<Stop>> readStops(
+      Schema schema, String hierarchy, List<Long> ids, LocalDateTime now, boolean nextOnly) {
     if (!schema.hasOperationalProfiles() || !schema.hasMobileStops()) return Map.of();
     Map<Long, List<Stop>> result = new HashMap<>();
     // A stop remains current until departure. Completed stops today sort after the rest of the
     // week.
     int day = now.getDayOfWeek().getValue();
+    int yesterday = now.minusDays(1).getDayOfWeek().getValue();
+    var time = java.sql.Time.valueOf(now.toLocalTime());
     // The full schedule is only needed for the single-office endpoint.
     String query =
         """
         SELECT t.office_id,t.stop_name,t.weekday,t.arrival_time,t.departure_time,t.latitude,t.longitude,t.address,
           ROW_NUMBER() OVER (PARTITION BY t.office_id ORDER BY
-            CASE WHEN t.weekday=? AND t.departure_time<=? THEN 8
+            CASE WHEN t.weekday=? AND t.departure_time<t.arrival_time AND t.departure_time>? THEN -8
+            WHEN t.weekday=? AND t.departure_time>=t.arrival_time AND t.departure_time<=? THEN 8
             WHEN t.weekday<? THEN t.weekday ELSE t.weekday-7 END,t.arrival_time,t.id) AS visit_rank
         FROM m_office_mobile_stop t JOIN m_office o ON o.id=t.office_id
         JOIN m_office_operational_profile p ON p.office_id=o.id
         WHERE o.hierarchy LIKE ? AND p.office_type='MOBILE' AND p.status='ACTIVE'
         AND t.is_active=true AND t.deleted_on IS NULL
         """;
-    List<Object> args =
-        new ArrayList<>(List.of(day, java.sql.Time.valueOf(now.toLocalTime()), day, hierarchy));
-    if (office == null) {
-      query = "SELECT * FROM (" + query + ") visits WHERE visit_rank=1";
-    } else {
-      query += " AND t.office_id=? ORDER BY visit_rank";
-      args.add(office);
-    }
+    List<Object> args = new ArrayList<>(List.of(yesterday, time, day, time, day, hierarchy));
+    query +=
+        " AND t.office_id IN ("
+            + String.join(",", java.util.Collections.nCopies(ids.size(), "?"))
+            + ")";
+    args.addAll(ids);
+    query =
+        nextOnly
+            ? "SELECT * FROM (" + query + ") visits WHERE visit_rank=1"
+            : query + " ORDER BY visit_rank";
     jdbc.query(
         query,
         (RowCallbackHandler)
