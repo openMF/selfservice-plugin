@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+
+ Copyright since 2026 Mifos Initiative
+
+ <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
+ of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+-->
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+
+    <!--
+        MX-804: sending a remittance needs the transaction PIN. Tenants whose stored protectedActions is
+        still the stock list written by 096 and 099 get SEND_REMITTANCE added; a list an operator narrowed
+        or customised is left as it is.
+    -->
+    <changeSet id="ss-0100-1" author="fineract">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="1">
+                SELECT COUNT(*) FROM c_external_service WHERE name = 'SELF_SERVICE_TRANSACTION_PIN'
+            </sqlCheck>
+        </preConditions>
+        <update tableName="c_external_service_properties">
+            <column name="value" value="TPT_TRANSFER,OWN_TRANSFER,CONFIRM_TRANSFER,APPROVE_SECOND_SIGNATURE,ADD_BENEFICIARY,UPDATE_BENEFICIARY,DELETE_BENEFICIARY,SEND_REMITTANCE"/>
+            <where>name = 'protectedActions'
+                AND value = 'TPT_TRANSFER,OWN_TRANSFER,CONFIRM_TRANSFER,APPROVE_SECOND_SIGNATURE,ADD_BENEFICIARY,UPDATE_BENEFICIARY,DELETE_BENEFICIARY'
+                AND external_service_id = (SELECT id FROM c_external_service WHERE name = 'SELF_SERVICE_TRANSACTION_PIN')</where>
+        </update>
+    </changeSet>
+</databaseChangeLog>
