@@ -1,0 +1,98 @@
+/**
+ * Copyright since 2026 Mifos Initiative
+ *
+ * <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
+ * of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
+ */
+package org.apache.fineract.selfservice.transactionpin.service;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.math.BigDecimal;
+import java.util.Map;
+import java.util.Set;
+import org.apache.fineract.selfservice.stepup.domain.StepUpAction;
+import org.junit.jupiter.api.Test;
+
+class TransactionPinSettingsTest {
+
+  @Test
+  void defaultsMatchTheSpecificationAndAreOff() {
+    final TransactionPinSettings s = TransactionPinSettings.defaults();
+    assertFalse(s.enabled());
+    assertEquals(5, s.maxAttempts());
+    assertEquals(1800, s.lockoutSeconds());
+    assertEquals(120, s.challengeTtlSeconds());
+    assertEquals(60, s.grantTtlSeconds());
+    assertEquals(3, s.historySize());
+    assertNull(s.additionalFactorThreshold());
+    assertEquals(
+        Set.of(
+            StepUpAction.TPT_TRANSFER,
+            StepUpAction.OWN_TRANSFER,
+            StepUpAction.CONFIRM_TRANSFER,
+            StepUpAction.APPROVE_SECOND_SIGNATURE,
+            StepUpAction.ADD_BENEFICIARY,
+            StepUpAction.UPDATE_BENEFICIARY,
+            StepUpAction.DELETE_BENEFICIARY),
+        s.protectedActions());
+    assertFalse(s.requiresPin(StepUpAction.TPT_TRANSFER));
+  }
+
+  @Test
+  void enabledRequiresThePinOnlyForTheConfiguredTransfers() {
+    final TransactionPinSettings s =
+        TransactionPinSettings.fromProperties(
+            Map.of("enabled", "true", "protectedActions", "tpt_transfer, bogus"));
+    assertTrue(s.requiresPin(StepUpAction.TPT_TRANSFER));
+    assertFalse(s.requiresPin(StepUpAction.OWN_TRANSFER));
+  }
+
+  @Test
+  void pinManagementAndPasswordChangeCanNeverBeAuthorisedByThePin() {
+    final TransactionPinSettings s =
+        TransactionPinSettings.fromProperties(
+            Map.of(
+                "enabled",
+                "true",
+                "protectedActions",
+                "MANAGE_TRANSACTION_PIN,RESET_TRANSACTION_PIN,CHANGE_PASSWORD,MANAGE_AUTHENTICATOR"));
+    assertTrue(s.protectedActions().isEmpty());
+  }
+
+  @Test
+  void outOfRangeValuesAreClampedNotTrusted() {
+    final TransactionPinSettings s =
+        TransactionPinSettings.fromProperties(
+            Map.of(
+                "maxAttempts", "1000",
+                "lockoutSeconds", "1",
+                "grantTtlSeconds", "999999",
+                "historySize", "-4",
+                "challengeTtlSeconds", "abc"));
+    assertEquals(10, s.maxAttempts());
+    assertEquals(60, s.lockoutSeconds());
+    assertEquals(300, s.grantTtlSeconds());
+    assertEquals(0, s.historySize());
+    assertEquals(120, s.challengeTtlSeconds());
+  }
+
+  @Test
+  void amountThresholdIsInclusiveAndOptional() {
+    final TransactionPinSettings s =
+        TransactionPinSettings.fromProperties(Map.of("additionalFactorThreshold", "5000.00"));
+    assertTrue(s.amountNeedsAdditionalFactor(new BigDecimal("5000")));
+    assertTrue(s.amountNeedsAdditionalFactor(new BigDecimal("7500.10")));
+    assertFalse(s.amountNeedsAdditionalFactor(new BigDecimal("4999.99")));
+    assertFalse(s.amountNeedsAdditionalFactor(null));
+    assertFalse(
+        TransactionPinSettings.fromProperties(Map.of("additionalFactorThreshold", ""))
+            .amountNeedsAdditionalFactor(new BigDecimal("1000000")));
+    assertNull(
+        TransactionPinSettings.fromProperties(Map.of("additionalFactorThreshold", "-1"))
+            .additionalFactorThreshold());
+  }
+}

@@ -37,6 +37,7 @@ import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.UriInfo;
+import java.math.BigDecimal;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
@@ -56,11 +57,16 @@ import org.apache.fineract.portfolio.account.PortfolioAccountType;
 import org.apache.fineract.portfolio.account.service.AccountTransferEnumerations;
 import org.apache.fineract.portfolio.client.domain.Client;
 import org.apache.fineract.selfservice.account.data.SelfBeneficiariesTPTData;
+import org.apache.fineract.selfservice.account.data.SelfBeneficiariesTPTDataValidator;
 import org.apache.fineract.selfservice.account.service.SelfBeneficiariesTPTReadPlatformService;
 import org.apache.fineract.selfservice.account.service.SelfBeneficiariesTPTWritePlatformService;
 import org.apache.fineract.selfservice.notification.SelfServiceNotificationEvent;
 import org.apache.fineract.selfservice.notification.util.NotificationDeliveryModeUtil;
 import org.apache.fineract.selfservice.security.service.PlatformSelfServiceSecurityContext;
+import org.apache.fineract.selfservice.stepup.domain.StepUpAction;
+import org.apache.fineract.selfservice.stepup.service.StepUpGuard;
+import org.apache.fineract.selfservice.stepup.service.StepUpPayloadHasher;
+import org.apache.fineract.selfservice.transactionpin.service.TransactionAuthorizationGuard;
 import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUser;
 import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUserClientMapping;
 import org.springframework.context.ApplicationEventPublisher;
@@ -81,6 +87,9 @@ public class SelfBeneficiariesTPTApiResource {
   private final SelfBeneficiariesTPTReadPlatformService readPlatformService;
   private final SelfBeneficiariesTPTWritePlatformService writePlatformService;
   private final NotificationDeliveryModeUtil notificationDeliveryModeUtil;
+  private final SelfBeneficiariesTPTDataValidator dataValidator;
+  private final TransactionAuthorizationGuard authorizationGuard;
+  private final StepUpGuard stepUpGuard;
 
   // Dependencies for asynchronous notifications
   private final ApplicationEventPublisher applicationEventPublisher;
@@ -180,6 +189,10 @@ public class SelfBeneficiariesTPTApiResource {
         .authenticatedSelfServiceUser()
         .validateHasCreatePermission(RESOURCE_NAME_FOR_PERMISSIONS);
 
+    // A malformed request must not use up a one-time authorization.
+    this.dataValidator.validateForCreate(apiRequestBodyAsJson);
+    requireAuthorization(StepUpAction.ADD_BENEFICIARY, null, apiRequestBodyAsJson, httpRequest);
+
     final JsonCommand command = JsonCommand.from(apiRequestBodyAsJson);
     final CommandProcessingResult result = this.writePlatformService.add(command);
 
@@ -231,6 +244,10 @@ public class SelfBeneficiariesTPTApiResource {
         .authenticatedSelfServiceUser()
         .validateHasUpdatePermission(RESOURCE_NAME_FOR_PERMISSIONS);
 
+    this.dataValidator.validateForUpdate(apiRequestBodyAsJson);
+    requireAuthorization(
+        StepUpAction.UPDATE_BENEFICIARY, beneficiaryId, apiRequestBodyAsJson, httpRequest);
+
     final JsonCommand command = JsonCommand.from(apiRequestBodyAsJson);
     final CommandProcessingResult result = this.writePlatformService.update(beneficiaryId, command);
 
@@ -272,6 +289,8 @@ public class SelfBeneficiariesTPTApiResource {
     context
         .authenticatedSelfServiceUser()
         .validateHasDeletePermission(RESOURCE_NAME_FOR_PERMISSIONS);
+
+    requireAuthorization(StepUpAction.DELETE_BENEFICIARY, beneficiaryId, null, httpRequest);
 
     final JsonCommand command = JsonCommand.from(apiRequestBodyAsJson);
     final CommandProcessingResult result = this.writePlatformService.delete(beneficiaryId, command);
@@ -400,5 +419,50 @@ public class SelfBeneficiariesTPTApiResource {
       if (StringUtils.isNotBlank(firstToken)) return firstToken;
     }
     return httpRequest.getRemoteAddr();
+  }
+
+  /**
+   * Requires the grant of the framework that protects {@code action}: the transaction PIN
+   * authorization when the tenant protects it that way, otherwise step-up. Both are bound to the
+   * digest of the REAL request, so a grant for one beneficiary or limit never works for another.
+   *
+   * @param beneficiaryId from the path, {@code null} when adding
+   * @param body the request body, {@code null} when the operation has none
+   */
+  private void requireAuthorization(
+      final StepUpAction action,
+      final Long beneficiaryId,
+      final String body,
+      final HttpServletRequest httpRequest) {
+    final Map<String, String> values = payloadValues(action, beneficiaryId, body);
+    final java.util.function.Supplier<String> payloadHash =
+        () -> StepUpPayloadHasher.hash(action, values);
+    if (!authorizationGuard.requireIfProtected(
+        action, httpRequest, payloadHash, amountOf(action, values))) {
+      stepUpGuard.requireIfProtected(action, httpRequest, payloadHash);
+    }
+  }
+
+  private static Map<String, String> payloadValues(
+      final StepUpAction action, final Long beneficiaryId, final String body) {
+    final JsonObject json =
+        StringUtils.isBlank(body) ? new JsonObject() : JsonParser.parseString(body).getAsJsonObject();
+    if (beneficiaryId != null) {
+      json.addProperty("beneficiaryId", beneficiaryId);
+    }
+    return StepUpPayloadHasher.valuesFromJson(action, json);
+  }
+
+  /** The beneficiary's transfer limit, when the request sets one. */
+  private static BigDecimal amountOf(final StepUpAction action, final Map<String, String> values) {
+    final String raw = values.get(action.amountField());
+    if (StringUtils.isBlank(raw)) {
+      return null;
+    }
+    try {
+      return new BigDecimal(raw.trim());
+    } catch (NumberFormatException e) {
+      return null;
+    }
   }
 }

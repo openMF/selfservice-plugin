@@ -79,7 +79,8 @@ class SelfStepUpApiResourceTest {
             settingsProvider,
             new StepUpDataValidator(new FromJsonHelper()),
             new AuthorizationHeaderStepUpSessionResolver(),
-            totpService);
+            totpService,
+            java.util.List.of());
     when(context.authenticatedSelfServiceUser()).thenReturn(user);
     when(user.getId()).thenReturn(7L);
     when(user.getUsername()).thenReturn("ana");
