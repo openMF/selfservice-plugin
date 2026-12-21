@@ -195,4 +195,13 @@ class ActivityDetailsTest {
       ActivityDetails.allowedKeys(type); // must not throw
     }
   }
+
+  @Test
+  void displayNamesDoNotSplitSurrogatePairsAtTheStorageBoundary() {
+    String name = "a".repeat(99) + "😀" + "z";
+    String json =
+        ActivityDetails.toJson(ActivityType.BENEFICIARY_ADDED, Map.of("beneficiaryName", name));
+    assertEquals(
+        "a".repeat(99), JsonParser.parseString(json).getAsJsonObject().get("name").getAsString());
+  }
 }
