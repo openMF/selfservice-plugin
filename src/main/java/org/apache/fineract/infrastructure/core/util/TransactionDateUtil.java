@@ -41,6 +41,12 @@ public class TransactionDateUtil {
 
   private final TenantDatePreferenceRepository tenantDatePreferenceRepository;
 
+  private static Locale resolveLocale(String localeStr) {
+    return StringUtils.isNotBlank(localeStr)
+        ? Locale.forLanguageTag(localeStr.replace('_', '-'))
+        : Locale.ENGLISH;
+  }
+
   /**
    * Resolves the {@link ZoneId} for the current tenant. Falls back to the JVM system default when
    * no tenant context is present or when the tenant has no timezone preference configured.
@@ -103,8 +109,7 @@ public class TransactionDateUtil {
     if (StringUtils.isNotBlank(dateStr)) {
       try {
         String pattern = StringUtils.isNotBlank(dateFormat) ? dateFormat : "dd-MM-yyyy";
-        Locale locale =
-            StringUtils.isNotBlank(localeStr) ? Locale.forLanguageTag(localeStr) : Locale.ENGLISH;
+        Locale locale = resolveLocale(localeStr);
         DateTimeFormatter clientFormatter = DateTimeFormatter.ofPattern(pattern, locale);
 
         log.info(
@@ -257,8 +262,7 @@ public class TransactionDateUtil {
     String tenantId = resolveTenantIdentifierForLog();
     LocalDate today = DateUtils.getLocalDateOfTenant();
     String pattern = StringUtils.isNotBlank(dateFormat) ? dateFormat : "yyyy-MM-dd";
-    Locale locale =
-        StringUtils.isNotBlank(localeStr) ? Locale.forLanguageTag(localeStr) : Locale.ENGLISH;
+    Locale locale = resolveLocale(localeStr);
 
     String formatted = today.format(DateTimeFormatter.ofPattern(pattern, locale));
 
