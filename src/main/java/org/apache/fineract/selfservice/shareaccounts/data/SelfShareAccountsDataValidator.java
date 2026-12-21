@@ -49,6 +49,9 @@ public class SelfShareAccountsDataValidator {
             .resource(ShareAccountApiConstants.shareEntityType);
 
     final JsonElement element = this.fromApiJsonHelper.parse(json);
+    if (element == null || !element.isJsonObject()) {
+      throw new InvalidJsonException();
+    }
 
     final String clientId =
         this.fromApiJsonHelper.extractStringNamed(
