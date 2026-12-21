@@ -40,6 +40,14 @@ class SelfSavingsDataValidatorTest {
     assertThrows(InvalidJsonException.class, () -> validator.validateSavingsApplication("   "));
   }
 
+  @ParameterizedTest
+  @NullAndEmptySource
+  @ValueSource(strings = {"   ", "[]", "[{}]", "null", "true", "123", "\"text\""})
+  void validateSavingsApplication_shouldRejectNonObjectJson(String json) {
+    assertThrows(
+        InvalidJsonException.class, () -> validator.validateSavingsApplication(json));
+  }
+
   @Test
   void validateSavingsApplication_shouldThrowOnMissingClientId() {
     String json = "{\"productId\": 1}";
