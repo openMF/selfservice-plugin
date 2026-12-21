@@ -41,6 +41,7 @@ import org.apache.fineract.selfservice.stepup.domain.StepUpStatus;
 import org.apache.fineract.selfservice.stepup.event.StepUpEvent;
 import org.apache.fineract.selfservice.stepup.exception.StepUpException;
 import org.apache.fineract.selfservice.stepup.totp.TotpService;
+import org.apache.fineract.selfservice.transactionpin.service.TransactionPinService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -67,6 +68,7 @@ class StepUpChallengeServiceTest {
   @Mock private StepUpDeliveryChannel emailChannel;
   @Mock private TransactionDateUtil transactionDateUtil;
   @Mock private ApplicationEventPublisher eventPublisher;
+  @Mock private TransactionPinService transactionPinService;
 
   private final StepUpCrypto crypto = new StepUpCrypto(SECRET, new SecureRandom());
   private final AtomicReference<LocalDateTime> clock = new AtomicReference<>(T0);
@@ -114,7 +116,8 @@ class StepUpChallengeServiceTest {
         totpService,
         List.of(smsChannel, emailChannel),
         transactionDateUtil,
-        eventPublisher);
+        eventPublisher,
+        transactionPinService);
   }
 
   private StepUpChallengeData create() {

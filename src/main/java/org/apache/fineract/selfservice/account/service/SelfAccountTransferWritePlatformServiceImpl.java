@@ -644,7 +644,8 @@ public class SelfAccountTransferWritePlatformServiceImpl
         () ->
             StepUpPayloadHasher.hash(
                 StepUpAction.APPROVE_SECOND_SIGNATURE,
-                Map.of("approvalId", String.valueOf(approval.getId()))));
+                Map.of("approvalId", String.valueOf(approval.getId()))),
+        transfer.request().getTransferAmount());
     decide(approval, SelfServiceTransferApproval.Status.APPROVED, approver);
     return new ClaimedApproval(approval.getId(), confirmedFee);
   }
@@ -2824,7 +2825,8 @@ public class SelfAccountTransferWritePlatformServiceImpl
                   to.getAccountId(),
                   to.getAccountType(),
                   amount));
-        });
+        },
+        (BigDecimal) params.get("transactionAmount"));
   }
 
   /** Step-up (MX-488) for {@code POST /accounttransfers/confirm}. */
@@ -2844,7 +2846,8 @@ public class SelfAccountTransferWritePlatformServiceImpl
                     request.getToPhoneNumber(),
                     request.getTransferType(),
                     request.getCurrencyCode(),
-                    request.getTransferAmount())));
+                    request.getTransferAmount())),
+        request.getTransferAmount());
   }
 
   private void markAsExpired(SelfServiceRegistration reg) {

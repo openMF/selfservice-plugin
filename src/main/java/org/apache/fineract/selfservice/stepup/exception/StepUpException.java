@@ -38,6 +38,24 @@ public class StepUpException extends RuntimeException {
     this.details = details;
   }
 
+  /**
+   * For subclasses with their own error-code namespace (for example {@code
+   * error.msg.selfservice.transaction.pin.*}). Being a {@code StepUpException}, they share the
+   * mapper and the {@code noRollbackFor} of the step-up services, so a counted failure is kept.
+   *
+   * @param errorCode the complete globalisation code
+   */
+  protected StepUpException(
+      final Map<String, Object> details,
+      final String errorCode,
+      final int httpStatus,
+      final String message) {
+    super(message);
+    this.errorCode = errorCode;
+    this.httpStatus = httpStatus;
+    this.details = details;
+  }
+
   public String getErrorCode() {
     return errorCode;
   }
@@ -51,7 +69,7 @@ public class StepUpException extends RuntimeException {
     return details;
   }
 
-  private static Map<String, Object> details(final Object... keyValues) {
+  protected static Map<String, Object> details(final Object... keyValues) {
     final Map<String, Object> map = new LinkedHashMap<>();
     for (int i = 0; i + 1 < keyValues.length; i += 2) {
       map.put((String) keyValues[i], keyValues[i + 1]);
