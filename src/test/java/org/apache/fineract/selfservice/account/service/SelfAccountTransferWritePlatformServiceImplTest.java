@@ -79,6 +79,7 @@ import org.apache.fineract.selfservice.account.domain.SelfServiceAccountTransfer
 import org.apache.fineract.selfservice.account.domain.SelfServiceSameBankTransferAuditRepository;
 import org.apache.fineract.selfservice.account.domain.SelfServiceTransferApproval;
 import org.apache.fineract.selfservice.account.domain.SelfServiceTransferApprovalRepository;
+import org.apache.fineract.selfservice.account.domain.SelfServiceTransferAudit;
 import org.apache.fineract.selfservice.account.domain.SelfServiceTransferAuditRepository;
 import org.apache.fineract.selfservice.account.exception.BeneficiaryTransferLimitExceededException;
 import org.apache.fineract.selfservice.account.exception.DailyTPTTransactionAmountLimitExceededException;
@@ -634,6 +635,43 @@ class SelfAccountTransferWritePlatformServiceImplTest {
     var response = (Map<?, ?>) service.confirmTransfer(confirmRequest("PIN"), httpRequest);
 
     assertEquals(BigDecimal.ZERO, ((Map<?, ?>) response.get("data")).get("commissionAmount"));
+  }
+
+  @Test
+  void acceptedSinpeTransferSurvivesCommissionRollback() throws Exception {
+    var registration = ownSourceWithValidOtp();
+    when(sinpeExternalApiClient.transferToPhone(any())).thenReturn("OK");
+    when(feeCollectionService.collectFee(any()))
+        .thenThrow(new IllegalStateException("Fee rolled back"));
+
+    var response = (Map<?, ?>) service.confirmTransfer(confirmRequest("SINPE_MOVIL"), httpRequest);
+
+    assertEquals(BigDecimal.ZERO, ((Map<?, ?>) response.get("data")).get("commissionAmount"));
+    verify(registration).markConsumed();
+    when(registration.isConsumed()).thenReturn(true);
+    assertThrows(
+        PlatformApiDataValidationException.class,
+        () -> service.confirmTransfer(confirmRequest("SINPE_MOVIL"), httpRequest));
+
+    var audit = ArgumentCaptor.forClass(SelfServiceTransferAudit.class);
+    verify(transferAuditRepository).saveAndFlush(audit.capture());
+    assertEquals("COMPLETED_FEE_FAILED", audit.getValue().getStatus());
+    assertEquals(OWN_CLIENT_ID, audit.getValue().getClientId());
+    assertEquals(BigDecimal.TEN, audit.getValue().getTransferAmount());
+    assertEquals(TEST_NOW, audit.getValue().getProcessingDate().toLocalDateTime());
+    verify(sinpeExternalApiClient).transferToPhone(any());
+  }
+
+  @Test
+  void rejectedSinpeTransferDoesNotContributeToDailyTotal() throws Exception {
+    ownSourceWithValidOtp();
+    when(sinpeExternalApiClient.transferToPhone(any())).thenReturn("{\"successful\":false}");
+
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> service.confirmTransfer(confirmRequest("SINPE_MOVIL"), httpRequest));
+
+    verifyNoInteractions(feeCollectionService, transferAuditRepository);
   }
 
   @Test

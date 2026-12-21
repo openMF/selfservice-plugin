@@ -115,7 +115,7 @@ public class SelfServiceFeeCollectionServiceImpl implements SelfServiceFeeCollec
       boolean enabled = Boolean.parseBoolean(feeCfg.getOrDefault("transfer_fee_enabled", "false"));
       if (!enabled) {
         log.info("FEE_COLLECT: Disabled in tenant configuration. Skipping.");
-        return skipped("Fee collection disabled in tenant configuration.");
+        return skipped(req, "Fee collection disabled in tenant configuration.");
       }
 
       // ---------------------------------------------------------------
@@ -146,7 +146,7 @@ public class SelfServiceFeeCollectionServiceImpl implements SelfServiceFeeCollec
               req.getTransferType(),
               currency,
               transferMode);
-          return skipped("No active fee configuration.");
+          return skipped(req, "No active fee configuration.");
         }
 
         SelfServiceTransferFee feeConfig = feeOpt.get();
@@ -204,7 +204,7 @@ public class SelfServiceFeeCollectionServiceImpl implements SelfServiceFeeCollec
 
       if (feeAmount.compareTo(BigDecimal.ZERO) <= 0) {
         log.info("FEE_COLLECT: Final fee is zero. Nothing to charge.");
-        persistAudit(req, BigDecimal.ZERO, "COMPLETED");
+        persistAudit(req, BigDecimal.ZERO, FeeCollectionResult.Status.SKIPPED);
         return FeeCollectionResult.builder()
             .successful(true)
             .status(FeeCollectionResult.Status.SKIPPED)
@@ -335,7 +335,7 @@ public class SelfServiceFeeCollectionServiceImpl implements SelfServiceFeeCollec
             currency,
             feePaymentTypeId,
             sinpeLikeRef);
-        persistAudit(req, feeAmount, "COMPLETED");
+        persistAudit(req, feeAmount, FeeCollectionResult.Status.COMPLETED);
         return FeeCollectionResult.builder()
             .successful(true)
             .status(FeeCollectionResult.Status.COMPLETED)
@@ -347,7 +347,7 @@ public class SelfServiceFeeCollectionServiceImpl implements SelfServiceFeeCollec
       }
 
       log.warn("FEE_COLLECT: Command returned no resourceId.");
-      persistAudit(req, feeAmount, "FAILED");
+      persistAudit(req, feeAmount, FeeCollectionResult.Status.FAILED);
       return FeeCollectionResult.builder()
           .successful(false)
           .status(FeeCollectionResult.Status.FAILED)
@@ -358,7 +358,7 @@ public class SelfServiceFeeCollectionServiceImpl implements SelfServiceFeeCollec
 
     } catch (Exception e) {
       // Let the REQUIRES_NEW transaction roll back cleanly.
-      // The caller catches this and records a FAILED audit in its own TX.
+      // The caller catches this and records the fee failure in its own TX.
       log.error("FEE_COLLECT: Commission collection failed. Rolling back fee TX.", e);
       throw new RuntimeException("Fee collection failed: " + e.getMessage(), e);
     }
@@ -546,7 +546,10 @@ public class SelfServiceFeeCollectionServiceImpl implements SelfServiceFeeCollec
     return DEFAULT_FEE_PAYMENT_TYPE_ID;
   }
 
-  private FeeCollectionResult skipped(String reason) {
+  private FeeCollectionResult skipped(FeeCollectionRequest req, String reason) {
+    if ("SINPE_MOVIL".equalsIgnoreCase(req.getTransferType())) {
+      persistAudit(req, BigDecimal.ZERO, FeeCollectionResult.Status.SKIPPED);
+    }
     return FeeCollectionResult.builder()
         .successful(true)
         .status(FeeCollectionResult.Status.SKIPPED)
@@ -555,24 +558,21 @@ public class SelfServiceFeeCollectionServiceImpl implements SelfServiceFeeCollec
         .build();
   }
 
-  private void persistAudit(FeeCollectionRequest req, BigDecimal fee, String status) {
+  private void persistAudit(
+      FeeCollectionRequest req, BigDecimal fee, FeeCollectionResult.Status feeStatus) {
     try {
+      // MX-531: DATE(processing_date) must match the tenant's wall clock.
       SelfServiceTransferAudit audit =
-          SelfServiceTransferAudit.builder()
-              .clientId(req.getClientId())
-              .transferType(req.getTransferType())
-              .currencyCode(req.getCurrencyCode())
-              .transferAmount(req.getTransferAmount())
-              .feeAmount(fee)
-              // MX-531: tenant wall clock, like the transfer service's audit rows. The daily
-              // SINPE Móvil total matches DATE(processing_date) against the tenant's date, so the
-              // server clock put evening transfers on the wrong day.
-              .processingDate(
-                  DateUtils.getLocalDateTimeOfTenant()
-                      .atZone(ZoneId.systemDefault())
-                      .toOffsetDateTime())
-              .status(status)
-              .build();
+          SelfServiceTransferAudit.forProcessedTransfer(
+              req.getClientId(),
+              req.getTransferType(),
+              req.getCurrencyCode(),
+              req.getTransferAmount(),
+              fee,
+              DateUtils.getLocalDateTimeOfTenant()
+                  .atZone(ZoneId.systemDefault())
+                  .toOffsetDateTime(),
+              feeStatus == FeeCollectionResult.Status.FAILED);
       transferAuditRepository.saveAndFlush(audit);
     } catch (Exception e) {
       log.error("FEE_COLLECT: Failed to persist audit (non-fatal)", e);

@@ -154,6 +154,71 @@ class SelfServiceFeeCollectionServiceImplTest {
     }
   }
 
+  @ParameterizedTest
+  @CsvSource({"SINPE_MOVIL, COMPLETED_FEE_FAILED", "PIN, FAILED"})
+  void recordsMissingCommissionResourceId(String type, String expectedStatus) {
+    when(externalServicePropertiesRepository.getProperties("SELF_SERVICE_FEE_CONFIG"))
+        .thenReturn(Map.of("transfer_fee_enabled", "true"));
+    when(externalServicePropertiesRepository.getProperties("INSTITUTION_ACCOUNT_FOR_FEES"))
+        .thenReturn(
+            Map.of(
+                "to_office_id",
+                "1",
+                "to_client_id",
+                "2",
+                "to_account_type",
+                "2",
+                "to_account_id_crc",
+                "3"));
+    when(savingsAccountAssembler.assembleFrom(10L, false)).thenReturn(savingsAccount);
+    when(savingsAccount.getId()).thenReturn(10L);
+    when(accountTransfersWritePlatformService.create(any(JsonCommand.class)))
+        .thenReturn(new CommandProcessingResultBuilder().build());
+
+    var result =
+        service.collectFee(
+            FeeCollectionRequest.builder()
+                .transferType(type)
+                .currencyCode("CRC")
+                .clientId(CLIENT_ID)
+                .transferAmount(new BigDecimal("20000"))
+                .confirmedConvertedFee(new BigDecimal("150"))
+                .fromOfficeId(1L)
+                .fromAccount("10")
+                .transferDateForFineract("2026-11-30")
+                .dateFormat("yyyy-MM-dd")
+                .build());
+
+    assertEquals(FeeCollectionResult.Status.FAILED, result.getStatus());
+    var audit = ArgumentCaptor.forClass(SelfServiceTransferAudit.class);
+    verify(transferAuditRepository).saveAndFlush(audit.capture());
+    assertEquals(expectedStatus, audit.getValue().getStatus());
+    assertEquals(new BigDecimal("20000"), audit.getValue().getTransferAmount());
+    assertEquals(new BigDecimal("150"), audit.getValue().getFeeAmount());
+  }
+
+  @ParameterizedTest
+  @CsvSource({"true", "false"})
+  void recordsAcceptedSinpeWhenFeeIsDisabledOrUnconfigured(boolean enabled) {
+    when(externalServicePropertiesRepository.getProperties("SELF_SERVICE_FEE_CONFIG"))
+        .thenReturn(Map.of("transfer_fee_enabled", Boolean.toString(enabled)));
+    var result =
+        service.collectFee(
+            FeeCollectionRequest.builder()
+                .transferType("SINPE_MOVIL")
+                .currencyCode("CRC")
+                .clientId(CLIENT_ID)
+                .transferAmount(new BigDecimal("20000"))
+                .build());
+
+    assertEquals(FeeCollectionResult.Status.SKIPPED, result.getStatus());
+    var audit = ArgumentCaptor.forClass(SelfServiceTransferAudit.class);
+    verify(transferAuditRepository).saveAndFlush(audit.capture());
+    assertEquals("COMPLETED", audit.getValue().getStatus());
+    assertEquals(BigDecimal.ZERO, audit.getValue().getFeeAmount());
+    verifyNoInteractions(accountTransfersWritePlatformService);
+  }
+
   @Test
   void collectFee_auditRowIsStampedWithTheTenantClock() {
     when(externalServicePropertiesRepository.getProperties("SELF_SERVICE_FEE_CONFIG"))

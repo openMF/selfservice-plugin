@@ -1373,24 +1373,17 @@ public class SelfAccountTransferWritePlatformServiceImpl
     return datePart + officePart + resourcePart;
   }
 
-  private void persistTransferAudit(
-      Long clientId,
-      String transferType,
-      String currencyCode,
-      BigDecimal transferAmount,
-      BigDecimal feeAmount,
-      String status) {
+  private void persistFailedFeeAudit(Long clientId, AccountTransferConfirmRequest request) {
     try {
       SelfServiceTransferAudit audit =
-          SelfServiceTransferAudit.builder()
-              .clientId(clientId)
-              .transferType(transferType)
-              .currencyCode(currencyCode)
-              .transferAmount(transferAmount)
-              .feeAmount(feeAmount)
-              .processingDate(currentTenantOffsetDateTime())
-              .status(status)
-              .build();
+          SelfServiceTransferAudit.forProcessedTransfer(
+              clientId,
+              request.getTransferType(),
+              request.getCurrencyCode(),
+              request.getTransferAmount(),
+              request.getFeeAmount() != null ? request.getFeeAmount() : BigDecimal.ZERO,
+              currentTenantOffsetDateTime(),
+              true);
       transferAuditRepository.saveAndFlush(audit);
     } catch (Exception e) {
       log.error("Failed to persist transfer audit", e);
@@ -2651,13 +2644,7 @@ public class SelfAccountTransferWritePlatformServiceImpl
           "ACCOUNTING CONFIRM: Commission collection failed (non-fatal). "
               + "Original transfer remains intact.",
           e);
-      persistTransferAudit(
-          client.getId(),
-          request.getTransferType(),
-          request.getCurrencyCode(),
-          request.getTransferAmount(),
-          request.getFeeAmount() != null ? request.getFeeAmount() : BigDecimal.ZERO,
-          "FAILED");
+      persistFailedFeeAudit(client.getId(), request);
       return BigDecimal.ZERO;
     }
   }
