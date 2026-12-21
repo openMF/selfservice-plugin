@@ -37,7 +37,8 @@ class TransactionPinSettingsTest {
             StepUpAction.APPROVE_SECOND_SIGNATURE,
             StepUpAction.ADD_BENEFICIARY,
             StepUpAction.UPDATE_BENEFICIARY,
-            StepUpAction.DELETE_BENEFICIARY),
+            StepUpAction.DELETE_BENEFICIARY,
+            StepUpAction.SEND_REMITTANCE),
         s.protectedActions());
     assertFalse(s.requiresPin(StepUpAction.TPT_TRANSFER));
   }
