@@ -98,4 +98,15 @@ class IpAddressMaskerTest {
   void malformedIpv6_isNotStored(final String raw) {
     assertNull(IpAddressMasker.mask(raw));
   }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"2001:db8::1%", "2001:db8::1%bad%zone", "2001:db8::1%bad zone"})
+  void malformedZone_isNotStored(final String raw) {
+    assertNull(IpAddressMasker.mask(raw));
+  }
+
+  @Test
+  void ipv6WithZone_isMasked() {
+    assertEquals("2001:db8:x:x:x:x:x:x", IpAddressMasker.mask("2001:db8::1%eth0"));
+  }
 }

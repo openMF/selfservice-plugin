@@ -28,6 +28,7 @@ public final class IpAddressMasker {
   private static final Pattern IPV4 =
       Pattern.compile("(25[0-5]|2[0-4]\\d|1?\\d?\\d)(\\.(25[0-5]|2[0-4]\\d|1?\\d?\\d)){3}");
   private static final Pattern IPV6_CHARS = Pattern.compile("[0-9a-f:]+");
+  private static final Pattern IPV6_ZONE = Pattern.compile("[a-z0-9_.~-]+");
 
   private IpAddressMasker() {}
 
@@ -61,6 +62,9 @@ public final class IpAddressMasker {
 
   private static String maskIpv6(final String ip) {
     final int zone = ip.indexOf('%');
+    if (zone >= 0 && !IPV6_ZONE.matcher(ip.substring(zone + 1)).matches()) {
+      return null;
+    }
     final String address = zone >= 0 ? ip.substring(0, zone) : ip;
     if (!address.contains(":") || !IPV6_CHARS.matcher(address).matches()) {
       return null;
