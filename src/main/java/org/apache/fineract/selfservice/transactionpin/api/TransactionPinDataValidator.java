@@ -46,7 +46,12 @@ public class TransactionPinDataValidator {
   static final Set<String> CHANGE_PARAMETERS = Set.of(CURRENT_PIN, NEW_PIN, CONFIRM_PIN);
   static final Set<String> RESET_PARAMETERS = Set.of(NEW_PIN, CONFIRM_PIN);
   static final Set<String> VERIFY_PARAMETERS = Set.of(PIN);
-  static final Set<String> CHALLENGE_PARAMETERS = Set.of("operationType", "payload");
+  static final Set<String> CHALLENGE_PARAMETERS = Set.of("operationType", "payload", "details");
+  /** Display-only keys a client may send; anything else is refused. */
+  static final Set<String> DETAILS_KEYS =
+      Set.of("amount", "currency", "fee", "destinationLabel", "reference");
+
+  static final int MAX_DETAIL_LENGTH = 100;
   static final String AUTHORIZATION_RESOURCE = "transaction.authorization";
 
   private static final Type MAP_TYPE = new TypeToken<Map<String, Object>>() {}.getType();
@@ -71,7 +76,8 @@ public class TransactionPinDataValidator {
   }
 
   /** The operation to authorize and the parameters it will be executed with. */
-  public record ChallengeRequest(StepUpAction operation, Map<String, String> payloadValues) {}
+  public record ChallengeRequest(
+      StepUpAction operation, Map<String, String> payloadValues, Map<String, String> details) {}
 
   /** Body of {@code POST /transaction-authorizations/challenges}. */
   public ChallengeRequest validateChallenge(final String json) {
@@ -124,8 +130,54 @@ public class TransactionPinDataValidator {
           .parameter("payload." + missing)
           .failWithCode("required", "The payload field '" + missing + "' is required.");
     }
+    final Map<String, String> details =
+        validateDetails(element.getAsJsonObject().get("details"), validator);
     throwIfErrors(errors);
-    return new ChallengeRequest(operation, values);
+    return new ChallengeRequest(operation, values, details);
+  }
+
+  /**
+   * The optional {@code details} object: strings only, known keys only, bounded length. It is shown
+   * back to the client and never takes part in the authorization binding.
+   */
+  private static Map<String, String> validateDetails(
+      final JsonElement element, final DataValidatorBuilder validator) {
+    if (element == null || element.isJsonNull()) {
+      return Map.of();
+    }
+    if (!element.isJsonObject()) {
+      validator
+          .reset()
+          .parameter("details")
+          .failWithCode("must.be.an.object", "The details must be a JSON object.");
+      return Map.of();
+    }
+    final Map<String, String> details = new java.util.TreeMap<>();
+    for (final Map.Entry<String, JsonElement> entry : element.getAsJsonObject().entrySet()) {
+      final String key = entry.getKey();
+      final JsonElement value = entry.getValue();
+      if (!DETAILS_KEYS.contains(key)) {
+        validator
+            .reset()
+            .parameter("details." + key)
+            .failWithCode("unsupported", "The details field '" + key + "' is not supported.");
+      } else if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString()) {
+        validator
+            .reset()
+            .parameter("details." + key)
+            .failWithCode("must.be.a.string", "The details field '" + key + "' must be a string.");
+      } else if (value.getAsString().length() > MAX_DETAIL_LENGTH) {
+        validator
+            .reset()
+            .parameter("details." + key)
+            .failWithCode(
+                "too.long",
+                "The details field '" + key + "' is at most " + MAX_DETAIL_LENGTH + " characters.");
+      } else if (!value.getAsString().isBlank()) {
+        details.put(key, value.getAsString().strip());
+      }
+    }
+    return details;
   }
 
   /** Body of {@code POST /transaction-authorizations/challenges/{id}/verify}: the PIN. */

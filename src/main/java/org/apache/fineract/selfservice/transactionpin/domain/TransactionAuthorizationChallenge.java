@@ -68,6 +68,10 @@ public class TransactionAuthorizationChallenge extends AbstractPersistableCustom
   @Column(name = "ip_address", length = 45)
   private String ipAddress;
 
+  /** Display-only details the client sent (JSON object of strings); never part of the binding. */
+  @Column(name = "details_json", length = 1000)
+  private String detailsJson;
+
   @Column(name = "created_at", nullable = false)
   private LocalDateTime createdAt;
 
@@ -89,7 +93,8 @@ public class TransactionAuthorizationChallenge extends AbstractPersistableCustom
       final int maxAttempts,
       final LocalDateTime now,
       final LocalDateTime expiresAt,
-      final String ipAddress) {
+      final String ipAddress,
+      final String detailsJson) {
     final TransactionAuthorizationChallenge challenge = new TransactionAuthorizationChallenge();
     challenge.publicId = publicId;
     challenge.appUserId = appUserId;
@@ -102,6 +107,7 @@ public class TransactionAuthorizationChallenge extends AbstractPersistableCustom
     challenge.createdAt = now;
     challenge.expiresAt = expiresAt;
     challenge.ipAddress = ipAddress;
+    challenge.detailsJson = detailsJson;
     challenge.version = 0L;
     return challenge;
   }
@@ -190,6 +196,14 @@ public class TransactionAuthorizationChallenge extends AbstractPersistableCustom
 
   public String getAdditionalFactorReason() {
     return additionalFactorReason;
+  }
+
+  public String getDetailsJson() {
+    return detailsJson;
+  }
+
+  public int getFailedAttempts() {
+    return failedAttempts;
   }
 
   public LocalDateTime getExpiresAt() {

@@ -110,6 +110,36 @@ class TransactionPinMigrationIntegrationTest {
 
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
+  void challengeDetails_areAnOptionalColumnAndTheMigrationIsRepeatable(boolean mariaDb)
+      throws Exception {
+    try (GenericContainer<?> database = newDatabase(mariaDb)) {
+      final var dataSource = prepareDatabase(database, mariaDb);
+      final var jdbc = new JdbcTemplate(dataSource);
+      migrate(dataSource, "096-transaction-pin.xml");
+      jdbc.update(
+          "INSERT INTO m_selfservice_transaction_authorization_challenge (public_id, appuser_id,"
+              + " session_hash, operation_type, payload_hash, status, max_attempts, expires_at,"
+              + " created_at) VALUES ('c-old', 7, 's', 'TPT_TRANSFER', 'p', 'PENDING', 5,"
+              + " '2026-12-21 10:02:00', '2026-12-21 10:00:00')");
+
+      migrate(dataSource, "098-transaction-authorization-challenge-details.xml");
+      migrate(dataSource, "098-transaction-authorization-challenge-details.xml");
+
+      // Existing challenges keep working and simply have no details.
+      assertThat(
+              jdbc.queryForObject(
+                  "SELECT details_json FROM m_selfservice_transaction_authorization_challenge"
+                      + " WHERE public_id = 'c-old'",
+                  String.class))
+          .isNull();
+      jdbc.update(
+          "UPDATE m_selfservice_transaction_authorization_challenge SET details_json ="
+              + " '{\"amount\":\"1\"}' WHERE public_id = 'c-old'");
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
   void aUserCanHaveOnlyOnePin(boolean mariaDb) throws Exception {
     try (GenericContainer<?> database = newDatabase(mariaDb)) {
       final var dataSource = prepareDatabase(database, mariaDb);

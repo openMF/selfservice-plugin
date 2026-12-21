@@ -6,7 +6,11 @@
  */
 package org.apache.fineract.selfservice.transactionpin.service;
 
+import com.google.gson.Gson;
+import com.google.gson.reflect.TypeToken;
+import java.lang.reflect.Type;
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
@@ -21,6 +25,7 @@ import org.apache.fineract.selfservice.stepup.service.StepUpCrypto;
 import org.apache.fineract.selfservice.stepup.service.StepUpPayloadHasher;
 import org.apache.fineract.selfservice.transactionpin.data.TransactionAuthorizationChallengeData;
 import org.apache.fineract.selfservice.transactionpin.data.TransactionAuthorizationResultData;
+import org.apache.fineract.selfservice.transactionpin.data.TransactionAuthorizationStatusData;
 import org.apache.fineract.selfservice.transactionpin.domain.TransactionAuthorizationChallenge;
 import org.apache.fineract.selfservice.transactionpin.domain.TransactionAuthorizationChallengeRepository;
 import org.apache.fineract.selfservice.transactionpin.domain.TransactionAuthorizationGrant;
@@ -54,6 +59,8 @@ public class TransactionAuthorizationService {
 
   static final int CHALLENGE_RATE_WINDOW_SECONDS = 60;
 
+  private static final Gson GSON = new Gson();
+  private static final Type DETAILS_TYPE = new TypeToken<Map<String, String>>() {}.getType();
   private static final String AMOUNT_FIELD = "transferAmount";
   private static final List<TransactionAuthorizationStatus> OPEN =
       List.of(
@@ -78,6 +85,7 @@ public class TransactionAuthorizationService {
       final String sessionHash,
       final StepUpAction operation,
       final Map<String, String> payloadValues,
+      final Map<String, String> details,
       final String ipAddress) {
     if (!pinService.requiresPin(operation)) {
       throw TransactionPinException.authorizationNotRequired(operation);
@@ -108,7 +116,8 @@ public class TransactionAuthorizationService {
             settings.maxAttempts(),
             now,
             now.plusSeconds(settings.challengeTtlSeconds()),
-            ipAddress);
+            ipAddress,
+            details == null || details.isEmpty() ? null : GSON.toJson(details));
     challengeRepository.saveAndFlush(challenge);
     publish(
         TransactionPinEvent.Type.AUTHORIZATION_CHALLENGE_CREATED,
@@ -122,7 +131,53 @@ public class TransactionAuthorizationService {
         operation.name(),
         List.of("TRANSACTION_PIN"),
         settings.challengeTtlSeconds(),
-        challenge.getStatus().name());
+        challenge.getStatus().name(),
+        details == null ? Map.of() : details);
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Status
+  // ---------------------------------------------------------------------------------------------
+
+  /**
+   * What the owner of a challenge may see. Read-only: a challenge that is open but past its expiry
+   * is reported as EXPIRED without being written. Anything that is not the caller's own challenge
+   * (unknown id, other user, other session) is answered like an invalid one.
+   */
+  @Transactional(readOnly = true)
+  public TransactionAuthorizationStatusData status(
+      final String publicId, final Long userId, final String sessionHash) {
+    final TransactionAuthorizationChallenge challenge =
+        challengeRepository
+            .findOwned(publicId, userId, sessionHash)
+            .orElseThrow(TransactionPinException::authorizationInvalid);
+    final LocalDateTime now = now();
+    final boolean open = challenge.isPending() || challenge.isAwaitingAdditionalFactor();
+    final boolean expired = open && challenge.isExpired(now);
+    final TransactionAuthorizationStatus shown =
+        expired ? TransactionAuthorizationStatus.EXPIRED : challenge.getStatus();
+    final int expiresIn =
+        open && !expired
+            ? (int) Math.max(0, Duration.between(now, challenge.getExpiresAt()).getSeconds())
+            : 0;
+    return new TransactionAuthorizationStatusData(
+        challenge.getPublicId(),
+        challenge.getOperation().name(),
+        shown.name(),
+        expiresIn,
+        challenge.attemptsRemaining(),
+        shown == TransactionAuthorizationStatus.AWAITING_ADDITIONAL_FACTOR
+            ? challenge.getAdditionalFactorReason()
+            : null,
+        List.of("TRANSACTION_PIN"),
+        detailsOf(challenge.getDetailsJson()));
+  }
+
+  private static Map<String, String> detailsOf(final String json) {
+    if (json == null || json.isBlank()) {
+      return Map.of();
+    }
+    return GSON.fromJson(json, DETAILS_TYPE);
   }
 
   // ---------------------------------------------------------------------------------------------

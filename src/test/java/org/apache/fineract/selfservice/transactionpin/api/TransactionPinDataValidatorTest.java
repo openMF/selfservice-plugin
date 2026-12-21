@@ -58,6 +58,41 @@ class TransactionPinDataValidatorTest {
   }
 
   @Test
+  void challenge_readsTheDisplayDetails() {
+    final TransactionPinDataValidator.ChallengeRequest request =
+        validator.validateChallenge(
+            "{\"operationType\":\"tpt_transfer\",\"payload\":{\"fromAccountId\":\"1\","
+                + "\"fromAccountType\":\"2\",\"toAccountId\":\"3\",\"toAccountType\":\"2\","
+                + "\"transferAmount\":\"150\"},\"details\":{\"amount\":\"150.00\","
+                + "\"currency\":\"USD\",\"destinationLabel\":\" ****4321 \",\"fee\":\"\"}}");
+    assertEquals("150.00", request.details().get("amount"));
+    assertEquals("****4321", request.details().get("destinationLabel"));
+    assertFalse(request.details().containsKey("fee"));
+  }
+
+  @Test
+  void challenge_refusesBadDetails() {
+    final String payload =
+        "\"payload\":{\"fromAccountId\":\"1\",\"fromAccountType\":\"2\",\"toAccountId\":\"3\","
+            + "\"toAccountType\":\"2\",\"transferAmount\":\"1\"}";
+    for (final String details :
+        new String[] {
+          "{\"unknown\":\"x\"}",
+          "{\"amount\":150}",
+          "{\"amount\":{\"a\":\"b\"}}",
+          "{\"reference\":\"" + "x".repeat(101) + "\"}",
+          "\"text\""
+        }) {
+      assertThrows(
+          PlatformApiDataValidationException.class,
+          () ->
+              validator.validateChallenge(
+                  "{\"operationType\":\"TPT_TRANSFER\"," + payload + ",\"details\":" + details + "}"),
+          details);
+    }
+  }
+
+  @Test
   void challenge_refusesMissingPayloadFields_unknownOperations_andThePinsOwnManagement() {
     assertThrows(
         PlatformApiDataValidationException.class,

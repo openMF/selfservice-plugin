@@ -69,7 +69,8 @@ so there is no separate `/reset/initiate`.
 
 | Method | Path | Notes |
 |---|---|---|
-| POST | `/challenges` | `{operationType, payload}` → `{challengeId, operationType, authorizationMethods:["TRANSACTION_PIN"], expiresIn, status:"PENDING"}` |
+| POST | `/challenges` | `{operationType, payload, details?}` → `{challengeId, operationType, authorizationMethods:["TRANSACTION_PIN"], expiresIn, status:"PENDING", details}` |
+| GET | `/challenges/{id}` | `{challengeId, operationType, status, expiresIn, attemptsRemaining, additionalFactorReason, authorizationMethods, details}`. Only the user and session that created the challenge can read it |
 | POST | `/challenges/{id}/verify` | `{"pin": "......"}` → `{status:"AUTHORIZED", authorizationToken, expiresIn}` or `{status:"PENDING_ADDITIONAL_FACTOR", additionalFactorReason, expiresIn}` |
 | POST | `/challenges/{id}/additional-factor` | Header `X-Step-Up-Token` with the grant of an SMS/EMAIL/TOTP step-up challenge for the same operation and payload → `{status:"AUTHORIZED", authorizationToken, expiresIn}` |
 
@@ -77,6 +78,15 @@ so there is no separate `/reset/initiate`.
 `APPROVE_SECOND_SIGNATURE`) and `payload` holds the parameters of that operation (the same fields as
 for a step-up challenge). The server hashes them; at execution the **real** request is hashed again,
 so changing the amount, the accounts or anything else voids the grant.
+
+`details` is optional and only for display, so the app can show what the user is confirming. Allowed
+keys: `amount`, `currency`, `fee`, `destinationLabel` (a masked label, never a full account number)
+and `reference` (a transaction reference or quote id). Values are strings of at most 100 characters;
+anything else is refused. It is stored, returned by `GET /challenges/{id}` and never takes part in the
+authorization binding. The status is one of `PENDING`, `AWAITING_ADDITIONAL_FACTOR`, `AUTHORIZED`,
+`LOCKED`, `EXPIRED` or `SUPERSEDED`; an open challenge past its expiry is reported as `EXPIRED`. A
+challenge that is not yours (or unknown) answers `authorization.invalid`. The answer never contains the
+authorization token.
 
 There is deliberately **no endpoint that validates a PIN on its own**. Every answer carries
 `Cache-Control: no-store`.
@@ -129,8 +139,6 @@ without being consumed. If a gateway or CORS policy lists allowed headers, add
 - Beneficiary add / modify / delete, limit changes and other security changes are not protected by
   the PIN: those operations have no step-up action today. Loan repayment, bill and merchant payments
   and external transfers need the same.
-- `GET /transaction-authorizations/challenges/{id}` (challenge status) and the transaction details
-  in the challenge answer are not implemented.
 - The daily cumulative amount threshold is not implemented (only the per-operation threshold). For
   `APPROVE_SECOND_SIGNATURE` the amount is not part of the payload, so only the post-recovery
   restriction can require the additional factor there.
