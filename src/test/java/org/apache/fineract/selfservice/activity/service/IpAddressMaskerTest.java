@@ -86,4 +86,16 @@ class IpAddressMaskerTest {
     assertEquals(false, masked.contains("113"));
     assertEquals(false, masked.contains(".9"));
   }
+
+  @ParameterizedTest
+  @ValueSource(strings = {
+    "2001:db8:1",
+    "2001:db8:::1",
+    "2001:db8::1::2",
+    "2001:db8:12345::1",
+    "2001:db8:1:2:3:4:5:6:7"
+  })
+  void malformedIpv6_isNotStored(final String raw) {
+    assertNull(IpAddressMasker.mask(raw));
+  }
 }

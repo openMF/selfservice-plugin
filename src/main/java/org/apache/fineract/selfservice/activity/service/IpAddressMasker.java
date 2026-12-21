@@ -6,6 +6,7 @@
  */
 package org.apache.fineract.selfservice.activity.service;
 
+import java.net.InetAddress;
 import java.util.Locale;
 import java.util.regex.Pattern;
 
@@ -62,6 +63,12 @@ public final class IpAddressMasker {
     final int zone = ip.indexOf('%');
     final String address = zone >= 0 ? ip.substring(0, zone) : ip;
     if (!address.contains(":") || !IPV6_CHARS.matcher(address).matches()) {
+      return null;
+    }
+    try {
+      // Parse a literal only, without resolving a hostname.
+      InetAddress.ofLiteral(address);
+    } catch (final IllegalArgumentException invalidAddress) {
       return null;
     }
     final String[] groups = address.split(":", -1);
