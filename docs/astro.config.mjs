@@ -66,6 +66,7 @@ export default defineConfig({
                 { label: 'Share Accounts', slug: 'user-guide/api-overview/share-accounts' },
                 { label: 'Transfers & Beneficiaries', slug: 'user-guide/api-overview/transfers-beneficiaries' },
                 { label: 'Products Catalog', slug: 'user-guide/api-overview/products-catalog' },
+                { label: 'Branches and services', slug: 'user-guide/api-overview/branches-and-services' },
                 { label: 'Reports & Surveys', slug: 'user-guide/api-overview/reports-surveys' },
                 { label: 'Activity History', slug: 'user-guide/api-overview/activity-history' },
               ],

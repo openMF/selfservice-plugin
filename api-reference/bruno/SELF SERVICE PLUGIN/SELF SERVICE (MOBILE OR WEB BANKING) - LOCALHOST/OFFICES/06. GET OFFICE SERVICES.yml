@@ -18,3 +18,5 @@ settings:
   timeout: 0
   followRedirects: true
   maxRedirects: 5
+docs: |
+  Only active assignments are shown. Linked services include customerInstructions and ordered requirements. Legacy services retain their original fields.

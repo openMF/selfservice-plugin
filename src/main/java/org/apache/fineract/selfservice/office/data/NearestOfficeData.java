@@ -27,4 +27,32 @@ public record NearestOfficeData(
     SelfOfficeAddressData address,
     OfficeGeolocationData geolocation,
     SelfOfficeWorkingHoursData schedule,
-    Collection<OfficeServiceData> services) {}
+    Collection<OfficeServiceData> services,
+    BranchData.Stop nextStop) {
+  public NearestOfficeData(
+      Long id,
+      String name,
+      String externalId,
+      Long parentId,
+      String parentName,
+      long distanceMeters,
+      Boolean openNow,
+      SelfOfficeAddressData address,
+      OfficeGeolocationData geolocation,
+      SelfOfficeWorkingHoursData schedule,
+      Collection<OfficeServiceData> services) {
+    this(
+        id,
+        name,
+        externalId,
+        parentId,
+        parentName,
+        distanceMeters,
+        openNow,
+        address,
+        geolocation,
+        schedule,
+        services,
+        null);
+  }
+}
