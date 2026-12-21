@@ -146,7 +146,8 @@ public class SelfServiceOnboardingStepService {
     LocalDateTime now = transactionDateUtil.getCurrentTenantLocalDateTime();
     List<SelfServiceOnboardingStep> steps = stepRepository.findByAppUserIdOrdered(appUserId);
     for (SelfServiceOnboardingStep step : steps) {
-      if (step.getStepDef().getStepOrder() <= target.getStepOrder()
+      if (step.getStepDef().isActive()
+          && step.getStepDef().getStepOrder() <= target.getStepOrder()
           && step.getStatus() != OnboardingStepStatus.COMPLETED) {
         step.markCompleted(now, null);
       }
@@ -196,10 +197,7 @@ public class SelfServiceOnboardingStepService {
       case COMPLETED -> step.markCompleted(now, request.getMetadataJson());
       case FAILED -> step.markFailed(now, request.getFailureReason());
       case SKIPPED -> step.markSkipped(now);
-      case PENDING -> {
-        step.setStatus(OnboardingStepStatus.PENDING);
-        step.setUpdatedAt(now);
-      }
+      case PENDING -> step.markPending(now);
       default -> {}
     }
     stepRepository.saveAndFlush(step);
