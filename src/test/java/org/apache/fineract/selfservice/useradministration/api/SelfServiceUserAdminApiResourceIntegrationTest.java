@@ -7,6 +7,9 @@
 package org.apache.fineract.selfservice.useradministration.api;
 
 import static io.restassured.RestAssured.given;
+import static org.hamcrest.Matchers.containsInAnyOrder;
+import static org.hamcrest.Matchers.empty;
+import static org.hamcrest.Matchers.hasSize;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.time.LocalDate;
@@ -34,6 +37,37 @@ class SelfServiceUserAdminApiResourceIntegrationTest extends SelfServiceIntegrat
         .get(ADMIN_USERS_PATH)
         .then()
         .statusCode(200);
+  }
+
+  @Test
+  void retrieveAllReturnsEachUserOnceWithOnlyTheirAssignedRoles() {
+    String first = insertUserLinkedTo(createClient());
+    String second = insertUserLinkedTo(createClient());
+    String withoutRoles = insertUserLinkedTo(createClient());
+    String reader = "reader_" + first;
+    String writer = "writer_" + first;
+    executeSqlInPostgres(
+        """
+        INSERT INTO m_role(name, description, is_disabled)
+        VALUES (%1$s, 'Read access', false), (%2$s, 'Write access', true);
+        INSERT INTO m_appselfservice_user_role(appuser_id, role_id)
+        SELECT %3$s::bigint, id FROM m_role WHERE name IN (%1$s, %2$s)
+        UNION ALL
+        SELECT %4$s::bigint, id FROM m_role WHERE name = %1$s;
+        """,
+        reader, writer, first, second);
+
+    given(SelfServiceTestUtils.requestSpecWithAuth(getFineractPort(), "mifos", "password"))
+        .when()
+        .get(ADMIN_USERS_PATH)
+        .then()
+        .statusCode(200)
+        .body("findAll { it.id == " + first + " }", hasSize(1))
+        .body(
+            "find { it.id == " + first + " }.selectedRoles.name",
+            containsInAnyOrder(reader, writer))
+        .body("find { it.id == " + second + " }.selectedRoles.name", containsInAnyOrder(reader))
+        .body("find { it.id == " + withoutRoles + " }.selectedRoles", empty());
   }
 
   @Test

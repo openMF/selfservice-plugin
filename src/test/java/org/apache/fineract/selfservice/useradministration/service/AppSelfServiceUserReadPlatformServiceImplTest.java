@@ -15,9 +15,12 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 import java.lang.reflect.Field;
+import java.sql.ResultSet;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -43,7 +46,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.core.RowMapper;
+import org.springframework.jdbc.core.ResultSetExtractor;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.userdetails.User;
 
@@ -142,45 +145,72 @@ class AppSelfServiceUserReadPlatformServiceImplTest {
   }
 
   @Test
-  void retrieveAllSelfServiceUsersForAdmin_shouldUseAdminHierarchyAndAppendClients()
-      throws Exception {
+  void adminListGroupsRolesByUserIdInOneQueryAndPreservesLinkedClients() throws Exception {
     AppUser admin = mock(AppUser.class);
     Office office = mock(Office.class);
     when(office.getHierarchy()).thenReturn(".");
     when(admin.getOffice()).thenReturn(office);
     when(platformSecurityContext.authenticatedUser()).thenReturn(admin);
 
-    AppSelfServiceUserData row =
-        AppSelfServiceUserData.adminInstance(
-            10L,
-            "reader",
-            null,
-            1L,
-            "Head Office",
-            "Read",
-            null,
-            "User",
-            true,
-            false,
-            null,
-            null,
-            null,
-            true,
-            true);
-    when(jdbcTemplate.query(anyString(), any(RowMapper.class), eq(new Object[] {".%"})))
-        .thenReturn(List.of(row));
+    ResultSet rows = mock(ResultSet.class);
+    when(rows.next()).thenReturn(true, true, true, false);
+    when(rows.getLong("id")).thenReturn(10L, 10L, 11L);
+    when(rows.getString("username")).thenReturn("reader");
+    when(rows.getBoolean("enabled")).thenReturn(true);
+    when(rows.getBoolean("isSelfServiceUser")).thenReturn(true);
+    when(rows.getObject("roleId", Long.class)).thenReturn(21L, 22L, null);
+    when(rows.getString("roleName")).thenReturn("Reader", "Writer");
+    when(rows.getString("roleDescription")).thenReturn("Read access", "Write access");
+    when(rows.getBoolean("roleDisabled")).thenReturn(false, true);
+    stubUserQuery(rows);
     AppSelfServiceUser linkedUser = user(10L, "reader", true, client(20L, "Client One"));
-    when(userRepository.findByIdIn(List.of(10L))).thenReturn(List.of(linkedUser));
+    when(userRepository.findByIdIn(List.of(10L, 11L))).thenReturn(List.of(linkedUser));
 
     Collection<AppSelfServiceUserData> result = service.retrieveAllSelfServiceUsersForAdmin();
 
+    assertEquals(2, result.size());
     AppSelfServiceUserData user = result.iterator().next();
+    List<?> roles = (List<?>) field(user, "selectedRoles");
+    assertEquals(2, roles.size());
+    assertEquals(21L, field(roles.get(0), "id"));
+    assertEquals(22L, field(roles.get(1), "id"));
+    assertEquals("Reader", field(roles.get(0), "name"));
+    assertEquals("Write access", field(roles.get(1), "description"));
+    assertEquals(true, field(roles.get(1), "disabled"));
+    AppSelfServiceUserData second = List.copyOf(result).get(1);
+    assertEquals(11L, second.getId());
+    assertEquals(List.of(), field(second, "selectedRoles"));
+    verify(jdbcTemplate).query(anyString(), any(ResultSetExtractor.class), eq(new Object[] {".%"}));
+    verifyNoMoreInteractions(jdbcTemplate);
+    verifyNoInteractions(roleReadPlatformService);
     assertEquals(10L, user.getId());
     assertTrue((Boolean) field(user, "enabled"));
     assertFalse((Boolean) field(user, "deleted"));
     assertEquals(1, ((Set<?>) field(user, "clients")).size());
     verify(platformSecurityContext).authenticatedUser();
-    verify(userRepository).findByIdIn(List.of(10L));
+    verify(userRepository).findByIdIn(List.of(10L, 11L));
+  }
+
+  @Test
+  void emptyUserListSkipsRoleAndClientLookups() throws Exception {
+    AppUser admin = mock(AppUser.class);
+    Office office = mock(Office.class);
+    when(office.getHierarchy()).thenReturn(".");
+    when(admin.getOffice()).thenReturn(office);
+    when(platformSecurityContext.authenticatedUser()).thenReturn(admin);
+    stubUserQuery(mock(ResultSet.class));
+
+    assertTrue(service.retrieveAllSelfServiceUsersForAdmin().isEmpty());
+    verifyNoInteractions(roleReadPlatformService, userRepository);
+  }
+
+  private void stubUserQuery(ResultSet rows) {
+    when(jdbcTemplate.query(anyString(), any(ResultSetExtractor.class), eq(new Object[] {".%"})))
+        .thenAnswer(
+            invocation -> {
+              ResultSetExtractor<?> extractor = invocation.getArgument(1);
+              return extractor.extractData(rows);
+            });
   }
 
   private AppSelfServiceUser user(
