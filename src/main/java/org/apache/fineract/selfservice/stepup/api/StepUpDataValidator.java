@@ -103,28 +103,10 @@ public class StepUpDataValidator {
   }
 
   /**
-   * A validated "verify" request: the code of an SMS, e-mail or authenticator app ({@code otp}), a
-   * recovery code, or the transaction PIN ({@code pin}, only on a {@code TRANSACTION_PIN}
-   * challenge). Exactly one of the three is set. The service decides if it is well formed.
+   * A validated "verify" request: the code of an SMS, e-mail or authenticator app ({@code otp}), or
+   * a recovery code. Exactly one of the two is set. The service decides if it is well formed.
    */
-  public record VerifyRequest(String otp, String recoveryCode, String pin) {
-
-    public VerifyRequest(final String otp, final String recoveryCode) {
-      this(otp, recoveryCode, null);
-    }
-
-    /** Never prints the code or the PIN. */
-    @Override
-    public String toString() {
-      return "VerifyRequest[otp="
-          + (otp == null ? "absent" : "set")
-          + ", recoveryCode="
-          + (recoveryCode == null ? "absent" : "set")
-          + ", pin="
-          + (pin == null ? "absent" : "set")
-          + "]";
-    }
-  }
+  public record VerifyRequest(String otp, String recoveryCode) {}
 
   public VerifyRequest validateVerify(final String json) {
     if (StringUtils.isBlank(json)) {
@@ -141,27 +123,11 @@ public class StepUpDataValidator {
         fromApiJsonHelper.extractStringNamed(StepUpApiConstants.otpParamName, element);
     final String recoveryCode =
         fromApiJsonHelper.extractStringNamed(StepUpApiConstants.recoveryCodeParamName, element);
-    final String pin =
-        fromApiJsonHelper.extractStringNamed(StepUpApiConstants.pinParamName, element);
-    final int given =
-        (StringUtils.isNotBlank(otp) ? 1 : 0)
-            + (StringUtils.isNotBlank(recoveryCode) ? 1 : 0)
-            + (StringUtils.isNotBlank(pin) ? 1 : 0);
-    if (given > 1) {
+    if (StringUtils.isNotBlank(otp) && StringUtils.isNotBlank(recoveryCode)) {
       validator
           .reset()
           .parameter(StepUpApiConstants.recoveryCodeParamName)
-          .failWithCode(
-              "only.one.code", "Send only one of 'otp', 'recoveryCode' or 'pin', not several.");
-    } else if (StringUtils.isNotBlank(pin)) {
-      // The PIN is never handed to the validator as a value: Fineract echoes rejected values in
-      // its error body. Only its length is checked here; the service decides if it is valid.
-      if (pin.length() > MAX_OTP_INPUT_LENGTH) {
-        validator
-            .reset()
-            .parameter(StepUpApiConstants.pinParamName)
-            .failWithCode("exceeds.max.length", "The PIN is too long.");
-      }
+          .failWithCode("only.one.code", "Send either 'otp' or 'recoveryCode', not both.");
     } else if (StringUtils.isNotBlank(recoveryCode)) {
       validator
           .reset()
@@ -177,9 +143,6 @@ public class StepUpDataValidator {
           .notExceedingLengthOf(MAX_OTP_INPUT_LENGTH);
     }
     throwIfErrors(errors);
-    if (StringUtils.isNotBlank(pin)) {
-      return new VerifyRequest(null, null, pin.trim());
-    }
     return StringUtils.isNotBlank(recoveryCode)
         ? new VerifyRequest(null, recoveryCode.trim())
         : new VerifyRequest(otp.trim(), null);

@@ -36,11 +36,11 @@ import org.apache.fineract.selfservice.stepup.exception.StepUpException;
 import org.apache.fineract.selfservice.stepup.service.StepUpChallengeService;
 import org.apache.fineract.selfservice.stepup.service.StepUpContact;
 import org.apache.fineract.selfservice.stepup.service.StepUpRequestSupport;
+import org.apache.fineract.selfservice.stepup.service.StepUpProtectionExtension;
 import org.apache.fineract.selfservice.stepup.service.StepUpSessionResolver;
 import org.apache.fineract.selfservice.stepup.service.StepUpSettings;
 import org.apache.fineract.selfservice.stepup.service.StepUpSettingsProvider;
 import org.apache.fineract.selfservice.stepup.totp.TotpService;
-import org.apache.fineract.selfservice.transactionpin.service.TransactionPinService;
 import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUser;
 import org.springframework.stereotype.Component;
 
@@ -72,7 +72,7 @@ public class SelfStepUpApiResource {
   private final StepUpDataValidator dataValidator;
   private final StepUpSessionResolver sessionResolver;
   private final TotpService totpService;
-  private final TransactionPinService transactionPinService;
+  private final java.util.List<StepUpProtectionExtension> extensions;
 
   @GET
   @Path("/config")
@@ -117,7 +117,8 @@ public class SelfStepUpApiResource {
                         .filter(
                             a ->
                                 (a == StepUpAction.MANAGE_AUTHENTICATOR && settings.isProtected(a))
-                                    || transactionPinService.protects(a)))
+                                    || (settings.enabled()
+                                        && extensions.stream().anyMatch(e -> e.enforces(a)))))
                 .map(Enum::name)
                 .distinct()
                 .sorted()
@@ -230,18 +231,14 @@ public class SelfStepUpApiResource {
     final StepUpDataValidator.VerifyRequest request =
         dataValidator.validateVerify(apiRequestBodyAsJson);
 
-    final String ipAddress = StepUpRequestSupport.clientIp(httpRequest);
     final StepUpGrantData grant =
-        request.pin() == null
-            ? challengeService.verify(
-                challengeId,
-                request.otp(),
-                request.recoveryCode(),
-                user.getId(),
-                sessionHash,
-                ipAddress)
-            : challengeService.verify(
-                challengeId, null, null, request.pin(), user.getId(), sessionHash, ipAddress);
+        challengeService.verify(
+            challengeId,
+            request.otp(),
+            request.recoveryCode(),
+            user.getId(),
+            sessionHash,
+            StepUpRequestSupport.clientIp(httpRequest));
     return GSON.toJson(grant);
   }
 

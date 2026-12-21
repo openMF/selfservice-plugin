@@ -54,7 +54,7 @@ public record StepUpContact(
     return switch (channel) {
       case EMAIL -> email;
       case SMS -> mobile;
-      case TOTP, TRANSACTION_PIN -> null;
+      case TOTP -> null;
     };
   }
 

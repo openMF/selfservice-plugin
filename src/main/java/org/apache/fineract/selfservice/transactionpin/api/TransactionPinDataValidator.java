@@ -7,6 +7,7 @@
 package org.apache.fineract.selfservice.transactionpin.api;
 
 import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 import com.google.gson.reflect.TypeToken;
 import java.lang.reflect.Type;
 import java.util.ArrayList;
@@ -20,6 +21,8 @@ import org.apache.fineract.infrastructure.core.data.DataValidatorBuilder;
 import org.apache.fineract.infrastructure.core.exception.InvalidJsonException;
 import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidationException;
 import org.apache.fineract.infrastructure.core.serialization.FromJsonHelper;
+import org.apache.fineract.selfservice.stepup.domain.StepUpAction;
+import org.apache.fineract.selfservice.stepup.service.StepUpPayloadHasher;
 import org.springframework.stereotype.Component;
 
 /**
@@ -42,6 +45,9 @@ public class TransactionPinDataValidator {
   static final Set<String> ENROLL_PARAMETERS = Set.of(PIN, CONFIRM_PIN);
   static final Set<String> CHANGE_PARAMETERS = Set.of(CURRENT_PIN, NEW_PIN, CONFIRM_PIN);
   static final Set<String> RESET_PARAMETERS = Set.of(NEW_PIN, CONFIRM_PIN);
+  static final Set<String> VERIFY_PARAMETERS = Set.of(PIN);
+  static final Set<String> CHALLENGE_PARAMETERS = Set.of("operationType", "payload");
+  static final String AUTHORIZATION_RESOURCE = "transaction.authorization";
 
   private static final Type MAP_TYPE = new TypeToken<Map<String, Object>>() {}.getType();
   private static final int MAX_INPUT_LENGTH = 16;
@@ -62,6 +68,73 @@ public class TransactionPinDataValidator {
     public String toString() {
       return "ChangePinRequest[redacted]";
     }
+  }
+
+  /** The operation to authorize and the parameters it will be executed with. */
+  public record ChallengeRequest(StepUpAction operation, Map<String, String> payloadValues) {}
+
+  /** Body of {@code POST /transaction-authorizations/challenges}. */
+  public ChallengeRequest validateChallenge(final String json) {
+    final JsonElement element = parse(json, CHALLENGE_PARAMETERS);
+    final List<ApiParameterError> errors = new ArrayList<>();
+    final DataValidatorBuilder validator =
+        new DataValidatorBuilder(errors).resource(AUTHORIZATION_RESOURCE);
+    final String raw = fromApiJsonHelper.extractStringNamed("operationType", element);
+    StepUpAction operation = null;
+    if (StringUtils.isBlank(raw)) {
+      validator
+          .reset()
+          .parameter("operationType")
+          .failWithCode("cannot.be.blank", "The parameter 'operationType' is mandatory.");
+    } else {
+      try {
+        operation = StepUpAction.valueOf(raw.trim().toUpperCase(java.util.Locale.ROOT));
+      } catch (IllegalArgumentException e) {
+        validator
+            .reset()
+            .parameter("operationType")
+            .failWithCode("unsupported", "The operation type is not supported.");
+      }
+      if (operation != null && operation.managesTransactionPin()) {
+        validator
+            .reset()
+            .parameter("operationType")
+            .failWithCode("unsupported", "The PIN cannot authorize its own management.");
+        operation = null;
+      }
+    }
+    throwIfErrors(errors);
+
+    final JsonElement payloadElement = element.getAsJsonObject().get("payload");
+    JsonObject payload = null;
+    if (payloadElement != null && !payloadElement.isJsonNull()) {
+      if (!payloadElement.isJsonObject()) {
+        validator
+            .reset()
+            .parameter("payload")
+            .failWithCode("must.be.an.object", "The payload must be a JSON object.");
+        throwIfErrors(errors);
+      }
+      payload = payloadElement.getAsJsonObject();
+    }
+    final Map<String, String> values = StepUpPayloadHasher.valuesFromJson(operation, payload);
+    for (final String missing : StepUpPayloadHasher.missingRequiredFields(operation, values)) {
+      validator
+          .reset()
+          .parameter("payload." + missing)
+          .failWithCode("required", "The payload field '" + missing + "' is required.");
+    }
+    throwIfErrors(errors);
+    return new ChallengeRequest(operation, values);
+  }
+
+  /** Body of {@code POST /transaction-authorizations/challenges/{id}/verify}: the PIN. */
+  public String validateVerifyPin(final String json) {
+    final JsonElement element = parse(json, VERIFY_PARAMETERS);
+    final List<ApiParameterError> errors = new ArrayList<>();
+    final String pin = required(element, PIN, errors);
+    throwIfErrors(errors);
+    return pin;
   }
 
   public NewPinRequest validateEnroll(final String json) {

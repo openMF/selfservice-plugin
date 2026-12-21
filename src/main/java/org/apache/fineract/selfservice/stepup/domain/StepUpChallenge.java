@@ -44,7 +44,7 @@ public class StepUpChallenge extends AbstractPersistableCustom<Long> {
   private String payloadHash;
 
   @Enumerated(EnumType.STRING)
-  @Column(name = "channel", length = 20, nullable = false)
+  @Column(name = "channel", length = 10, nullable = false)
   private StepUpChannel channel;
 
   /** {@code null} for a TOTP challenge: the code comes from the app, nothing is stored. */

@@ -7,18 +7,12 @@
 package org.apache.fineract.selfservice.stepup.service;
 
 import jakarta.servlet.http.HttpServletRequest;
-import java.math.BigDecimal;
-import java.util.EnumSet;
-import java.util.Optional;
-import java.util.Set;
+import java.util.List;
 import java.util.function.Supplier;
 import lombok.RequiredArgsConstructor;
 import org.apache.fineract.selfservice.security.service.PlatformSelfServiceSecurityContext;
 import org.apache.fineract.selfservice.stepup.domain.StepUpAction;
-import org.apache.fineract.selfservice.stepup.domain.StepUpChannel;
 import org.apache.fineract.selfservice.stepup.exception.StepUpException;
-import org.apache.fineract.selfservice.transactionpin.exception.TransactionPinException;
-import org.apache.fineract.selfservice.transactionpin.service.TransactionPinService;
 import org.springframework.stereotype.Component;
 
 /**
@@ -37,22 +31,20 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 public class StepUpGuard {
 
-  /** Channels that prove possession; accepted as the additional factor of a PIN operation. */
-  static final Set<StepUpChannel> POSSESSION_CHANNELS =
-      EnumSet.of(StepUpChannel.SMS, StepUpChannel.EMAIL, StepUpChannel.TOTP);
-
   private final StepUpSettingsProvider settingsProvider;
   private final StepUpChallengeService challengeService;
   private final PlatformSelfServiceSecurityContext securityContext;
   private final StepUpSessionResolver sessionResolver;
-  private final TransactionPinService transactionPinService;
+  private final List<StepUpProtectionExtension> extensions;
 
   /**
    * {@code true} when step-up is on for this tenant and protects {@code action}, either through its
-   * own list or because the transaction PIN protects it.
+   * own list or because an extension (for example the transaction PIN management) enforces it.
    */
   public boolean isProtected(final StepUpAction action) {
-    return settingsProvider.current().isProtected(action) || transactionPinService.protects(action);
+    return settingsProvider.current().isProtected(action)
+        || (settingsProvider.current().enabled()
+            && extensions.stream().anyMatch(e -> e.enforces(action)));
   }
 
   /**
@@ -68,83 +60,21 @@ public class StepUpGuard {
       final StepUpAction action,
       final HttpServletRequest request,
       final Supplier<String> payloadHash) {
-    requireIfProtected(action, request, payloadHash, null);
-  }
-
-  /**
-   * Like {@link #requireIfProtected(StepUpAction, HttpServletRequest, Supplier)}, for an operation
-   * that moves {@code amount}. When the tenant protects {@code action} with the transaction PIN:
-   *
-   * <ul>
-   *   <li>the {@code X-Step-Up-Token} must be the grant of a {@code TRANSACTION_PIN} challenge (a
-   *       grant from SMS, e-mail or the authenticator is refused as invalid);
-   *   <li>when the amount reaches the tenant threshold, or the PIN was recovered recently, the
-   *       request must also carry {@code X-Step-Up-Second-Token}: the grant of an SMS, e-mail or
-   *       authenticator challenge for the same action and payload (AC-11).
-   * </ul>
-   *
-   * @param amount the amount of the REAL request, {@code null} when the operation moves no money
-   * @throws TransactionPinException {@code transaction.authorization.pin.required} without a token,
-   *     {@code transaction.authorization.additional.factor.required} without the second token
-   */
-  public void requireIfProtected(
-      final StepUpAction action,
-      final HttpServletRequest request,
-      final Supplier<String> payloadHash,
-      final BigDecimal amount) {
     if (!isProtected(action)) {
       return;
     }
     final String sessionHash =
         sessionResolver.sessionHash(request).orElseThrow(StepUpException::sessionRequired);
-    final boolean pinRequired = transactionPinService.requiresPin(action);
     final String grantToken =
         StepUpRequestSupport.grantToken(request)
-            .orElseThrow(
-                () ->
-                    pinRequired
-                        ? TransactionPinException.authorizationRequired(action)
-                        : StepUpException.required(action));
+            .orElseThrow(() -> StepUpException.required(action));
     final Long userId = securityContext.authenticatedSelfServiceUser().getId();
-    final String ipAddress = StepUpRequestSupport.clientIp(request);
-    if (action.managesTransactionPin()) {
-      // Managing the PIN is never authorised by the PIN itself (FR-01, FR-07).
-      challengeService.consumeGrant(
-          grantToken,
-          userId,
-          sessionHash,
-          action,
-          payloadHash.get(),
-          POSSESSION_CHANNELS,
-          ipAddress);
-      return;
-    }
-    if (!pinRequired) {
-      challengeService.consumeGrant(
-          grantToken, userId, sessionHash, action, payloadHash.get(), ipAddress);
-      return;
-    }
-    final Optional<String> additionalFactor =
-        transactionPinService.additionalFactorReason(userId, amount);
-    final Optional<String> secondToken =
-        additionalFactor.isPresent()
-            ? StepUpRequestSupport.secondGrantToken(request)
-            : Optional.empty();
-    if (additionalFactor.isPresent() && secondToken.isEmpty()) {
-      throw TransactionPinException.additionalFactorRequired(action, additionalFactor.get());
-    }
-    final String hash = payloadHash.get();
     challengeService.consumeGrant(
         grantToken,
         userId,
         sessionHash,
         action,
-        hash,
-        EnumSet.of(StepUpChannel.TRANSACTION_PIN),
-        ipAddress);
-    if (secondToken.isPresent()) {
-      challengeService.consumeGrant(
-          secondToken.get(), userId, sessionHash, action, hash, POSSESSION_CHANNELS, ipAddress);
-    }
+        payloadHash.get(),
+        StepUpRequestSupport.clientIp(request));
   }
 }

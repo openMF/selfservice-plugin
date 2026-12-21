@@ -68,13 +68,57 @@ public final class TransactionPinException extends StepUpException {
         attemptsRemaining);
   }
 
-  /** The operation needs a PIN authorisation (a grant from a TRANSACTION_PIN challenge). */
+  /** The operation needs an authorization grant (header {@code X-Transaction-Authorization}). */
   public static TransactionPinException authorizationRequired(final StepUpAction action) {
     return new TransactionPinException(
-        AUTHORIZATION_PREFIX + "pin.required",
+        AUTHORIZATION_PREFIX + "required",
         403,
         "This operation must be authorised with the transaction PIN.",
-        details("action", action.name(), "channel", "TRANSACTION_PIN"));
+        details("operationType", action.name(), "header", "X-Transaction-Authorization"));
+  }
+
+  /** Unknown, revoked, foreign or otherwise unusable grant or challenge. */
+  public static TransactionPinException authorizationInvalid() {
+    return new TransactionPinException(
+        AUTHORIZATION_PREFIX + "invalid",
+        403,
+        "The transaction authorization is not valid.",
+        details());
+  }
+
+  public static TransactionPinException authorizationExpired() {
+    return new TransactionPinException(
+        AUTHORIZATION_PREFIX + "expired",
+        403,
+        "The transaction authorization has expired.",
+        details());
+  }
+
+  /** The grant was already used (replay). */
+  public static TransactionPinException authorizationConsumed() {
+    return new TransactionPinException(
+        AUTHORIZATION_PREFIX + "consumed",
+        409,
+        "The transaction authorization was already used.",
+        details());
+  }
+
+  /** The grant was issued for another operation or other operation parameters (tampering). */
+  public static TransactionPinException operationMismatch() {
+    return new TransactionPinException(
+        AUTHORIZATION_PREFIX + "operation.mismatch",
+        403,
+        "The transaction authorization does not match this operation.",
+        details());
+  }
+
+  /** The tenant does not require the PIN for this operation. */
+  public static TransactionPinException authorizationNotRequired(final StepUpAction action) {
+    return new TransactionPinException(
+        AUTHORIZATION_PREFIX + "not.required",
+        400,
+        "This operation does not need a transaction authorization.",
+        details("operationType", action.name()));
   }
 
   /**
@@ -87,7 +131,7 @@ public final class TransactionPinException extends StepUpException {
         AUTHORIZATION_PREFIX + "additional.factor.required",
         403,
         "This operation requires an additional verification factor.",
-        details("action", action.name(), "reason", reason));
+        details("operationType", action.name(), "reason", reason));
   }
 
   // 429 -----------------------------------------------------------------------------------------

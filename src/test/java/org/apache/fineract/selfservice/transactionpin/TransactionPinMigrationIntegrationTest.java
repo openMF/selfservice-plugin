@@ -20,8 +20,8 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
 
 /**
- * Runs the transaction PIN changelogs (096 tables, policy seed and wider channel column; 097
- * notification templates) on PostgreSQL and MariaDB, on top of the step-up challenge table.
+ * Runs the transaction PIN changelogs (096: PIN, history, authorization challenges and grants and
+ * the policy seed; 097: notification templates) on PostgreSQL and MariaDB.
  */
 class TransactionPinMigrationIntegrationTest {
 
@@ -43,6 +43,8 @@ class TransactionPinMigrationIntegrationTest {
 
       assertThat(count(jdbc, "m_selfservice_transaction_pin")).isZero();
       assertThat(count(jdbc, "m_selfservice_transaction_pin_history")).isZero();
+      assertThat(count(jdbc, "m_selfservice_transaction_authorization_challenge")).isZero();
+      assertThat(count(jdbc, "m_selfservice_transaction_authorization_grant")).isZero();
       assertThat(
               jdbc.queryForObject(
                   "SELECT COUNT(*) FROM c_external_service WHERE name = ?", Integer.class, SERVICE))
@@ -65,23 +67,44 @@ class TransactionPinMigrationIntegrationTest {
 
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
-  void widensTheChannelColumnAndKeepsItMandatory(boolean mariaDb) throws Exception {
+  void challengesAndGrants_areBoundTogetherAndUnique(boolean mariaDb) throws Exception {
     try (GenericContainer<?> database = newDatabase(mariaDb)) {
       final var dataSource = prepareDatabase(database, mariaDb);
       final var jdbc = new JdbcTemplate(dataSource);
-      assertThat(channelLength(jdbc)).isEqualTo(10);
-
       migrate(dataSource, "096-transaction-pin.xml");
+      final String challenge =
+          "INSERT INTO m_selfservice_transaction_authorization_challenge (public_id, appuser_id,"
+              + " session_hash, operation_type, payload_hash, status, max_attempts, expires_at,"
+              + " created_at) VALUES ('c-1', 7, 's', 'TPT_TRANSFER', 'p', 'PENDING', 5,"
+              + " '2026-12-21 10:02:00', '2026-12-21 10:00:00')";
+      jdbc.update(challenge);
+      final Long challengeId =
+          jdbc.queryForObject(
+              "SELECT id FROM m_selfservice_transaction_authorization_challenge", Long.class);
+      final String grant =
+          "INSERT INTO m_selfservice_transaction_authorization_grant (challenge_id, appuser_id,"
+              + " session_hash, operation_type, payload_hash, grant_hash, credential_version,"
+              + " status, expires_at, created_at) VALUES ("
+              + challengeId
+              + ", 7, 's', 'TPT_TRANSFER', 'p', 'g-1', 1, 'ISSUED', '2026-12-21 10:01:00',"
+              + " '2026-12-21 10:00:00')";
 
-      assertThat(channelLength(jdbc)).isEqualTo(20);
+      jdbc.update(grant);
+
+      // The public id and the grant digest are unique, and a grant needs a real challenge.
+      assertThatThrownBy(() -> jdbc.update(challenge)).isInstanceOf(DataAccessException.class);
+      assertThatThrownBy(() -> jdbc.update(grant)).isInstanceOf(DataAccessException.class);
+      assertThatThrownBy(
+              () -> jdbc.update(grant.replace("VALUES (" + challengeId, "VALUES (999999")
+                  .replace("'g-1'", "'g-2'")))
+          .isInstanceOf(DataAccessException.class);
+      // Defaults: a grant starts without the additional factor.
       assertThat(
               jdbc.queryForObject(
-                  "SELECT is_nullable FROM information_schema.columns WHERE table_name ="
-                      + " 'm_selfservice_stepup_challenge' AND column_name = 'channel' AND"
-                      + " table_schema = "
-                      + (mariaDb ? "DATABASE()" : "current_schema()"),
-                  String.class))
-          .isEqualTo("NO");
+                  "SELECT additional_factor_verified FROM"
+                      + " m_selfservice_transaction_authorization_grant",
+                  Boolean.class))
+          .isFalse();
     }
   }
 
@@ -101,9 +124,10 @@ class TransactionPinMigrationIntegrationTest {
       assertThatThrownBy(() -> jdbc.update(insert)).isInstanceOf(DataAccessException.class);
       assertThat(
               jdbc.queryForObject(
-                  "SELECT failed_attempts + pepper_version FROM m_selfservice_transaction_pin",
+                  "SELECT failed_attempts + pepper_version + credential_version FROM"
+                      + " m_selfservice_transaction_pin",
                   Integer.class))
-          .isEqualTo(1);
+          .isEqualTo(2);
     }
   }
 
@@ -114,13 +138,6 @@ class TransactionPinMigrationIntegrationTest {
   private static String property(JdbcTemplate jdbc, String name) {
     return jdbc.queryForObject(
         "SELECT value FROM c_external_service_properties WHERE name = ?", String.class, name);
-  }
-
-  private static int channelLength(JdbcTemplate jdbc) {
-    return jdbc.queryForObject(
-        "SELECT character_maximum_length FROM information_schema.columns WHERE table_name ="
-            + " 'm_selfservice_stepup_challenge' AND column_name = 'channel'",
-        Integer.class);
   }
 
   private static GenericContainer<?> newDatabase(boolean mariaDb) {
@@ -136,7 +153,7 @@ class TransactionPinMigrationIntegrationTest {
         .waitingFor(Wait.forListeningPort());
   }
 
-  /** Minimal slice of the Fineract core schema that the changelogs touch, plus the 082 table. */
+  /** Minimal slice of the Fineract core schema that the changelogs touch. */
   private static DriverManagerDataSource prepareDatabase(
       GenericContainer<?> database, boolean mariaDb) throws Exception {
     database.start();
@@ -153,7 +170,6 @@ class TransactionPinMigrationIntegrationTest {
         "CREATE TABLE m_template (id "
             + id
             + ", name VARCHAR(255) NOT NULL, text TEXT, entity INT, type INT)");
-    migrate(dataSource, "082-create-stepup-challenge-table.xml");
     return dataSource;
   }
 

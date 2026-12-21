@@ -15,13 +15,15 @@
         MULTI-TENANT NOTE: included from the TENANT changelog master, executed against every
         tenant schema.
 
-        Transaction PIN and step-up authorisation of transfers.
+        Transaction PIN and the transaction authorization framework (challenges and single-use
+        grants) that protects transfers.
         - The PIN is stored ONLY as an Argon2id hash (PHC string). The pepper (Argon2 secret K)
           is NOT stored in the database: it comes from the application environment
           (selfservice.transaction-pin.pepper.v<N>). Only its version number is stored.
         - The wrong-PIN counter and the lock live on the PIN row (per user), so new challenges,
           sessions or restarts never reset them.
-        - The step-up channel column grows to fit TRANSACTION_PIN.
+        - Challenges and grants are their own tables; step-up (SMS, e-mail, authenticator) is only
+          used to manage the PIN and as the additional factor.
         - The feature is seeded DISABLED.
     -->
 
@@ -58,6 +60,9 @@
             </column>
             <column name="changed_at" type="DATETIME"/>
             <column name="reset_at" type="DATETIME"/>
+            <column name="credential_version" type="BIGINT" defaultValueNumeric="1">
+                <constraints nullable="false"/>
+            </column>
             <column name="version" type="BIGINT" defaultValueNumeric="0">
                 <constraints nullable="false"/>
             </column>
@@ -96,12 +101,119 @@
 
     <changeSet id="ss-0096-3" author="fineract">
         <preConditions onFail="MARK_RAN">
-            <tableExists tableName="m_selfservice_stepup_challenge"/>
+            <not>
+                <tableExists tableName="m_selfservice_transaction_authorization_challenge"/>
+            </not>
         </preConditions>
-        <comment>The step-up channel column must fit TRANSACTION_PIN (15 characters).</comment>
-        <modifyDataType tableName="m_selfservice_stepup_challenge" columnName="channel" newDataType="VARCHAR(20)"/>
-        <!-- MySQL/MariaDB MODIFY drops NOT NULL; restore it explicitly (a no-op elsewhere). -->
-        <addNotNullConstraint tableName="m_selfservice_stepup_challenge" columnName="channel" columnDataType="VARCHAR(20)"/>
+        <comment>Authorization challenges: one operation (and the digest of its parameters) bound to a user and session.</comment>
+        <createTable tableName="m_selfservice_transaction_authorization_challenge">
+            <column name="id" type="BIGINT" autoIncrement="true">
+                <constraints primaryKey="true" nullable="false"/>
+            </column>
+            <column name="public_id" type="VARCHAR(36)">
+                <constraints nullable="false" unique="true" uniqueConstraintName="uq_ss_txn_auth_challenge_public"/>
+            </column>
+            <column name="appuser_id" type="BIGINT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="session_hash" type="VARCHAR(64)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="operation_type" type="VARCHAR(40)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="payload_hash" type="VARCHAR(64)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="amount" type="DECIMAL(19,6)"/>
+            <column name="status" type="VARCHAR(30)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="additional_factor_reason" type="VARCHAR(30)"/>
+            <column name="failed_attempts" type="INT" defaultValueNumeric="0">
+                <constraints nullable="false"/>
+            </column>
+            <column name="max_attempts" type="INT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="expires_at" type="DATETIME">
+                <constraints nullable="false"/>
+            </column>
+            <column name="verified_at" type="DATETIME"/>
+            <column name="ip_address" type="VARCHAR(45)"/>
+            <column name="created_at" type="DATETIME">
+                <constraints nullable="false"/>
+            </column>
+            <column name="version" type="BIGINT" defaultValueNumeric="0">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+        <createIndex tableName="m_selfservice_transaction_authorization_challenge" indexName="idx_ss_txn_auth_challenge_user_status">
+            <column name="appuser_id"/>
+            <column name="status"/>
+        </createIndex>
+        <createIndex tableName="m_selfservice_transaction_authorization_challenge" indexName="idx_ss_txn_auth_challenge_created">
+            <column name="created_at"/>
+        </createIndex>
+    </changeSet>
+
+    <changeSet id="ss-0096-3b" author="fineract">
+        <preConditions onFail="MARK_RAN">
+            <not>
+                <tableExists tableName="m_selfservice_transaction_authorization_grant"/>
+            </not>
+        </preConditions>
+        <comment>Single-use authorization grants (only the SHA-256 of the token is stored).</comment>
+        <createTable tableName="m_selfservice_transaction_authorization_grant">
+            <column name="id" type="BIGINT" autoIncrement="true">
+                <constraints primaryKey="true" nullable="false"/>
+            </column>
+            <column name="challenge_id" type="BIGINT">
+                <constraints nullable="false" foreignKeyName="fk_ss_txn_auth_grant_challenge"
+                             references="m_selfservice_transaction_authorization_challenge(id)"/>
+            </column>
+            <column name="appuser_id" type="BIGINT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="session_hash" type="VARCHAR(64)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="operation_type" type="VARCHAR(40)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="payload_hash" type="VARCHAR(64)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="grant_hash" type="VARCHAR(64)">
+                <constraints nullable="false" unique="true" uniqueConstraintName="uq_ss_txn_auth_grant_hash"/>
+            </column>
+            <column name="credential_version" type="BIGINT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="additional_factor_verified" type="BOOLEAN" defaultValueBoolean="false">
+                <constraints nullable="false"/>
+            </column>
+            <column name="status" type="VARCHAR(20)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="expires_at" type="DATETIME">
+                <constraints nullable="false"/>
+            </column>
+            <column name="consumed_at" type="DATETIME"/>
+            <column name="created_at" type="DATETIME">
+                <constraints nullable="false"/>
+            </column>
+            <column name="version" type="BIGINT" defaultValueNumeric="0">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+        <createIndex tableName="m_selfservice_transaction_authorization_grant" indexName="idx_ss_txn_auth_grant_user_status">
+            <column name="appuser_id"/>
+            <column name="status"/>
+        </createIndex>
+        <createIndex tableName="m_selfservice_transaction_authorization_grant" indexName="idx_ss_txn_auth_grant_challenge">
+            <column name="challenge_id"/>
+        </createIndex>
     </changeSet>
 
     <changeSet id="ss-0096-4" author="fineract">

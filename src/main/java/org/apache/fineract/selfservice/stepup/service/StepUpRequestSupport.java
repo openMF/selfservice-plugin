@@ -20,13 +20,6 @@ public final class StepUpRequestSupport {
   /** Header carrying the one-time grant token on protected requests. */
   public static final String STEP_UP_HEADER = "X-Step-Up-Token";
 
-  /**
-   * Header carrying the grant of the additional factor (SMS, e-mail or authenticator) when an
-   * operation authorised with the transaction PIN also needs a possession factor (amount threshold
-   * or recent PIN recovery).
-   */
-  public static final String SECOND_STEP_UP_HEADER = "X-Step-Up-Second-Token";
-
   /** Product default locale when the client sends no {@code Accept-Language}. */
   static final Locale DEFAULT_LOCALE = Locale.forLanguageTag("es-MX");
 
@@ -40,15 +33,6 @@ public final class StepUpRequestSupport {
       return Optional.empty();
     }
     final String value = request.getHeader(STEP_UP_HEADER);
-    return StringUtils.isBlank(value) ? Optional.empty() : Optional.of(value.trim());
-  }
-
-  /** The additional-factor grant token sent by the client, if any. */
-  public static Optional<String> secondGrantToken(final HttpServletRequest request) {
-    if (request == null) {
-      return Optional.empty();
-    }
-    final String value = request.getHeader(SECOND_STEP_UP_HEADER);
     return StringUtils.isBlank(value) ? Optional.empty() : Optional.of(value.trim());
   }
 

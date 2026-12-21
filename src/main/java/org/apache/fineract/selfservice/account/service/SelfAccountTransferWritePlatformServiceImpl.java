@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
@@ -90,6 +91,7 @@ import org.apache.fineract.selfservice.security.service.PlatformSelfServiceSecur
 import org.apache.fineract.selfservice.stepup.domain.StepUpAction;
 import org.apache.fineract.selfservice.stepup.exception.StepUpException;
 import org.apache.fineract.selfservice.stepup.service.StepUpGuard;
+import org.apache.fineract.selfservice.transactionpin.service.TransactionAuthorizationGuard;
 import org.apache.fineract.selfservice.stepup.service.StepUpPayloadHasher;
 import org.apache.fineract.selfservice.stepup.service.StepUpTransferPayloads;
 import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUser;
@@ -140,6 +142,7 @@ public class SelfAccountTransferWritePlatformServiceImpl
 
   /** MX-488: step-up (OTP) enforcement; a no-op unless enabled for the tenant. */
   private final StepUpGuard stepUpGuard;
+  private final TransactionAuthorizationGuard authorizationGuard;
 
   /** MX-489: transfers held for a second signatory. */
   private final SelfServiceTransferApprovalRepository transferApprovalRepository;
@@ -270,7 +273,7 @@ public class SelfAccountTransferWritePlatformServiceImpl
     // MX-488: when step-up protects the confirmation, the OTP is requested explicitly through
     // /v1/self/stepup/challenges (bound to this payload) instead of being sent as a side effect of
     // a quote.
-    if (!stepUpGuard.isProtected(StepUpAction.CONFIRM_TRANSFER)) {
+    if (!isAuthorizationProtected(StepUpAction.CONFIRM_TRANSFER)) {
       cleanupOldOtpRegistrations(sourceClient, currentUser);
       releaseOtpCooldown(currentUser);
 
@@ -342,7 +345,7 @@ public class SelfAccountTransferWritePlatformServiceImpl
     AccountTransferQuoteResponse confirmedFee = confirmConvertedFee(request, sourceClient);
     // MX-488: with step-up enabled for CONFIRM_TRANSFER the in-line OTP is replaced by a
     // single-use step-up token bound to this exact transfer; otherwise the legacy OTP applies.
-    if (stepUpGuard.isProtected(StepUpAction.CONFIRM_TRANSFER)) {
+    if (isAuthorizationProtected(StepUpAction.CONFIRM_TRANSFER)) {
       requireStepUpForConfirm(request, httpRequest);
     } else {
       validateOtp(request, sourceClient, user);
@@ -638,14 +641,14 @@ public class SelfAccountTransferWritePlatformServiceImpl
         transfer.request().getTransferAmount(),
         feeForBalanceCheck(transfer.request(), transfer.source().getClient(), confirmedFee));
     checkLimitsOfConfirmedTransfer(transfer.request(), transfer.initiator(), transfer.source());
-    stepUpGuard.requireIfProtected(
+    requireAuthorization(
         StepUpAction.APPROVE_SECOND_SIGNATURE,
         httpRequest,
         () ->
             StepUpPayloadHasher.hash(
                 StepUpAction.APPROVE_SECOND_SIGNATURE,
                 Map.of("approvalId", String.valueOf(approval.getId()))),
-        transfer.request().getTransferAmount());
+        null);
     decide(approval, SelfServiceTransferApproval.Status.APPROVED, approver);
     return new ClaimedApproval(approval.getId(), confirmedFee);
   }
@@ -742,7 +745,7 @@ public class SelfAccountTransferWritePlatformServiceImpl
    * approve without an OTP, and no challenge could be issued for it either.
    */
   private void requireApproverOtpAvailable() {
-    if (!stepUpGuard.isProtected(StepUpAction.APPROVE_SECOND_SIGNATURE)) {
+    if (!isAuthorizationProtected(StepUpAction.APPROVE_SECOND_SIGNATURE)) {
       throw approvalError(
           "otp.not.configured",
           "Dual approval needs step-up enabled for APPROVE_SECOND_SIGNATURE on this tenant.");
@@ -2753,7 +2756,7 @@ public class SelfAccountTransferWritePlatformServiceImpl
   @Override
   @Transactional
   public Object resendTransferOtp(ResendOtpRequest resendRequest, HttpServletRequest httpRequest) {
-    if (stepUpGuard.isProtected(StepUpAction.CONFIRM_TRANSFER)) {
+    if (isAuthorizationProtected(StepUpAction.CONFIRM_TRANSFER)) {
       // The transfer OTP is now issued and resent by /v1/self/stepup/challenges.
       throw StepUpException.legacyOtpDisabled();
     }
@@ -2810,7 +2813,7 @@ public class SelfAccountTransferWritePlatformServiceImpl
       String type, Map<String, Object> params, HttpServletRequest httpRequest) {
     final StepUpAction action =
         "tpt".equals(type) ? StepUpAction.TPT_TRANSFER : StepUpAction.OWN_TRANSFER;
-    stepUpGuard.requireIfProtected(
+    requireAuthorization(
         action,
         httpRequest,
         () -> {
@@ -2832,7 +2835,7 @@ public class SelfAccountTransferWritePlatformServiceImpl
   /** Step-up (MX-488) for {@code POST /accounttransfers/confirm}. */
   private void requireStepUpForConfirm(
       AccountTransferConfirmRequest request, HttpServletRequest httpRequest) {
-    stepUpGuard.requireIfProtected(
+    requireAuthorization(
         StepUpAction.CONFIRM_TRANSFER,
         httpRequest,
         () ->
@@ -2848,6 +2851,25 @@ public class SelfAccountTransferWritePlatformServiceImpl
                     request.getCurrencyCode(),
                     request.getTransferAmount())),
         request.getTransferAmount());
+  }
+
+  /** {@code true} when the transaction PIN or step-up protects {@code action}. */
+  private boolean isAuthorizationProtected(StepUpAction action) {
+    return authorizationGuard.isProtected(action) || stepUpGuard.isProtected(action);
+  }
+
+  /**
+   * Requires the grant of the framework that protects {@code action}: the transaction PIN
+   * authorization when the tenant protects it that way, otherwise step-up.
+   */
+  private void requireAuthorization(
+      StepUpAction action,
+      HttpServletRequest httpRequest,
+      Supplier<String> payloadHash,
+      BigDecimal amount) {
+    if (!authorizationGuard.requireIfProtected(action, httpRequest, payloadHash, amount)) {
+      stepUpGuard.requireIfProtected(action, httpRequest, payloadHash);
+    }
   }
 
   private void markAsExpired(SelfServiceRegistration reg) {

@@ -8,7 +8,6 @@ package org.apache.fineract.selfservice.stepup.domain;
 
 import jakarta.persistence.LockModeType;
 import java.time.LocalDateTime;
-import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -81,38 +80,6 @@ public interface StepUpChallengeRepository extends JpaRepository<StepUpChallenge
       @Param("verified") StepUpStatus verified,
       @Param("consumed") StepUpStatus consumed,
       @Param("now") LocalDateTime now);
-
-  /**
-   * Like {@link #consumeGrant}, but the grant must also come from one of {@code channels}. Used
-   * where the factor matters: a transfer protected by the transaction PIN accepts only a PIN grant,
-   * and its additional factor only an SMS, e-mail or authenticator grant.
-   */
-  @Modifying(clearAutomatically = true, flushAutomatically = true)
-  @Query(
-      "UPDATE StepUpChallenge c SET c.status = :consumed, c.consumedAt = :now, c.version ="
-          + " c.version + 1 WHERE c.grantHash = :grantHash AND c.status = :verified AND"
-          + " c.appUserId = :userId AND c.sessionHash = :sessionHash AND c.action = :action AND"
-          + " c.payloadHash = :payloadHash AND c.grantExpiresAt > :now AND c.channel IN"
-          + " :channels")
-  int consumeGrantFromChannels(
-      @Param("grantHash") String grantHash,
-      @Param("userId") Long userId,
-      @Param("sessionHash") String sessionHash,
-      @Param("action") StepUpAction action,
-      @Param("payloadHash") String payloadHash,
-      @Param("verified") StepUpStatus verified,
-      @Param("consumed") StepUpStatus consumed,
-      @Param("now") LocalDateTime now,
-      @Param("channels") Collection<StepUpChannel> channels);
-
-  /** Open challenges of a user on one channel (used to cancel PIN challenges on change/reset). */
-  @Query(
-      "SELECT c FROM StepUpChallenge c WHERE c.appUserId = :userId AND c.channel = :channel AND"
-          + " c.status IN :statuses")
-  List<StepUpChallenge> findByUserChannelAndStatusIn(
-      @Param("userId") Long userId,
-      @Param("channel") StepUpChannel channel,
-      @Param("statuses") List<StepUpStatus> statuses);
 
   /** Retention purge: challenges double as an audit trail, so they are kept for a while. */
   @Modifying(clearAutomatically = true, flushAutomatically = true)
