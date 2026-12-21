@@ -1,0 +1,129 @@
+/**
+ * Copyright since 2026 Mifos Initiative
+ *
+ * <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
+ * of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
+ */
+package org.apache.fineract.selfservice.transactionpin.api;
+
+import com.google.gson.JsonElement;
+import com.google.gson.reflect.TypeToken;
+import java.lang.reflect.Type;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import lombok.RequiredArgsConstructor;
+import org.apache.commons.lang3.StringUtils;
+import org.apache.fineract.infrastructure.core.data.ApiParameterError;
+import org.apache.fineract.infrastructure.core.data.DataValidatorBuilder;
+import org.apache.fineract.infrastructure.core.exception.InvalidJsonException;
+import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidationException;
+import org.apache.fineract.infrastructure.core.serialization.FromJsonHelper;
+import org.springframework.stereotype.Component;
+
+/**
+ * Validates the bodies of the PIN endpoints. A PIN is NEVER passed to {@code
+ * DataValidatorBuilder.value(...)}: Fineract echoes rejected values in its error body ({@code
+ * value} of {@code ApiParameterError}), which would put the PIN into a response and, through access
+ * logs, into logs. Only presence and a length cap are checked here; format and strength are checked
+ * by the service without echoing anything.
+ */
+@Component
+@RequiredArgsConstructor
+public class TransactionPinDataValidator {
+
+  public static final String RESOURCE = "transaction.pin";
+  public static final String PIN = "pin";
+  public static final String CONFIRM_PIN = "confirmPin";
+  public static final String CURRENT_PIN = "currentPin";
+  public static final String NEW_PIN = "newPin";
+
+  static final Set<String> ENROLL_PARAMETERS = Set.of(PIN, CONFIRM_PIN);
+  static final Set<String> CHANGE_PARAMETERS = Set.of(CURRENT_PIN, NEW_PIN, CONFIRM_PIN);
+  static final Set<String> RESET_PARAMETERS = Set.of(NEW_PIN, CONFIRM_PIN);
+
+  private static final Type MAP_TYPE = new TypeToken<Map<String, Object>>() {}.getType();
+  private static final int MAX_INPUT_LENGTH = 16;
+
+  private final FromJsonHelper fromApiJsonHelper;
+
+  /** A new PIN and its confirmation. */
+  public record NewPinRequest(String pin, String confirmation) {
+    @Override
+    public String toString() {
+      return "NewPinRequest[redacted]";
+    }
+  }
+
+  /** The current PIN plus a new PIN and its confirmation. */
+  public record ChangePinRequest(String currentPin, String newPin, String confirmation) {
+    @Override
+    public String toString() {
+      return "ChangePinRequest[redacted]";
+    }
+  }
+
+  public NewPinRequest validateEnroll(final String json) {
+    final JsonElement element = parse(json, ENROLL_PARAMETERS);
+    final List<ApiParameterError> errors = new ArrayList<>();
+    final String pin = required(element, PIN, errors);
+    final String confirmation = required(element, CONFIRM_PIN, errors);
+    throwIfErrors(errors);
+    return new NewPinRequest(pin, confirmation);
+  }
+
+  public ChangePinRequest validateChange(final String json) {
+    final JsonElement element = parse(json, CHANGE_PARAMETERS);
+    final List<ApiParameterError> errors = new ArrayList<>();
+    final String current = required(element, CURRENT_PIN, errors);
+    final String pin = required(element, NEW_PIN, errors);
+    final String confirmation = required(element, CONFIRM_PIN, errors);
+    throwIfErrors(errors);
+    return new ChangePinRequest(current, pin, confirmation);
+  }
+
+  public NewPinRequest validateReset(final String json) {
+    final JsonElement element = parse(json, RESET_PARAMETERS);
+    final List<ApiParameterError> errors = new ArrayList<>();
+    final String pin = required(element, NEW_PIN, errors);
+    final String confirmation = required(element, CONFIRM_PIN, errors);
+    throwIfErrors(errors);
+    return new NewPinRequest(pin, confirmation);
+  }
+
+  private JsonElement parse(final String json, final Set<String> supported) {
+    if (StringUtils.isBlank(json)) {
+      throw new InvalidJsonException();
+    }
+    fromApiJsonHelper.checkForUnsupportedParameters(MAP_TYPE, json, supported);
+    return fromApiJsonHelper.parse(json);
+  }
+
+  private String required(
+      final JsonElement element, final String name, final List<ApiParameterError> errors) {
+    final String value = fromApiJsonHelper.extractStringNamed(name, element);
+    final DataValidatorBuilder validator = new DataValidatorBuilder(errors).resource(RESOURCE);
+    if (StringUtils.isBlank(value)) {
+      validator
+          .reset()
+          .parameter(name)
+          .failWithCode("cannot.be.blank", "The parameter '" + name + "' is mandatory.");
+      return null;
+    }
+    if (value.length() > MAX_INPUT_LENGTH) {
+      validator
+          .reset()
+          .parameter(name)
+          .failWithCode("exceeds.max.length", "The parameter '" + name + "' is too long.");
+      return null;
+    }
+    return value.trim();
+  }
+
+  private static void throwIfErrors(final List<ApiParameterError> errors) {
+    if (!errors.isEmpty()) {
+      throw new PlatformApiDataValidationException(errors);
+    }
+  }
+}

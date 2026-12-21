@@ -1,0 +1,119 @@
+---
+title: Transaction PIN
+description: 6-digit PIN that authorises transfers, built on step-up authentication
+---
+
+# Transaction PIN
+
+A 6-digit PIN, separate from the login password, that authorises money movements. It is built on
+[step-up authentication](./stepup-otp): authorising a transfer is a step-up challenge on the
+`TRANSACTION_PIN` channel, bound to that exact operation, that yields a single-use grant.
+
+It is **off by default**. It works only while step-up is on (`SELF_SERVICE_STEP_UP.enabled=true`).
+
+## 1. Server secret (pepper) — required before switching it on
+
+PIN hashes are Argon2id with a server-side secret (the Argon2 key `K`, "pepper") that is **never stored
+in the database**. Provide it to the Fineract JVM as an environment variable, a JVM property or a
+mounted secret (KMS / vault):
+
+| Key | Environment variable | Value |
+|---|---|---|
+| `selfservice.transaction-pin.pepper.v1` | `SELFSERVICE_TRANSACTION_PIN_PEPPER_V1` | random, at least 32 characters (e.g. `openssl rand -base64 48`) |
+| `selfservice.transaction-pin.pepper.version` | `SELFSERVICE_TRANSACTION_PIN_PEPPER_VERSION` | version used for new hashes, default `1` |
+
+Without the pepper, enrolment and verification fail closed (`error.msg.selfservice.transaction.pin.misconfigured`, 503); no wrong attempt is counted.
+
+**Rotation:** add `...pepper.v2`, set `...pepper.version=2` and keep `v1` configured. Every correct PIN
+re-hashes the stored hash with `v2`. Remove `v1` only when no row has `pepper_version = 1`.
+
+Optional cost tuning (only upwards; existing hashes keep verifying and are upgraded on the next correct PIN):
+`selfservice.transaction-pin.argon2.memory-kib` (default 19456), `...iterations` (2), `...parallelism` (1).
+
+## 2. Tenant policy — `SELF_SERVICE_TRANSACTION_PIN`
+
+Seeded by Liquibase (`096-transaction-pin.xml`):
+
+| Property | Default | Meaning |
+|---|---|---|
+| `enabled` | `false` | Feature switch |
+| `protectedActions` | `TPT_TRANSFER,OWN_TRANSFER,CONFIRM_TRANSFER,APPROVE_SECOND_SIGNATURE` | Operations that need the PIN (only these four are accepted) |
+| `maxAttempts` | `5` | Wrong PINs before the lock (3–10). Per user; survives new challenges, sessions and restarts |
+| `lockoutSeconds` | `1800` | Lock duration (60–86400) |
+| `challengeTtlSeconds` | `120` | Life of a PIN challenge (30–600) |
+| `grantTtlSeconds` | `60` | Life of the single-use grant (15–300) |
+| `historySize` | `3` | Previous PINs that cannot be reused (0–10) |
+| `additionalFactorThreshold` | *(empty)* | Amount from which an SMS / e-mail / authenticator grant is also required |
+| `postResetRestrictionHours` | `24` | After a recovery, every protected operation also requires the additional factor (0 = off) |
+
+## 3. API
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/v1/self/transaction-pin/status` | Status (`NOT_ENROLLED`, `ACTIVE`, `TEMPORARILY_LOCKED`, `RESET_REQUIRED`, `DISABLED`) and the policy the client needs |
+| POST | `/v1/self/transaction-pin/enroll` | `{pin, confirmPin}` + `X-Step-Up-Token` of a `MANAGE_TRANSACTION_PIN` challenge (SMS/EMAIL/TOTP) |
+| POST | `/v1/self/transaction-pin/change` | `{currentPin, newPin, confirmPin}` + `X-Step-Up-Token` of `MANAGE_TRANSACTION_PIN` |
+| POST | `/v1/self/transaction-pin/reset/confirm` | `{newPin, confirmPin}` + `X-Step-Up-Token` of `RESET_TRANSACTION_PIN` |
+| POST | `/v1/self/stepup/challenges` | `{action, channel: "TRANSACTION_PIN", payload}` for a protected operation |
+| POST | `/v1/self/stepup/challenges/{id}/verify` | `{"pin": "......"}` → `{stepUpToken, action, expiresAt}` |
+
+There is deliberately **no endpoint that validates a PIN on its own**. Every answer of
+`/transaction-pin/*` is `Cache-Control: no-store`.
+
+**Authorising a transfer:** the `X-Step-Up-Token` must come from a `TRANSACTION_PIN` challenge (an SMS
+grant is refused). When the amount reaches `additionalFactorThreshold`, or after a recent recovery,
+the request must also carry `X-Step-Up-Second-Token`: the grant of an SMS / EMAIL / TOTP challenge for
+the same action and payload (create that one first: it lives longer than the PIN grant).
+If a gateway or CORS policy lists allowed headers, add `X-Step-Up-Second-Token`.
+
+**Mapping to the specification:** `X-Step-Up-Token` plays the role of `X-Transaction-Authorization`;
+`/reset/initiate` is the `RESET_TRANSACTION_PIN` step-up challenge; tables use the plugin's
+`m_selfservice_*` prefix (`m_selfservice_transaction_pin`, `m_selfservice_transaction_pin_history`).
+
+### Error codes
+
+`error.msg.selfservice.transaction.pin.*`: `not.enrolled` (409), `already.enrolled` (409),
+`reset.required` (409), `disabled` (409), `invalid` (403, `attemptsRemaining`), `locked` (429,
+`retryAfterSeconds` + `Retry-After`), `format` / `weak` (`reason`) / `confirmation.mismatch` / `reused` /
+`same.as.current` / `feature.disabled` (400), `misconfigured` (503).
+`error.msg.selfservice.transaction.authorization.pin.required` (403) and
+`...additional.factor.required` (403, `reason`: `amount.threshold` | `recent.recovery`).
+
+## 4. Security properties
+
+- **Storage:** Argon2id (RFC 9106, v1.3), 16-byte random salt per hash, PHC string with parameters,
+  pepper as the Argon2 secret `K` (outside the DB, versioned), associated data `X` = tenant + user (a
+  hash copied to another row or tenant never verifies), constant-time comparison. The implementation
+  is self-contained (no new dependency) and is checked against the RFC 9106 test vector and against
+  the reference implementation in `Argon2idTest`.
+- **No leakage:** the PIN, its confirmation, hashes, peppers and grant tokens never reach logs, audit
+  events, exception messages or responses. The validators never pass a PIN to
+  `DataValidatorBuilder.value(...)` (Fineract echoes rejected values).
+- **Brute force:** per-user counter under a pessimistic row lock (`SELECT … FOR UPDATE`), shared by
+  transfers and by the "current PIN" of a change; a malformed PIN counts as a wrong one; every
+  challenge also counts its own attempts.
+- **Binding and replay:** the grant is single-use (conditional `UPDATE`), short-lived, bound to user,
+  session, action and the server-computed payload hash; changing or recovering the PIN cancels every
+  open PIN challenge and grant.
+- **Management never by the PIN:** enrolment, change and recovery need an SMS / e-mail / authenticator
+  grant (`MANAGE_TRANSACTION_PIN`, `RESET_TRANSACTION_PIN`); the guard refuses a PIN grant for them.
+  Weak, mismatched or malformed PINs are refused **before** the grant is consumed.
+- **Administrators** have no endpoint to read, set or reset a customer's PIN.
+- **Notification:** `TRANSACTION_PIN_CHANGED` (e-mail, or SMS when there is no e-mail) after enrolment,
+  change and recovery; templates seeded in `097-...xml`.
+
+## 5. Not covered yet
+
+- Beneficiary add / modify / delete, limit changes and other security changes are not protected by
+  the PIN: those operations have no step-up action today.
+- The daily cumulative amount threshold is not implemented (only the per-operation threshold).
+- Recent re-authentication with the password before enrolment is not required: the step-up grant over
+  a verified channel (bound to the session) is the additional verification.
+- Admin-initiated `RESET_REQUIRED` / `DISABLED` states are read but have no admin endpoint.
+
+## 6. Rollout
+
+1. Deploy the plugin and set the pepper on every Fineract node.
+2. Publish the mobile / web clients that support `TRANSACTION_PIN`.
+3. Only then set `enabled=true`. With the PIN on, `/self/stepup/config` lists the protected transfer
+   actions; an older client that authorises transfers with an SMS code would be refused.

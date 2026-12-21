@@ -26,6 +26,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.apache.fineract.selfservice.security.service.PlatformSelfServiceSecurityContext;
 import org.apache.fineract.selfservice.stepup.domain.StepUpAction;
 import org.apache.fineract.selfservice.stepup.exception.StepUpException;
+import org.apache.fineract.selfservice.transactionpin.service.TransactionPinService;
 import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUser;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -45,6 +46,7 @@ class StepUpGuardTest {
   @Mock private StepUpChallengeService challengeService;
   @Mock private PlatformSelfServiceSecurityContext securityContext;
   @Mock private HttpServletRequest request;
+  @Mock private TransactionPinService transactionPinService;
 
   private StepUpGuard guard;
 
@@ -59,7 +61,8 @@ class StepUpGuardTest {
             settingsProvider,
             challengeService,
             securityContext,
-            new AuthorizationHeaderStepUpSessionResolver());
+            new AuthorizationHeaderStepUpSessionResolver(),
+            transactionPinService);
     final AppSelfServiceUser user = mock(AppSelfServiceUser.class);
     when(user.getId()).thenReturn(7L);
     when(securityContext.authenticatedSelfServiceUser()).thenReturn(user);
