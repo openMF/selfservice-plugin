@@ -114,4 +114,5 @@
   <include file="parts/096-transaction-pin.xml" relativeToChangelogFile="true"/>
   <include file="parts/097-add-notification-messages-transaction-pin.xml" relativeToChangelogFile="true"/>
   <include file="parts/098-transaction-authorization-challenge-details.xml" relativeToChangelogFile="true"/>
+  <include file="parts/099-transaction-pin-beneficiary-actions.xml" relativeToChangelogFile="true"/>
 </databaseChangeLog>

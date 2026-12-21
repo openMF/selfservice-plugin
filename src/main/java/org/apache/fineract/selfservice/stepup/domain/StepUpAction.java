@@ -67,7 +67,60 @@ public enum StepUpAction {
    * Recovering a forgotten transaction PIN: {@code POST /v1/self/transaction-pin/reset/confirm}.
    * Always verified over SMS, e-mail or the authenticator app. Bound to the action only.
    */
-  RESET_TRANSACTION_PIN(List.of());
+  RESET_TRANSACTION_PIN(List.of()),
+  /**
+   * Adding a third-party transfer beneficiary: {@code POST /v1/self/beneficiaries/tpt}. Bound to
+   * every destination field the request can carry, so an authorization for one beneficiary can
+   * never create another. {@code transferLimit} is its amount.
+   */
+  ADD_BENEFICIARY(beneficiaryFields()),
+  /**
+   * Changing a beneficiary (name or transfer limit): {@code PUT /v1/self/beneficiaries/tpt/{id}}.
+   * Bound to the beneficiary and the new values. {@code transferLimit} is its amount.
+   */
+  UPDATE_BENEFICIARY(
+      List.of(
+          PayloadField.required("beneficiaryId", FieldKind.ID),
+          PayloadField.optional("name", FieldKind.TEXT),
+          PayloadField.optional("transferLimit", FieldKind.AMOUNT))),
+  /** Removing a beneficiary: {@code DELETE /v1/self/beneficiaries/tpt/{id}}. */
+  DELETE_BENEFICIARY(List.of(PayloadField.required("beneficiaryId", FieldKind.ID)));
+
+  /** Every field of the beneficiary create request except the locale. */
+  private static List<PayloadField> beneficiaryFields() {
+    final List<PayloadField> fields = new java.util.ArrayList<>();
+    for (final String name :
+        List.of(
+            "name",
+            "officeName",
+            "accountNumber",
+            "accountType",
+            "destinationIban",
+            "phoneNumber",
+            "holder",
+            "holderId",
+            "holderIdType",
+            "destinationCustomerName",
+            "destinationCustomerId",
+            "destinationIdType",
+            "currencyCode",
+            "entityCode",
+            "entityName",
+            "paymentType",
+            "currency")) {
+      fields.add(PayloadField.optional(name, FieldKind.TEXT));
+    }
+    fields.add(PayloadField.optional("transferLimit", FieldKind.AMOUNT));
+    return List.copyOf(fields);
+  }
+
+  /** The payload field that holds the amount of the operation (for the additional factor). */
+  public String amountField() {
+    return switch (this) {
+      case ADD_BENEFICIARY, UPDATE_BENEFICIARY -> "transferLimit";
+      default -> "transferAmount";
+    };
+  }
 
   /**
    * {@code true} for the actions that manage the PIN itself; they can never be authorised by it.

@@ -42,7 +42,7 @@ Seeded by Liquibase (`096-transaction-pin.xml`):
 | Property | Default | Meaning |
 |---|---|---|
 | `enabled` | `false` | Feature switch |
-| `protectedActions` | `TPT_TRANSFER,OWN_TRANSFER,CONFIRM_TRANSFER,APPROVE_SECOND_SIGNATURE` | Operations that need the PIN (only these four are accepted) |
+| `protectedActions` | `TPT_TRANSFER,OWN_TRANSFER,CONFIRM_TRANSFER,APPROVE_SECOND_SIGNATURE,ADD_BENEFICIARY,UPDATE_BENEFICIARY,DELETE_BENEFICIARY` | Operations that need the PIN (only these seven are accepted). Tenants that still have the original four-action value get the three beneficiary actions added by migration 099; a narrowed or custom list is never changed |
 | `maxAttempts` | `5` | Wrong PINs before the lock (3–10). Per user; survives new challenges, sessions and restarts |
 | `lockoutSeconds` | `1800` | Lock duration (60–86400) |
 | `challengeTtlSeconds` | `120` | Life of an authorization challenge (30–600) |
@@ -78,6 +78,15 @@ so there is no separate `/reset/initiate`.
 `APPROVE_SECOND_SIGNATURE`) and `payload` holds the parameters of that operation (the same fields as
 for a step-up challenge). The server hashes them; at execution the **real** request is hashed again,
 so changing the amount, the accounts or anything else voids the grant.
+
+**Beneficiaries.** `ADD_BENEFICIARY` (`POST /v1/self/beneficiaries/tpt`), `UPDATE_BENEFICIARY` (`PUT .../{id}`) and
+`DELETE_BENEFICIARY` (`DELETE .../{id}`) need the PIN, a rename included. The grant is bound to the
+real request: for an add, every destination field of the body (name, office, account number and type,
+IBAN, phone, holder, entity, payment type, currency, transfer limit; the locale is ignored); for an
+update, the beneficiary and the new name and limit; for a delete, the beneficiary. Send the same
+values in the challenge `payload` (an update also carries `beneficiaryId`). The transfer limit counts
+as the amount, so setting or raising it above `additionalFactorThreshold` also needs the additional
+factor. A request that fails validation is refused before the authorization is consumed.
 
 `details` is optional and only for display, so the app can show what the user is confirming. Allowed
 keys: `amount`, `currency`, `fee`, `destinationLabel` (a masked label, never a full account number)
@@ -136,9 +145,9 @@ without being consumed. If a gateway or CORS policy lists allowed headers, add
 
 ## 5. Not covered yet
 
-- Beneficiary add / modify / delete, limit changes and other security changes are not protected by
-  the PIN: those operations have no step-up action today. Loan repayment, bill and merchant payments
-  and external transfers need the same.
+- Loan repayment, bill and merchant payments and external transfers are not protected by the PIN yet.
+- Password change and authenticator management stay on step-up only: a PIN is a weaker factor than
+  the one-time code for removing or replacing the second factor.
 - The daily cumulative amount threshold is not implemented (only the per-operation threshold). For
   `APPROVE_SECOND_SIGNATURE` the amount is not part of the payload, so only the post-recovery
   restriction can require the additional factor there.
