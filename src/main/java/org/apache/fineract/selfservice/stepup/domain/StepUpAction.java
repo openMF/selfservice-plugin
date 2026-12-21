@@ -56,7 +56,25 @@ public enum StepUpAction {
    * /v1/self/accounttransfers/approvals/{approvalId}?command=approve}. Bound to the approval, so an
    * OTP verified for one held transfer can never approve another.
    */
-  APPROVE_SECOND_SIGNATURE(List.of(PayloadField.required("approvalId", FieldKind.ID)));
+  APPROVE_SECOND_SIGNATURE(List.of(PayloadField.required("approvalId", FieldKind.ID))),
+  /**
+   * Enrolling or changing the transaction PIN: {@code POST /v1/self/transaction-pin/enroll} and
+   * {@code POST /v1/self/transaction-pin/change}. Always verified over SMS, e-mail or the
+   * authenticator app (never with the PIN itself). Bound to the action only.
+   */
+  MANAGE_TRANSACTION_PIN(List.of()),
+  /**
+   * Recovering a forgotten transaction PIN: {@code POST /v1/self/transaction-pin/reset/confirm}.
+   * Always verified over SMS, e-mail or the authenticator app. Bound to the action only.
+   */
+  RESET_TRANSACTION_PIN(List.of());
+
+  /**
+   * {@code true} for the actions that manage the PIN itself; they can never be authorised by it.
+   */
+  public boolean managesTransactionPin() {
+    return this == MANAGE_TRANSACTION_PIN || this == RESET_TRANSACTION_PIN;
+  }
 
   /** How a payload field is normalised before hashing. */
   public enum FieldKind {

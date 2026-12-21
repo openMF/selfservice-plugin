@@ -59,6 +59,7 @@ public class StepUpChallengeService {
   private final Map<StepUpChannel, StepUpDeliveryChannel> deliveryChannels;
   private final TransactionDateUtil transactionDateUtil;
   private final ApplicationEventPublisher eventPublisher;
+  private final List<StepUpProtectionExtension> extensions;
 
   public StepUpChallengeService(
       final StepUpChallengeRepository repository,
@@ -67,7 +68,9 @@ public class StepUpChallengeService {
       final TotpService totpService,
       final List<StepUpDeliveryChannel> deliveryChannelList,
       final TransactionDateUtil transactionDateUtil,
-      final ApplicationEventPublisher eventPublisher) {
+      final ApplicationEventPublisher eventPublisher,
+      final List<StepUpProtectionExtension> extensions) {
+    this.extensions = extensions;
     this.repository = repository;
     this.settingsProvider = settingsProvider;
     this.crypto = crypto;
@@ -103,7 +106,8 @@ public class StepUpChallengeService {
     if (!settings.enabled()) {
       throw StepUpException.disabled();
     }
-    if (!settings.isProtected(action)) {
+    if (!settings.isProtected(action)
+        && extensions.stream().noneMatch(e -> e.allowsChallenges(action))) {
       throw StepUpException.actionNotProtected(action);
     }
     final Long userId = contact.userId();

@@ -36,6 +36,7 @@ import org.apache.fineract.selfservice.stepup.exception.StepUpException;
 import org.apache.fineract.selfservice.stepup.service.StepUpChallengeService;
 import org.apache.fineract.selfservice.stepup.service.StepUpContact;
 import org.apache.fineract.selfservice.stepup.service.StepUpRequestSupport;
+import org.apache.fineract.selfservice.stepup.service.StepUpProtectionExtension;
 import org.apache.fineract.selfservice.stepup.service.StepUpSessionResolver;
 import org.apache.fineract.selfservice.stepup.service.StepUpSettings;
 import org.apache.fineract.selfservice.stepup.service.StepUpSettingsProvider;
@@ -71,6 +72,7 @@ public class SelfStepUpApiResource {
   private final StepUpDataValidator dataValidator;
   private final StepUpSessionResolver sessionResolver;
   private final TotpService totpService;
+  private final java.util.List<StepUpProtectionExtension> extensions;
 
   @GET
   @Path("/config")
@@ -111,8 +113,12 @@ public class SelfStepUpApiResource {
             settings.enabled(),
             java.util.stream.Stream.concat(
                     settings.protectedActions().stream(),
-                    java.util.stream.Stream.of(StepUpAction.MANAGE_AUTHENTICATOR)
-                        .filter(settings::isProtected))
+                    java.util.stream.Stream.of(StepUpAction.values())
+                        .filter(
+                            a ->
+                                (a == StepUpAction.MANAGE_AUTHENTICATOR && settings.isProtected(a))
+                                    || (settings.enabled()
+                                        && extensions.stream().anyMatch(e -> e.enforces(a)))))
                 .map(Enum::name)
                 .distinct()
                 .sorted()
