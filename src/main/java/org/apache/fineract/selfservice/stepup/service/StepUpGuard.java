@@ -7,6 +7,7 @@
 package org.apache.fineract.selfservice.stepup.service;
 
 import jakarta.servlet.http.HttpServletRequest;
+import java.util.List;
 import java.util.function.Supplier;
 import lombok.RequiredArgsConstructor;
 import org.apache.fineract.selfservice.security.service.PlatformSelfServiceSecurityContext;
@@ -34,10 +35,16 @@ public class StepUpGuard {
   private final StepUpChallengeService challengeService;
   private final PlatformSelfServiceSecurityContext securityContext;
   private final StepUpSessionResolver sessionResolver;
+  private final List<StepUpProtectionExtension> extensions;
 
-  /** {@code true} when step-up is on for this tenant and protects {@code action}. */
+  /**
+   * {@code true} when step-up is on for this tenant and protects {@code action}, either through its
+   * own list or because an extension (for example the transaction PIN management) enforces it.
+   */
   public boolean isProtected(final StepUpAction action) {
-    return settingsProvider.current().isProtected(action);
+    return settingsProvider.current().isProtected(action)
+        || (settingsProvider.current().enabled()
+            && extensions.stream().anyMatch(e -> e.enforces(action)));
   }
 
   /**

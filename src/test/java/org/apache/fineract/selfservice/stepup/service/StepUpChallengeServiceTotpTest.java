@@ -116,7 +116,8 @@ class StepUpChallengeServiceTotpTest {
         totpService,
         List.of(smsChannel, emailChannel),
         transactionDateUtil,
-        eventPublisher);
+        eventPublisher,
+        java.util.List.of());
   }
 
   private StepUpChallengeData create(final StepUpChannel channel) {
