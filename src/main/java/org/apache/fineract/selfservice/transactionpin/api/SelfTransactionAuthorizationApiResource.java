@@ -12,6 +12,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.ws.rs.Consumes;
+import jakarta.ws.rs.GET;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
@@ -90,7 +91,29 @@ public class SelfTransactionAuthorizationApiResource {
             sessionHash,
             request.operation(),
             request.payloadValues(),
+            request.details(),
             StepUpRequestSupport.clientIp(httpRequest)));
+  }
+
+  @GET
+  @Path("/challenges/{challengeId}")
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Get the status of an authorization challenge",
+      description =
+          "Status (PENDING, AWAITING_ADDITIONAL_FACTOR, AUTHORIZED, LOCKED, EXPIRED,"
+              + " SUPERSEDED), seconds left, attempts remaining and the display details sent at"
+              + " creation. Only the user and session that created the challenge can read it;"
+              + " any other id answers error.msg.selfservice.transaction.authorization.invalid."
+              + " Never returns the authorization token.")
+  @ApiResponse(responseCode = "200", description = "Challenge status")
+  @ApiResponse(responseCode = "403", description = "Not your challenge, or unknown")
+  public Response challengeStatus(
+      @PathParam("challengeId") final String challengeId,
+      @Context final HttpServletRequest httpRequest) {
+    final AppSelfServiceUser user = context.authenticatedSelfServiceUser();
+    return NoStoreResponses.ok(
+        authorizationService.status(challengeId, user.getId(), sessionHash(httpRequest)));
   }
 
   @POST

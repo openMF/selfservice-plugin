@@ -33,6 +33,7 @@ import org.apache.fineract.selfservice.stepup.service.StepUpChallengeService;
 import org.apache.fineract.selfservice.stepup.service.StepUpCrypto;
 import org.apache.fineract.selfservice.stepup.service.StepUpPayloadHasher;
 import org.apache.fineract.selfservice.transactionpin.data.TransactionAuthorizationChallengeData;
+import org.apache.fineract.selfservice.transactionpin.data.TransactionAuthorizationStatusData;
 import org.apache.fineract.selfservice.transactionpin.data.TransactionAuthorizationResultData;
 import org.apache.fineract.selfservice.transactionpin.domain.TransactionAuthorizationChallenge;
 import org.apache.fineract.selfservice.transactionpin.domain.TransactionAuthorizationChallengeRepository;
@@ -121,7 +122,8 @@ class TransactionAuthorizationServiceTest {
             5,
             T0,
             T0.plusSeconds(120),
-            IP);
+            IP,
+            null);
     when(challengeRepository.findOwnedForUpdate("pub-1", USER, SESSION))
         .thenReturn(Optional.of(challenge));
     return challenge;
@@ -140,7 +142,7 @@ class TransactionAuthorizationServiceTest {
   @Test
   void createChallenge_isBoundToTheOperationAndAnswersWithTheTtl() {
     final TransactionAuthorizationChallengeData data =
-        service.createChallenge(USER, SESSION, OP, payload("100"), IP);
+        service.createChallenge(USER, SESSION, OP, payload("100"), Map.of(), IP);
 
     assertEquals("TPT_TRANSFER", data.operationType());
     assertEquals(List.of("TRANSACTION_PIN"), data.authorizationMethods());
@@ -155,15 +157,85 @@ class TransactionAuthorizationServiceTest {
   }
 
   @Test
+  void createChallenge_keepsTheDetailsForDisplayButOutOfTheBinding() {
+    final Map<String, String> details = new java.util.TreeMap<>();
+    details.put("amount", "100.00");
+    details.put("currency", "USD");
+
+    final TransactionAuthorizationChallengeData data =
+        service.createChallenge(USER, SESSION, OP, payload("100"), details, IP);
+
+    assertEquals(details, data.details());
+    final ArgumentCaptor<TransactionAuthorizationChallenge> saved =
+        ArgumentCaptor.forClass(TransactionAuthorizationChallenge.class);
+    verify(challengeRepository).saveAndFlush(saved.capture());
+    assertEquals("{\"amount\":\"100.00\",\"currency\":\"USD\"}", saved.getValue().getDetailsJson());
+    assertEquals(hashOf("100"), saved.getValue().getPayloadHash());
+  }
+
+  // Status --------------------------------------------------------------------------------------
+
+  @Test
+  void status_showsAnOpenChallengeWithTheTimeLeftAndItsDetails() {
+    final TransactionAuthorizationChallenge challenge =
+        TransactionAuthorizationChallenge.issue(
+            "pub-9",
+            USER,
+            SESSION,
+            OP,
+            hashOf("5"),
+            new BigDecimal("5"),
+            5,
+            T0,
+            T0.plusSeconds(120),
+            IP,
+            "{\"reference\":\"quote-1\"}");
+    when(challengeRepository.findOwned("pub-9", USER, SESSION)).thenReturn(Optional.of(challenge));
+
+    final TransactionAuthorizationStatusData status = service.status("pub-9", USER, SESSION);
+
+    assertEquals("PENDING", status.status());
+    assertEquals(120, status.expiresIn());
+    assertEquals(5, status.attemptsRemaining());
+    assertNull(status.additionalFactorReason());
+    assertEquals(Map.of("reference", "quote-1"), status.details());
+  }
+
+  @Test
+  void status_reportsAnOpenChallengePastItsExpiryAsExpiredWithoutWritingIt() {
+    final TransactionAuthorizationChallenge challenge =
+        TransactionAuthorizationChallenge.issue(
+            "pub-9", USER, SESSION, OP, "h", null, 5, T0.minusSeconds(300), T0.minusSeconds(1), IP, null);
+    when(challengeRepository.findOwned("pub-9", USER, SESSION)).thenReturn(Optional.of(challenge));
+
+    final TransactionAuthorizationStatusData status = service.status("pub-9", USER, SESSION);
+
+    assertEquals("EXPIRED", status.status());
+    assertEquals(0, status.expiresIn());
+    assertEquals(TransactionAuthorizationStatus.PENDING, challenge.getStatus());
+    verify(challengeRepository, never()).saveAndFlush(any());
+  }
+
+  @Test
+  void status_answersLikeAnInvalidChallengeForSomeoneElsesOrUnknownIds() {
+    when(challengeRepository.findOwned("pub-9", USER, SESSION)).thenReturn(Optional.empty());
+
+    final TransactionPinException ex =
+        assertThrows(TransactionPinException.class, () -> service.status("pub-9", USER, SESSION));
+
+    assertEquals("authorization.invalid", code(ex));
+  }
+
+  @Test
   void createChallenge_replacesAnOpenChallengeOfTheSameOperationOnly() {
     final TransactionAuthorizationChallenge sameOperation = open("10");
     final TransactionAuthorizationChallenge other =
         TransactionAuthorizationChallenge.issue(
-            "pub-2", USER, SESSION, StepUpAction.CONFIRM_TRANSFER, "h", null, 5, T0, T0, IP);
+            "pub-2", USER, SESSION, StepUpAction.CONFIRM_TRANSFER, "h", null, 5, T0, T0, IP, null);
     when(challengeRepository.findByUserAndStatusIn(any(), anyCollection()))
         .thenReturn(List.of(sameOperation, other));
 
-    service.createChallenge(USER, SESSION, OP, payload("100"), IP);
+    service.createChallenge(USER, SESSION, OP, payload("100"), Map.of(), IP);
 
     assertEquals(TransactionAuthorizationStatus.SUPERSEDED, sameOperation.getStatus());
     assertEquals(TransactionAuthorizationStatus.PENDING, other.getStatus());
@@ -175,7 +247,7 @@ class TransactionAuthorizationServiceTest {
     final TransactionPinException e =
         assertThrows(
             TransactionPinException.class,
-            () -> service.createChallenge(USER, SESSION, OP, payload("1"), IP));
+            () -> service.createChallenge(USER, SESSION, OP, payload("1"), Map.of(), IP));
     assertEquals("authorization.not.required", code(e));
     verify(challengeRepository, never()).saveAndFlush(any());
   }
@@ -186,7 +258,7 @@ class TransactionAuthorizationServiceTest {
     final StepUpException e =
         assertThrows(
             StepUpException.class,
-            () -> service.createChallenge(USER, SESSION, OP, payload("1"), IP));
+            () -> service.createChallenge(USER, SESSION, OP, payload("1"), Map.of(), IP));
     assertEquals(429, e.getHttpStatus());
   }
 

@@ -29,6 +29,15 @@ public interface TransactionAuthorizationChallengeRepository
       @Param("userId") Long userId,
       @Param("sessionHash") String sessionHash);
 
+  /** Read-only variant of {@link #findOwnedForUpdate}: same ownership rule, no row lock. */
+  @Query(
+      "SELECT c FROM TransactionAuthorizationChallenge c WHERE c.publicId = :publicId AND"
+          + " c.appUserId = :userId AND c.sessionHash = :sessionHash")
+  Optional<TransactionAuthorizationChallenge> findOwned(
+      @Param("publicId") String publicId,
+      @Param("userId") Long userId,
+      @Param("sessionHash") String sessionHash);
+
   @Query(
       "SELECT c FROM TransactionAuthorizationChallenge c WHERE c.appUserId = :userId AND"
           + " c.status IN :statuses")

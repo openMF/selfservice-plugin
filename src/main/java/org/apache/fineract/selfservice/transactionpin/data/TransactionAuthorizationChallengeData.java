@@ -7,6 +7,7 @@
 package org.apache.fineract.selfservice.transactionpin.data;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * Answer of {@code POST /v1/self/transaction-authorizations/challenges}.
@@ -22,4 +23,5 @@ public record TransactionAuthorizationChallengeData(
     String operationType,
     List<String> authorizationMethods,
     int expiresIn,
-    String status) {}
+    String status,
+    Map<String, String> details) {}
