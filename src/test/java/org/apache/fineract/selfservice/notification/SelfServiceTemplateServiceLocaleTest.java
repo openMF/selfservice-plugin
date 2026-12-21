@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import org.apache.fineract.template.domain.Template;
 import org.apache.fineract.template.domain.TemplateEntity;
+import org.apache.fineract.template.domain.TemplateMapper;
 import org.apache.fineract.template.domain.TemplateRepository;
 import org.apache.fineract.template.domain.TemplateType;
 import org.junit.jupiter.api.Test;
@@ -101,6 +102,42 @@ class SelfServiceTemplateServiceLocaleTest {
             Map.of("locale", "en_US", "firstname", "Ana"));
 
     assertEquals("Hi Ana", message);
+  }
+
+  @Test
+  void malformedLocaleFallsBackToBase() {
+    assertEquals(
+        List.of(BASE),
+        SelfServiceTemplateService.candidateTemplateNames(BASE, Map.of("locale", "-")));
+  }
+
+  @Test
+  void substitutedValuesAreNotInterpretedAsMorePlaceholders() {
+    SelfServiceTemplateService service = serviceWith(template(BASE, "Hello ${name}: {code}"));
+    Map<String, Object> params = new java.util.LinkedHashMap<>();
+    params.put("name", "{code} $1");
+    params.put("code", "123");
+    assertEquals(
+        "Hello {code} $1: 123",
+        service.mergeTemplate(SelfServiceNotificationEvent.Type.STEP_UP_OTP, "SMS", params));
+  }
+
+  @Test
+  void mappedTemplatesReplaceOnlyMappedKeys() {
+    TemplateMapper mapper = mock(TemplateMapper.class);
+    when(mapper.getMapperkey()).thenReturn("name");
+    Template template = mock(Template.class);
+    when(template.getName()).thenReturn(BASE);
+    when(template.getText()).thenReturn("Hello ${name}, {other}");
+    when(template.getMappers()).thenReturn(List.of(mapper));
+
+    assertEquals(
+        "Hello Ana, {other}",
+        serviceWith(template)
+            .mergeTemplate(
+                SelfServiceNotificationEvent.Type.STEP_UP_OTP,
+                "SMS",
+                Map.of("name", "Ana", "other", "ignored")));
   }
 
   @Test
