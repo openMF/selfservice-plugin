@@ -29,6 +29,10 @@ import org.apache.fineract.selfservice.stepup.domain.StepUpAction;
  *     on top of the PIN; {@code null} means never
  * @param postResetRestrictionHours after a recovery, hours during which every protected operation
  *     also needs the additional factor; 0 disables the restriction
+ * @param requirePasswordReauthentication enrolling and changing the PIN also need the current
+ *     account password (on unless switched off)
+ * @param passwordMaxAttempts wrong passwords in a row before the re-authentication locks
+ * @param passwordLockoutSeconds how long that lock lasts
  */
 public record TransactionPinSettings(
     boolean enabled,
@@ -39,7 +43,10 @@ public record TransactionPinSettings(
     int grantTtlSeconds,
     int historySize,
     BigDecimal additionalFactorThreshold,
-    int postResetRestrictionHours) {
+    int postResetRestrictionHours,
+    boolean requirePasswordReauthentication,
+    int passwordMaxAttempts,
+    int passwordLockoutSeconds) {
 
   public static final String SERVICE_NAME = "SELF_SERVICE_TRANSACTION_PIN";
 
@@ -80,7 +87,10 @@ public record TransactionPinSettings(
         clamp(properties.get("grantTtlSeconds"), 60, 15, 300),
         clamp(properties.get("historySize"), 3, 0, 10),
         parseAmount(properties.get("additionalFactorThreshold")),
-        clamp(properties.get("postResetRestrictionHours"), 24, 0, 720));
+        clamp(properties.get("postResetRestrictionHours"), 24, 0, 720),
+        !"false".equalsIgnoreCase(trim(properties.get("requirePasswordReauthentication"))),
+        clamp(properties.get("passwordMaxAttempts"), 5, 3, 10),
+        clamp(properties.get("passwordLockoutSeconds"), 900, 60, 86_400));
   }
 
   /** {@code true} when the feature is on and {@code action} needs the PIN. */

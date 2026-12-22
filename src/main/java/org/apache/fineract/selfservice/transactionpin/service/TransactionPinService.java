@@ -512,7 +512,8 @@ public class TransactionPinService {
   // Helpers
   // ---------------------------------------------------------------------------------------------
 
-  private TransactionPinSettings requireEnabledAndConfigured() {
+  /** The policy, or a refusal when the PIN cannot be set up or changed for this tenant. */
+  public TransactionPinSettings requireEnabledAndConfigured() {
     if (!isActiveForTenant()) {
       throw TransactionPinException.featureDisabled();
     }

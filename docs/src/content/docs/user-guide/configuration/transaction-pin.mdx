@@ -50,6 +50,9 @@ Seeded by Liquibase (`096-transaction-pin.xml`):
 | `historySize` | `3` | Previous PINs that cannot be reused (0–10) |
 | `additionalFactorThreshold` | *(empty)* | Amount from which an SMS / e-mail / authenticator grant is also required |
 | `postResetRestrictionHours` | `24` | After a recovery, every protected operation also requires the additional factor (0 = off) |
+| `requirePasswordReauthentication` | `true` | Enrolling and changing the PIN also need the account password (`false` switches it off) |
+| `passwordMaxAttempts` | `5` | Wrong passwords in a row before that check locks (3–10) |
+| `passwordLockoutSeconds` | `900` | How long the password check stays locked (60–86400) |
 
 ## 3. API
 
@@ -58,8 +61,8 @@ Seeded by Liquibase (`096-transaction-pin.xml`):
 | Method | Path | Notes |
 |---|---|---|
 | GET | `/status` | Status (`NOT_ENROLLED`, `ACTIVE`, `TEMPORARILY_LOCKED`, `RESET_REQUIRED`, `DISABLED`) and the policy the client needs |
-| POST | `/enroll` | `{pin, confirmPin}` + `X-Step-Up-Token` of a `MANAGE_TRANSACTION_PIN` step-up challenge (SMS/EMAIL/TOTP) |
-| POST | `/change` | `{currentPin, newPin, confirmPin}` + `X-Step-Up-Token` of `MANAGE_TRANSACTION_PIN` |
+| POST | `/enroll` | `{pin, confirmPin, password}` + `X-Step-Up-Token` of a `MANAGE_TRANSACTION_PIN` step-up challenge (SMS/EMAIL/TOTP) |
+| POST | `/change` | `{currentPin, newPin, confirmPin, password}` + `X-Step-Up-Token` of `MANAGE_TRANSACTION_PIN` |
 | POST | `/reset/confirm` | `{newPin, confirmPin}` + `X-Step-Up-Token` of a `RESET_TRANSACTION_PIN` step-up challenge |
 
 Recovery is started with a `RESET_TRANSACTION_PIN` step-up challenge (`POST /v1/self/stepup/challenges`),
@@ -120,13 +123,22 @@ without being consumed. If a gateway or CORS policy lists allowed headers, add
 `error.msg.selfservice.transaction.pin.*`: `not.enrolled` (409), `already.enrolled` (409),
 `reset.required` (409), `disabled` (409), `invalid` (403, `attemptsRemaining`), `locked` (429,
 `retryAfterSeconds` + `Retry-After`), `format` / `weak` (`reason`) / `confirmation.mismatch` / `reused` /
-`same.as.current` / `feature.disabled` (400), `misconfigured` (503).
+`same.as.current` / `feature.disabled` / `password.required` (400), `password.invalid` (403),
+`password.locked` (429, `retryAfterSeconds`), `misconfigured` (503).
 
 `error.msg.selfservice.transaction.authorization.*`: `required` (403), `invalid` (403), `expired` (403),
 `consumed` (409, replay), `operation.mismatch` (403, tampering), `additional.factor.required` (403,
 `reason`: `amount.threshold` | `recent.recovery`), `not.required` (400).
 
 ## 4. Security properties
+
+- **Password re-authentication.** Enrolling and changing the PIN also need the account `password`
+  (unless `requirePasswordReauthentication=false`), so a stolen session with a verification code cannot
+  plant a PIN. It is checked by the login's own provider, before the one-time verification grant is
+  consumed (a typo never burns the user's code), is never stored, logged or put in an event, and wrong
+  passwords are counted per user in the database under a row lock and lock the check
+  (`passwordMaxAttempts`, `passwordLockoutSeconds`). Recovery (`reset/confirm`) does not ask for it:
+  the user forgot the PIN and the one-time code is the proof.
 
 - **Storage:** Argon2id (RFC 9106, v1.3), 16-byte random salt per hash, PHC string with parameters,
   pepper as the Argon2 secret `K` (outside the DB, versioned), associated data `X` = tenant + user (a
@@ -161,8 +173,6 @@ without being consumed. If a gateway or CORS policy lists allowed headers, add
 - The daily cumulative amount threshold is not implemented (only the per-operation threshold). For
   `APPROVE_SECOND_SIGNATURE` the amount is not part of the payload, so only the post-recovery
   restriction can require the additional factor there.
-- Recent re-authentication with the password before enrolment is not required: the step-up grant over
-  a verified channel (bound to the session) is the additional verification.
 - Admin-initiated `RESET_REQUIRED` / `DISABLED` states are read but have no admin endpoint.
 - Old challenges and grants are not purged yet.
 
