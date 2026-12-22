@@ -13,15 +13,25 @@ import jakarta.ws.rs.PUT;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
+import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.core.MediaType;
 import lombok.RequiredArgsConstructor;
 import org.apache.fineract.infrastructure.core.data.CommandProcessingResult;
+import org.apache.fineract.infrastructure.core.exception.UnrecognizedQueryParamException;
 import org.apache.fineract.infrastructure.core.serialization.ToApiJsonSerializer;
+import org.apache.fineract.infrastructure.core.util.TransactionDateUtil;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
+import org.apache.fineract.selfservice.stepup.service.StepUpRequestSupport;
 import org.apache.fineract.selfservice.stepup.totp.TotpService;
+import org.apache.fineract.selfservice.transactionpin.data.TransactionPinAdminResultData;
+import org.apache.fineract.selfservice.transactionpin.service.TransactionPinAdminCommand;
+import org.apache.fineract.selfservice.transactionpin.service.TransactionPinNotifier;
+import org.apache.fineract.selfservice.transactionpin.service.TransactionPinService;
 import org.apache.fineract.selfservice.useradministration.data.AppSelfServiceUserData;
+import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUser;
 import org.apache.fineract.selfservice.useradministration.service.AppSelfServiceUserReadPlatformService;
 import org.apache.fineract.selfservice.useradministration.service.SelfServiceUserAdminWritePlatformService;
+import org.apache.fineract.useradministration.domain.AppUser;
 import org.springframework.stereotype.Component;
 
 /**
@@ -41,6 +51,9 @@ public class SelfServiceUserAdminApiResource {
   private final SelfServiceUserAdminWritePlatformService writePlatformService;
   private final ToApiJsonSerializer<CommandProcessingResult> toApiJsonSerializer;
   private final TotpService totpService;
+  private final TransactionPinService transactionPinService;
+  private final TransactionPinNotifier transactionPinNotifier;
+  private final TransactionDateUtil transactionDateUtil;
 
   /**
    * Lists self-service users visible to the authenticated administrator.
@@ -144,6 +157,44 @@ public class SelfServiceUserAdminApiResource {
     // Same visibility rule as the other administration calls (office hierarchy, not deleted).
     readPlatformService.retrieveSelfServiceUserDomainForAdmin(userId);
     return "{\"removed\":" + totpService.adminReset(userId) + "}";
+  }
+
+  /**
+   * Changes the state of the transaction PIN of a visible self-service user: {@code
+   * command=requireReset} (unusable until the user recovers it), {@code disable} (the user cannot
+   * recover it either) or {@code enable} (lifts a disable; the user must still recover it). The user
+   * is told about every change. Staff can never see or set a PIN.
+   *
+   * @param userId self-service user identifier
+   * @param command {@code requireReset}, {@code disable} or {@code enable}
+   * @return {@code {"status": "...", "changed": true|false}}; requires {@code
+   *     UPDATE_SELFSERVICEUSER}
+   */
+  @PUT
+  @Path("{userId}/transaction-pin")
+  @Produces({MediaType.APPLICATION_JSON})
+  public String administerTransactionPin(
+      @PathParam("userId") Long userId, @QueryParam("command") String command) {
+    final AppUser staff = context.authenticatedUser();
+    staff.validateHasUpdatePermission(RESOURCE_NAME_FOR_PERMISSIONS);
+    final TransactionPinAdminCommand pinCommand =
+        TransactionPinAdminCommand.of(command)
+            .orElseThrow(() -> new UnrecognizedQueryParamException("command", command));
+    // Same visibility rule as the other administration calls (office hierarchy, not deleted).
+    final AppSelfServiceUser user =
+        readPlatformService.retrieveSelfServiceUserDomainForAdmin(userId);
+    final TransactionPinAdminResultData result =
+        transactionPinService.administer(userId, pinCommand, staff.getId());
+    if (result.changed()) {
+      // The request is the staff member's: neither its language nor its address is the user's.
+      transactionPinNotifier.notify(
+          user,
+          pinCommand.notice(),
+          transactionDateUtil.getCurrentTenantLocalDateTime(),
+          StepUpRequestSupport.locale(null),
+          null);
+    }
+    return toApiJsonSerializer.serialize(result);
   }
 
   /**

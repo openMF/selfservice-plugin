@@ -17,6 +17,7 @@ import org.apache.fineract.infrastructure.core.util.TransactionDateUtil;
 import org.apache.fineract.selfservice.stepup.domain.StepUpAction;
 import org.apache.fineract.selfservice.stepup.exception.StepUpException;
 import org.apache.fineract.selfservice.stepup.service.StepUpSettingsProvider;
+import org.apache.fineract.selfservice.transactionpin.data.TransactionPinAdminResultData;
 import org.apache.fineract.selfservice.transactionpin.data.TransactionPinResultData;
 import org.apache.fineract.selfservice.transactionpin.data.TransactionPinStatusData;
 import org.apache.fineract.selfservice.transactionpin.domain.TransactionAuthorizationChallenge;
@@ -550,6 +551,52 @@ public class TransactionPinService {
     invalidateAuthorizations(userId);
     publish(TransactionPinEvent.Type.RECOVERED, userId, null, null, now, ipAddress);
     return new TransactionPinResultData(credential.status(now).name(), now.toString());
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Staff
+  // ---------------------------------------------------------------------------------------------
+
+  /**
+   * Changes the state of a user's PIN for a staff member. Every change voids the open challenges and
+   * unused grants. It works while the tenant has the PIN switched off, so a compromised PIN can be
+   * blocked at any time. The event carries the staff member, never their address.
+   *
+   * @throws TransactionPinException {@code not.enrolled} without a PIN, or {@code disabled} when a
+   *     reset is required of a disabled PIN (enable it first)
+   */
+  @Transactional
+  public TransactionPinAdminResultData administer(
+      final Long userId, final TransactionPinAdminCommand command, final Long staffId) {
+    final TransactionPinCredential credential =
+        credentialRepository
+            .findByAppUserIdForUpdate(userId)
+            .orElseThrow(TransactionPinException::notEnrolled);
+    final LocalDateTime now = now();
+    final TransactionPinCredential.State before = credential.getState();
+    final boolean changes =
+        switch (command) {
+          case REQUIRE_RESET -> {
+            if (before == TransactionPinCredential.State.DISABLED) {
+              throw TransactionPinException.pinDisabled();
+            }
+            yield before != TransactionPinCredential.State.RESET_REQUIRED;
+          }
+          case DISABLE -> before != TransactionPinCredential.State.DISABLED;
+          case ENABLE -> before == TransactionPinCredential.State.DISABLED;
+        };
+    if (!changes) {
+      return new TransactionPinAdminResultData(credential.status(now).name(), false);
+    }
+    if (command == TransactionPinAdminCommand.DISABLE) {
+      credential.markDisabled();
+    } else {
+      credential.markResetRequired();
+    }
+    credentialRepository.saveAndFlush(credential);
+    invalidateAuthorizations(userId);
+    publish(command.event(), userId, null, "staff." + staffId, now, null);
+    return new TransactionPinAdminResultData(credential.status(now).name(), true);
   }
 
   // ---------------------------------------------------------------------------------------------
