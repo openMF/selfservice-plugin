@@ -450,6 +450,16 @@ class TransactionPinServiceTest {
   }
 
   @Test
+  void dailyTotal_locksThePinRow_evenWhenTheSingleAmountAlreadyNeedsTheFactor() {
+    when(settingsProvider.current()).thenReturn(pinSettings("additionalFactorDailyThreshold", "1000"));
+    enrolled(PIN);
+
+    assertEquals(Optional.of("amount.threshold"), reason(StepUpAction.TPT_TRANSFER, "5000"));
+
+    verify(credentialRepository).findByAppUserIdForUpdate(USER);
+  }
+
+  @Test
   void dailyTotal_ignoresBeneficiaryLimitsAndMissingAmounts() {
     when(settingsProvider.current()).thenReturn(pinSettings("additionalFactorDailyThreshold", "1000"));
     final TransactionPinCredential credential = enrolled(PIN);

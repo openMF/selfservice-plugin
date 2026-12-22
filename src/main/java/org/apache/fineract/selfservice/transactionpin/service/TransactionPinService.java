@@ -135,24 +135,27 @@ public class TransactionPinService {
    * operation) or {@code recent.recovery} (post-recovery restriction).
    *
    * <p>When the daily total matters the PIN row is locked, so the total cannot change before the
-   * caller's transaction ends (see {@link #recordAuthorizedAmount}).
+   * caller's transaction ends (see {@link #recordAuthorizedAmount}). The lock comes before any
+   * other check: consuming a grant must lock the PIN row before the grant, like a PIN change does,
+   * or the two could deadlock.
    */
   @Transactional
   public Optional<String> additionalFactorReason(
       final Long userId, final StepUpAction action, final BigDecimal amount) {
     final TransactionPinSettings settings = settings();
+    final boolean countsToday = settings.countsTowardsDailyTotal(action, amount);
+    final BigDecimal authorizedToday =
+        countsToday
+            ? credentialRepository
+                .findByAppUserIdForUpdate(userId)
+                .map(credential -> credential.dailyAmountOn(now().toLocalDate()))
+                .orElse(BigDecimal.ZERO)
+            : BigDecimal.ZERO;
     if (settings.amountNeedsAdditionalFactor(amount)) {
       return Optional.of("amount.threshold");
     }
-    if (settings.countsTowardsDailyTotal(action, amount)) {
-      final BigDecimal authorizedToday =
-          credentialRepository
-              .findByAppUserIdForUpdate(userId)
-              .map(credential -> credential.dailyAmountOn(now().toLocalDate()))
-              .orElse(BigDecimal.ZERO);
-      if (settings.dailyTotalNeedsAdditionalFactor(authorizedToday.add(amount))) {
-        return Optional.of("amount.daily.threshold");
-      }
+    if (countsToday && settings.dailyTotalNeedsAdditionalFactor(authorizedToday.add(amount))) {
+      return Optional.of("amount.daily.threshold");
     }
     if (settings.postResetRestrictionHours() > 0) {
       final Optional<TransactionPinCredential> credential =

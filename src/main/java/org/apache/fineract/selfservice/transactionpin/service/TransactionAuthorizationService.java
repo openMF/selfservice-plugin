@@ -471,13 +471,15 @@ public class TransactionAuthorizationService {
     }
   }
 
+  /** Reads the id as the payload digest does, so "5.0" is approval 5 here too. */
   private BigDecimal heldTransferAmount(
       final Map<String, String> payloadValues, final Long userId) {
     try {
       return heldTransferAmountReader
-          .amountFor(Long.valueOf(payloadValues.get("approvalId").trim()), userId)
+          .amountFor(
+              new BigDecimal(payloadValues.get("approvalId").trim()).longValueExact(), userId)
           .orElse(null);
-    } catch (NumberFormatException e) {
+    } catch (ArithmeticException | NumberFormatException e) {
       return null;
     }
   }

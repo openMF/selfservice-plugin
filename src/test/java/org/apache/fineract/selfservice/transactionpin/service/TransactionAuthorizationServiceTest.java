@@ -184,12 +184,14 @@ class TransactionAuthorizationServiceTest {
 
     service.createChallenge(USER, SESSION, approve, Map.of("approvalId", "5"), Map.of(), IP);
     service.createChallenge(USER, SESSION, approve, Map.of("approvalId", "6"), Map.of(), IP);
+    service.createChallenge(USER, SESSION, approve, Map.of("approvalId", "5.0"), Map.of(), IP);
 
     final ArgumentCaptor<TransactionAuthorizationChallenge> saved =
         ArgumentCaptor.forClass(TransactionAuthorizationChallenge.class);
-    verify(challengeRepository, org.mockito.Mockito.times(2)).saveAndFlush(saved.capture());
+    verify(challengeRepository, org.mockito.Mockito.times(3)).saveAndFlush(saved.capture());
     assertEquals(BigDecimal.TEN, saved.getAllValues().get(0).getAmount());
     assertNull(saved.getAllValues().get(1).getAmount());
+    assertEquals(BigDecimal.TEN, saved.getAllValues().get(2).getAmount());
   }
 
   // Status --------------------------------------------------------------------------------------
