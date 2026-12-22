@@ -12,6 +12,8 @@ import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.Table;
 import jakarta.persistence.Version;
+import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import org.apache.fineract.infrastructure.core.domain.AbstractPersistableCustom;
 
@@ -68,6 +70,13 @@ public class TransactionPinCredential extends AbstractPersistableCustom<Long> {
    */
   @Column(name = "credential_version", nullable = false)
   private long credentialVersion;
+
+  /** Amount authorized with the PIN on {@link #dailyAmountDate}. */
+  @Column(name = "daily_amount", precision = 19, scale = 6, nullable = false)
+  private BigDecimal dailyAmount = BigDecimal.ZERO;
+
+  @Column(name = "daily_amount_date")
+  private LocalDate dailyAmountDate;
 
   @Version
   @Column(name = "version", nullable = false)
@@ -138,6 +147,17 @@ public class TransactionPinCredential extends AbstractPersistableCustom<Long> {
   public void registerSuccess() {
     failedAttempts = 0;
     lockedUntil = null;
+  }
+
+  /** Amount authorized on {@code day}; a total of another day no longer counts. */
+  public BigDecimal dailyAmountOn(final LocalDate day) {
+    return day.equals(dailyAmountDate) ? dailyAmount : BigDecimal.ZERO;
+  }
+
+  /** Adds an authorized amount to the total of {@code day}. The row must be locked. */
+  public void addDailyAmount(final BigDecimal amount, final LocalDate day) {
+    dailyAmount = dailyAmountOn(day).add(amount);
+    dailyAmountDate = day;
   }
 
   /** Replaces the hash (change, recovery or a transparent re-hash); the counter starts over. */

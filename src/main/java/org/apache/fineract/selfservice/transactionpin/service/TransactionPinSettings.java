@@ -27,6 +27,8 @@ import org.apache.fineract.selfservice.stepup.domain.StepUpAction;
  * @param historySize number of previous PINs that cannot be reused
  * @param additionalFactorThreshold amount from which an SMS/e-mail/authenticator grant is required
  *     on top of the PIN; {@code null} means never
+ * @param additionalFactorDailyThreshold total of a user's amounts in one tenant day from which that
+ *     grant is required too; {@code null} means never
  * @param postResetRestrictionHours after a recovery, hours during which every protected operation
  *     also needs the additional factor; 0 disables the restriction
  * @param requirePasswordReauthentication enrolling and changing the PIN also need the current
@@ -43,6 +45,7 @@ public record TransactionPinSettings(
     int grantTtlSeconds,
     int historySize,
     BigDecimal additionalFactorThreshold,
+    BigDecimal additionalFactorDailyThreshold,
     int postResetRestrictionHours,
     boolean requirePasswordReauthentication,
     int passwordMaxAttempts,
@@ -87,6 +90,7 @@ public record TransactionPinSettings(
         clamp(properties.get("grantTtlSeconds"), 60, 15, 300),
         clamp(properties.get("historySize"), 3, 0, 10),
         parseAmount(properties.get("additionalFactorThreshold")),
+        parseAmount(properties.get("additionalFactorDailyThreshold")),
         clamp(properties.get("postResetRestrictionHours"), 24, 0, 720),
         !"false".equalsIgnoreCase(trim(properties.get("requirePasswordReauthentication"))),
         clamp(properties.get("passwordMaxAttempts"), 5, 3, 10),
@@ -103,6 +107,20 @@ public record TransactionPinSettings(
     return additionalFactorThreshold != null
         && amount != null
         && amount.compareTo(additionalFactorThreshold) >= 0;
+  }
+
+  /** {@code true} when {@code amount} of {@code action} is added to the user's daily total. */
+  public boolean countsTowardsDailyTotal(final StepUpAction action, final BigDecimal amount) {
+    return additionalFactorDailyThreshold != null
+        && action.movesMoney()
+        && amount != null
+        && amount.signum() > 0;
+  }
+
+  /** {@code true} when the day's total, this operation included, requires the additional factor. */
+  public boolean dailyTotalNeedsAdditionalFactor(final BigDecimal total) {
+    return additionalFactorDailyThreshold != null
+        && total.compareTo(additionalFactorDailyThreshold) >= 0;
   }
 
   private static String trim(final String value) {

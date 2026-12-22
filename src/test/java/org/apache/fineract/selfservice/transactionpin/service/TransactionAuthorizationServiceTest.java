@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.apache.fineract.infrastructure.core.util.TransactionDateUtil;
+import org.apache.fineract.selfservice.account.service.HeldTransferAmountReader;
 import org.apache.fineract.selfservice.stepup.domain.StepUpAction;
 import org.apache.fineract.selfservice.stepup.exception.StepUpException;
 import org.apache.fineract.selfservice.stepup.service.StepUpChallengeService;
@@ -66,6 +67,7 @@ class TransactionAuthorizationServiceTest {
   @Mock private TransactionAuthorizationGrantRepository grantRepository;
   @Mock private TransactionPinService pinService;
   @Mock private StepUpChallengeService stepUpChallengeService;
+  @Mock private HeldTransferAmountReader heldTransferAmountReader;
   @Mock private TransactionDateUtil transactionDateUtil;
   @Mock private ApplicationEventPublisher eventPublisher;
 
@@ -93,7 +95,7 @@ class TransactionAuthorizationServiceTest {
     when(pinService.requiresPin(OP)).thenReturn(true);
     when(pinService.settings())
         .thenReturn(TransactionPinSettings.fromProperties(Map.of("enabled", "true")));
-    when(pinService.additionalFactorReason(any(), any())).thenReturn(Optional.empty());
+    when(pinService.additionalFactorReason(any(), any(), any())).thenReturn(Optional.empty());
     when(pinService.currentCredentialVersion(USER)).thenReturn(Optional.of(3L));
     when(challengeRepository.saveAndFlush(any(TransactionAuthorizationChallenge.class)))
         .thenAnswer(i -> i.getArgument(0));
@@ -105,6 +107,7 @@ class TransactionAuthorizationServiceTest {
             grantRepository,
             pinService,
             stepUpChallengeService,
+            heldTransferAmountReader,
             crypto,
             transactionDateUtil,
             eventPublisher);
@@ -171,6 +174,22 @@ class TransactionAuthorizationServiceTest {
     verify(challengeRepository).saveAndFlush(saved.capture());
     assertEquals("{\"amount\":\"100.00\",\"currency\":\"USD\"}", saved.getValue().getDetailsJson());
     assertEquals(hashOf("100"), saved.getValue().getPayloadHash());
+  }
+
+  @Test
+  void createChallenge_ofASecondSignature_carriesTheAmountOfTheHeldTransfer() {
+    final StepUpAction approve = StepUpAction.APPROVE_SECOND_SIGNATURE;
+    when(pinService.requiresPin(approve)).thenReturn(true);
+    when(heldTransferAmountReader.amountFor(5L, USER)).thenReturn(Optional.of(BigDecimal.TEN));
+
+    service.createChallenge(USER, SESSION, approve, Map.of("approvalId", "5"), Map.of(), IP);
+    service.createChallenge(USER, SESSION, approve, Map.of("approvalId", "6"), Map.of(), IP);
+
+    final ArgumentCaptor<TransactionAuthorizationChallenge> saved =
+        ArgumentCaptor.forClass(TransactionAuthorizationChallenge.class);
+    verify(challengeRepository, org.mockito.Mockito.times(2)).saveAndFlush(saved.capture());
+    assertEquals(BigDecimal.TEN, saved.getAllValues().get(0).getAmount());
+    assertNull(saved.getAllValues().get(1).getAmount());
   }
 
   // Status --------------------------------------------------------------------------------------
@@ -374,7 +393,7 @@ class TransactionAuthorizationServiceTest {
   void verify_aboveTheThreshold_isPendingAndIssuesNoGrant() {
     final TransactionAuthorizationChallenge challenge = open("9000");
     when(pinService.verify(any(), any(), any(), any())).thenReturn(accepted());
-    when(pinService.additionalFactorReason(eq(USER), any()))
+    when(pinService.additionalFactorReason(eq(USER), eq(OP), any()))
         .thenReturn(Optional.of("amount.threshold"));
 
     final TransactionAuthorizationResultData result =
@@ -443,6 +462,7 @@ class TransactionAuthorizationServiceTest {
     liveGrant(false);
     consumeSucceeds(true);
     consume("100");
+    verify(pinService).recordAuthorizedAmount(USER, OP, new BigDecimal("100"));
     verify(grantRepository)
         .consume(
             eq(StepUpCrypto.sha256Hex("tok")),
@@ -463,6 +483,7 @@ class TransactionAuthorizationServiceTest {
     final TransactionPinException e =
         assertThrows(TransactionPinException.class, () -> consume("101"));
     assertEquals("authorization.operation.mismatch", code(e));
+    verify(pinService, never()).recordAuthorizedAmount(any(), any(), any());
   }
 
   @Test
@@ -522,7 +543,7 @@ class TransactionAuthorizationServiceTest {
   @Test
   void consume_whenTheRealAmountNeedsAFactorTheGrantNeverGot_isRefusedAndNotConsumed() {
     liveGrant(false);
-    when(pinService.additionalFactorReason(eq(USER), any()))
+    when(pinService.additionalFactorReason(eq(USER), eq(OP), any()))
         .thenReturn(Optional.of("amount.threshold"));
     consumeSucceeds(true);
 
@@ -537,7 +558,7 @@ class TransactionAuthorizationServiceTest {
   @Test
   void consume_withTheFactorAlreadyVerified_succeeds() {
     liveGrant(true);
-    when(pinService.additionalFactorReason(eq(USER), any()))
+    when(pinService.additionalFactorReason(eq(USER), eq(OP), any()))
         .thenReturn(Optional.of("amount.threshold"));
     consumeSucceeds(true);
     consume("100");

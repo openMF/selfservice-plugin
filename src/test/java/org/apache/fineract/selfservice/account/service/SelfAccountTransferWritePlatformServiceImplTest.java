@@ -2039,6 +2039,9 @@ class SelfAccountTransferWritePlatformServiceImplTest {
         StepUpPayloadHasher.hash(StepUpAction.APPROVE_SECOND_SIGNATURE, Map.of("approvalId", "6"))
             .equals(hash.getValue().get()),
         "an OTP verified for another approval must not match");
+    verify(authorizationGuard)
+        .requireIfProtected(
+            eq(StepUpAction.APPROVE_SECOND_SIGNATURE), eq(httpRequest), any(), eq(BigDecimal.TEN));
     verify(transferApprovalRepository)
         .decide(
             eq(APPROVAL_ID),

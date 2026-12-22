@@ -407,9 +407,9 @@ class TransactionPinServiceTest {
     assertFalse(credential.isLocked(now));
     assertEquals(T0, credential.getResetAt());
     assertEquals(
-        Optional.of("recent.recovery"), service.additionalFactorReason(USER, BigDecimal.TEN));
+        Optional.of("recent.recovery"), service.additionalFactorReason(USER, StepUpAction.TPT_TRANSFER, BigDecimal.TEN));
     now = T0.plusHours(25);
-    assertTrue(service.additionalFactorReason(USER, BigDecimal.TEN).isEmpty());
+    assertTrue(service.additionalFactorReason(USER, StepUpAction.TPT_TRANSFER, BigDecimal.TEN).isEmpty());
   }
 
   @Test
@@ -428,8 +428,52 @@ class TransactionPinServiceTest {
     enrolled(PIN);
     assertEquals(
         Optional.of("amount.threshold"),
-        service.additionalFactorReason(USER, new BigDecimal("5000.00")));
-    assertTrue(service.additionalFactorReason(USER, new BigDecimal("4999.99")).isEmpty());
+        service.additionalFactorReason(USER, StepUpAction.TPT_TRANSFER, new BigDecimal("5000.00")));
+    assertTrue(service.additionalFactorReason(USER, StepUpAction.TPT_TRANSFER, new BigDecimal("4999.99")).isEmpty());
+  }
+
+  @Test
+  void additionalFactor_fromTheDailyTotal_includingThisOperation_untilTheDayEnds() {
+    when(settingsProvider.current()).thenReturn(pinSettings("additionalFactorDailyThreshold", "1000"));
+    enrolled(PIN);
+    assertTrue(reason(StepUpAction.TPT_TRANSFER, "600").isEmpty());
+    service.recordAuthorizedAmount(USER, StepUpAction.TPT_TRANSFER, new BigDecimal("600"));
+
+    assertTrue(reason(StepUpAction.SEND_REMITTANCE, "399.99").isEmpty());
+    assertEquals(
+        Optional.of("amount.daily.threshold"), reason(StepUpAction.SEND_REMITTANCE, "400"));
+    assertEquals(0, new BigDecimal("600").compareTo(service.status(USER).dailyAmountAuthorized()));
+
+    now = T0.toLocalDate().plusDays(1).atStartOfDay();
+    assertTrue(reason(StepUpAction.SEND_REMITTANCE, "400").isEmpty());
+    assertEquals(0, service.status(USER).dailyAmountAuthorized().signum());
+  }
+
+  @Test
+  void dailyTotal_ignoresBeneficiaryLimitsAndMissingAmounts() {
+    when(settingsProvider.current()).thenReturn(pinSettings("additionalFactorDailyThreshold", "1000"));
+    final TransactionPinCredential credential = enrolled(PIN);
+
+    service.recordAuthorizedAmount(USER, StepUpAction.ADD_BENEFICIARY, new BigDecimal("4000"));
+    service.recordAuthorizedAmount(USER, StepUpAction.TPT_TRANSFER, null);
+
+    assertEquals(0, credential.dailyAmountOn(T0.toLocalDate()).signum());
+    assertTrue(reason(StepUpAction.ADD_BENEFICIARY, "4000").isEmpty());
+  }
+
+  @Test
+  void dailyTotal_isNeitherKeptNorLocked_withoutADailyThreshold() {
+    enrolled(PIN);
+
+    service.recordAuthorizedAmount(USER, StepUpAction.TPT_TRANSFER, new BigDecimal("600"));
+
+    assertTrue(reason(StepUpAction.TPT_TRANSFER, "600").isEmpty());
+    verify(credentialRepository, never()).findByAppUserIdForUpdate(any());
+    assertNull(service.status(USER).dailyAmountAuthorized());
+  }
+
+  private Optional<String> reason(final StepUpAction action, final String amount) {
+    return service.additionalFactorReason(USER, action, new BigDecimal(amount));
   }
 
   @Test

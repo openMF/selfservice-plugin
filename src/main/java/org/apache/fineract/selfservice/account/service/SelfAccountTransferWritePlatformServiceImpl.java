@@ -648,7 +648,7 @@ public class SelfAccountTransferWritePlatformServiceImpl
             StepUpPayloadHasher.hash(
                 StepUpAction.APPROVE_SECOND_SIGNATURE,
                 Map.of("approvalId", String.valueOf(approval.getId()))),
-        null);
+        approval.getTransferAmount());
     decide(approval, SelfServiceTransferApproval.Status.APPROVED, approver);
     return new ClaimedApproval(approval.getId(), confirmedFee);
   }
