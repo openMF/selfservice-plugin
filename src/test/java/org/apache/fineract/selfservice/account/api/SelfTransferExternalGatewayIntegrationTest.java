@@ -465,7 +465,7 @@ class SelfTransferExternalGatewayIntegrationTest extends SelfServiceIntegrationT
 
     Map<String, Object> product = new HashMap<>();
     product.put("name", "Gateway-Product-" + suffix);
-    product.put("shortName", suffix.substring(0, 4));
+    product.put("shortName", nextProductShortName());
     product.put("description", "MX-503 zero-fee savings product");
     product.put("currencyCode", "USD");
     product.put("digitsAfterDecimal", "4");
