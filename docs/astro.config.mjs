@@ -54,6 +54,8 @@ export default defineConfig({
                 { label: 'Basic Settings', slug: 'user-guide/configuration/basic-settings' },
                 { label: 'Notifications (Email / SMS)', slug: 'user-guide/configuration/notifications' },
                 { label: 'Step-up OTP Authentication', slug: 'user-guide/configuration/stepup-otp' },
+                { label: 'Transaction PIN', slug: 'user-guide/configuration/transaction-pin' },
+                { label: 'Transaction PIN Threat Model', slug: 'user-guide/configuration/transaction-pin-threat-model' },
               ],
             },
             {
@@ -88,6 +90,7 @@ export default defineConfig({
             { label: 'Project Structure', slug: 'developer-guide/project-structure' },
             { label: 'Coding Standards & Patterns', slug: 'developer-guide/coding-standards' },
             { label: 'Adding New Endpoints', slug: 'developer-guide/adding-new-endpoints' },
+            { label: 'Transaction PIN for App Developers', slug: 'developer-guide/transaction-pin-integration' },
             { label: 'Testing (Unit + Integration + Testcontainers)', slug: 'developer-guide/testing' },
             { label: 'Database Migrations (Liquibase)', slug: 'developer-guide/database-migrations' },
             { label: 'Contributing', slug: 'developer-guide/contributing' },
