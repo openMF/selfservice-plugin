@@ -249,44 +249,54 @@ public class RemittanceExternalService {
     return executePostRequest(url, body, buildHeaders(props));
   }
 
+  // The segment after /transactions/ is the payout PIN, so it is left out of the logs
+  private static String maskPin(String url) {
+    return url.replaceAll("(?<=/transactions/)[^/]+", "{pin}");
+  }
+
   private String executeGetRequest(String url, HttpHeaders headers) {
+    String logUrl = maskPin(url);
     try {
       HttpEntity<Void> entity = new HttpEntity<>(headers);
-      log.info("Remittance GET: {}", url);
+      log.info("Remittance GET: {}", logUrl);
       ResponseEntity<String> response =
           restTemplate.exchange(URI.create(url), HttpMethod.GET, entity, String.class);
-      log.debug("Remittance GET response: {}", response.getBody());
       return response.getBody();
     } catch (Exception e) {
-      log.error("Error executing remittance GET to {}: {}", url, e.getMessage(), e);
+      // The exception message can hold the full URL, so only its type is logged
+      log.error("Error executing remittance GET to {}: {}", logUrl, e.getClass().getSimpleName());
       throw new RuntimeException("Failed to execute remittance GET: " + e.getMessage(), e);
     }
   }
 
   private String executePostRequest(String url, Object request, HttpHeaders headers) {
+    String logUrl = maskPin(url);
     try {
       HttpEntity<Object> entity = new HttpEntity<>(request, headers);
       // The payload holds the sender and recipient personal data, so it is not logged
-      log.info("Remittance POST: {}", url);
+      log.info("Remittance POST: {}", logUrl);
       ResponseEntity<String> response =
           restTemplate.postForEntity(URI.create(url), entity, String.class);
-      log.debug("Remittance POST response: {}", response.getBody());
       return response.getBody();
     } catch (Exception e) {
-      log.error("Error executing remittance POST to {}: {}", url, e.getMessage(), e);
+      // The exception message can hold the full URL, so only its type is logged
+      log.error("Error executing remittance POST to {}: {}", logUrl, e.getClass().getSimpleName());
       throw new RuntimeException("Failed to execute remittance POST: " + e.getMessage(), e);
     }
   }
 
   private String executeDeleteRequest(String url, Object request, HttpHeaders headers) {
+    String logUrl = maskPin(url);
     try {
       HttpEntity<Object> entity = new HttpEntity<>(request, headers);
-      log.info("Remittance DELETE: {}", url);
+      log.info("Remittance DELETE: {}", logUrl);
       ResponseEntity<String> response =
           restTemplate.exchange(URI.create(url), HttpMethod.DELETE, entity, String.class);
       return response.getBody();
     } catch (Exception e) {
-      log.error("Error executing remittance DELETE to {}: {}", url, e.getMessage(), e);
+      // The exception message can hold the full URL, so only its type is logged
+      log.error(
+          "Error executing remittance DELETE to {}: {}", logUrl, e.getClass().getSimpleName());
       throw new RuntimeException("Failed to execute remittance DELETE: " + e.getMessage(), e);
     }
   }
