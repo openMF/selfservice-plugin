@@ -1,0 +1,155 @@
+---
+title: Transaction PIN for App Developers
+description: How a mobile or web client enrols a transaction PIN, authorises operations with it and handles every answer
+---
+
+# Transaction PIN for App Developers
+
+This page shows what a client has to build. Configuration, the full endpoint tables and the error list
+are in [Transaction PIN](/user-guide/configuration/transaction-pin); the one-time codes it relies on are in
+[Step-up OTP Authentication](/user-guide/configuration/stepup-otp).
+
+Two headers carry the authorizations:
+
+| Header | Comes from | Used for |
+|---|---|---|
+| `X-Step-Up-Token` | A one-time code (SMS, e-mail or authenticator app) | Enrolling, changing and recovering the PIN; the additional factor of an operation |
+| `X-Transaction-Authorization` | A correct PIN | Executing the operation the user confirmed |
+
+Every request also carries the user's session in `Authorization`. A browser client on another origin needs
+both headers in the allowed headers of the Fineract CORS configuration.
+
+## 1. Ask what to show
+
+Call `GET /v1/self/transaction-pin/status` after login and again after any PIN error.
+
+| `status` | What the app does |
+|---|---|
+| `NOT_ENROLLED` | Offer enrolment; protected operations are refused until the user has a PIN |
+| `ACTIVE` | Ask for the PIN when the user confirms a protected operation |
+| `TEMPORARILY_LOCKED` | Show how long is left (`retryAfterSeconds`) and offer recovery |
+| `RESET_REQUIRED` | Send the user to recovery |
+| `DISABLED` | Tell the user to contact the institution; recovery is refused |
+
+When `enabled` is `false`, do not show the PIN at all. `protectedActions` lists the operations that need it.
+Read it instead of hard-coding the list: it is configured per tenant.
+
+## 2. Enrol
+
+1. Request a one-time code:
+
+   ```http
+   POST /v1/self/stepup/challenges
+   {"action": "MANAGE_TRANSACTION_PIN", "channel": "SMS", "payload": {}}
+   ```
+
+2. Verify it and keep the `stepUpToken`:
+
+   ```http
+   POST /v1/self/stepup/challenges/{challengeId}/verify
+   {"otp": "123456"}
+   ```
+
+3. Send the PIN with the account password:
+
+   ```http
+   POST /v1/self/transaction-pin/enroll
+   X-Step-Up-Token: <stepUpToken>
+   {"pin": "......", "confirmPin": "......", "password": "..."}
+   ```
+
+A weak PIN (`weak`), a typo in the confirmation (`confirmation.mismatch`) or a wrong password
+(`password.invalid`) does not use up the one-time code: let the user correct it and send the same
+`stepUpToken` again while it is valid.
+
+**Change** works the same way with `POST /change` and `{currentPin, newPin, confirmPin, password}`.
+
+**Recovery** uses the action `RESET_TRANSACTION_PIN` and `POST /reset/confirm` with `{newPin, confirmPin}`; it
+does not ask for the password or the old PIN. For some hours afterwards every protected operation also needs a
+one-time code (`additionalFactorRequiredUntil` in the status).
+
+## 3. Authorise and execute an operation
+
+The example is a transfer confirmation.
+
+**Create the challenge** with the values that will be executed:
+
+```http
+POST /v1/self/transaction-authorizations/challenges
+{
+  "operationType": "CONFIRM_TRANSFER",
+  "payload": {
+    "fromAccount": "12", "fromAccountType": 2,
+    "toAccount": "34", "toAccountType": 2,
+    "transferType": "SAME_BANK", "currencyCode": "USD", "transferAmount": 100.00
+  },
+  "details": {"amount": "100.00", "currency": "USD", "destinationLabel": "Savings ****0034"}
+}
+```
+
+**Verify the PIN:**
+
+```http
+POST /v1/self/transaction-authorizations/challenges/{challengeId}/verify
+{"pin": "......"}
+```
+
+The answer is one of two:
+
+- `AUTHORIZED` with an `authorizationToken`: execute the operation.
+- `PENDING_ADDITIONAL_FACTOR` with an `additionalFactorReason`: ask for a one-time code first.
+
+**Additional factor, only when asked for.** Create a step-up challenge whose `action` is the same operation and
+whose `payload` is the same payload, verify the code, and send the result:
+
+```http
+POST /v1/self/transaction-authorizations/challenges/{challengeId}/additional-factor
+X-Step-Up-Token: <stepUpToken>
+```
+
+The answer is then `AUTHORIZED` with the `authorizationToken`.
+
+**Execute** the real request:
+
+```http
+POST /v1/self/accounttransfers/confirm
+X-Transaction-Authorization: <authorizationToken>
+{ ...the same values as in the payload... }
+```
+
+The token works once, for this user, this session and these values. If the user edits anything, start again with
+a new challenge. Fields that are not bound, such as the description, are not part of the payload.
+
+## 4. Handle the errors
+
+Decide on the error code, never on the message text.
+
+| Code (last part) | HTTP | What the app does |
+|---|---|---|
+| `authorization.required` | 403 | The operation is protected: start the PIN flow |
+| `pin.not.enrolled` | 409 | Offer enrolment |
+| `pin.invalid` | 403 | Show `attemptsRemaining` and ask again on the same challenge |
+| `pin.locked` | 429 | Wait `retryAfterSeconds`; offer recovery. Do not retry automatically |
+| `pin.reset.required` | 409 | Go to recovery |
+| `pin.disabled` | 409 | Tell the user to contact the institution |
+| `authorization.expired` | 403 | Create a new challenge and ask for the PIN again |
+| `authorization.operation.mismatch` | 403 | The request differs from the challenge: a client bug or tampering |
+| `authorization.consumed` | 409 | The token was already used. Check whether the first request succeeded before offering a new one |
+| `authorization.additional.factor.required` | 403 | A one-time code became necessary since the PIN was verified: create a new challenge |
+| `pin.password.locked` | 429 | Wait `retryAfterSeconds` before enrolling or changing the PIN again |
+| `pin.misconfigured` | 503 | Not the user's fault: show a temporary error |
+
+**When a request times out**, the operation may have been executed. Look at the account's transactions before
+asking the user to authorise it again: a new challenge would allow a second transfer.
+
+## 5. Rules for the app
+
+- Never store the PIN, not even encrypted, and never write it, the password or a token to logs, analytics or
+  crash reports.
+- Keep tokens in memory only and drop them when the operation ends.
+- Use a masked numeric field, switch off autofill and suggestions, and block screenshots of the PIN screen where the
+  platform allows it.
+- Show the amount and the destination on the screen where the PIN is typed.
+- Check the length and the confirmation in the app for convenience, but expect the server to refuse a PIN too: it
+  knows the weak and the previously used ones.
+- If the app offers biometrics, use them to open the app, not to release a stored PIN.

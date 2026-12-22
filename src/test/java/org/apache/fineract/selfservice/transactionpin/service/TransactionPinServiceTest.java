@@ -421,6 +421,71 @@ class TransactionPinServiceTest {
     assertEquals("reused", code(e));
   }
 
+  // Staff ---------------------------------------------------------------------------------------
+
+  private String administer(final TransactionPinAdminCommand command) {
+    final var result = service.administer(USER, command, 1L);
+    return result.status() + (result.changed() ? "" : " unchanged");
+  }
+
+  @Test
+  void staff_requireReset_voidsGrants_andOnlyRecoveryMakesThePinUsableAgain() {
+    final TransactionPinCredential credential = enrolled(PIN);
+    final long version = credential.getCredentialVersion();
+
+    assertEquals("RESET_REQUIRED", administer(TransactionPinAdminCommand.REQUIRE_RESET));
+    assertEquals("RESET_REQUIRED unchanged", administer(TransactionPinAdminCommand.REQUIRE_RESET));
+
+    assertEquals(version + 1, credential.getCredentialVersion());
+    verify(grantRepository).revokeIssued(eq(USER), any(), any());
+    assertEquals(
+        "reset.required",
+        code(assertThrows(TransactionPinException.class, () -> service.requireUsable(USER))));
+    assertEquals("ACTIVE", service.recover(USER, "907314", "907314", IP, () -> {}).status());
+  }
+
+  @Test
+  void staff_disable_blocksRecovery_andEnableNeverBringsTheOldPinBack() {
+    enrolled(PIN);
+    assertEquals("DISABLED", administer(TransactionPinAdminCommand.DISABLE));
+    assertEquals(
+        "disabled",
+        code(
+            assertThrows(
+                TransactionPinException.class,
+                () -> service.recover(USER, "907314", "907314", IP, () -> {}))));
+    assertEquals(
+        "disabled",
+        code(
+            assertThrows(
+                TransactionPinException.class,
+                () -> administer(TransactionPinAdminCommand.REQUIRE_RESET))));
+
+    assertEquals("RESET_REQUIRED", administer(TransactionPinAdminCommand.ENABLE));
+    assertEquals(
+        "reset.required",
+        code(assertThrows(TransactionPinException.class, () -> service.requireUsable(USER))));
+  }
+
+  @Test
+  void staff_enable_doesNothingToAPinThatIsNotDisabled() {
+    final TransactionPinCredential credential = enrolled(PIN);
+    assertEquals("ACTIVE unchanged", administer(TransactionPinAdminCommand.ENABLE));
+    assertEquals(1L, credential.getCredentialVersion());
+    verify(eventPublisher, never()).publishEvent(any(Object.class));
+  }
+
+  @Test
+  void staff_cannotChangeAPinThatDoesNotExist() {
+    when(credentialRepository.findByAppUserIdForUpdate(USER)).thenReturn(Optional.empty());
+    assertEquals(
+        "not.enrolled",
+        code(
+            assertThrows(
+                TransactionPinException.class,
+                () -> administer(TransactionPinAdminCommand.DISABLE))));
+  }
+
   // Policy --------------------------------------------------------------------------------------
 
   @Test
@@ -447,6 +512,16 @@ class TransactionPinServiceTest {
     now = T0.toLocalDate().plusDays(1).atStartOfDay();
     assertTrue(reason(StepUpAction.SEND_REMITTANCE, "400").isEmpty());
     assertEquals(0, service.status(USER).dailyAmountAuthorized().signum());
+  }
+
+  @Test
+  void dailyTotal_locksThePinRow_evenWhenTheSingleAmountAlreadyNeedsTheFactor() {
+    when(settingsProvider.current()).thenReturn(pinSettings("additionalFactorDailyThreshold", "1000"));
+    enrolled(PIN);
+
+    assertEquals(Optional.of("amount.threshold"), reason(StepUpAction.TPT_TRANSFER, "5000"));
+
+    verify(credentialRepository).findByAppUserIdForUpdate(USER);
   }
 
   @Test

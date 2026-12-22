@@ -22,6 +22,8 @@ All endpoints live under `/v1/self/`. Full OpenAPI/Swagger documentation is avai
 | `/v1/self/shareaccounts` | Share Accounts | `GET`, `POST` |
 | `/v1/self/accounttransfers` | Fund Transfers (Own + TPT) | `GET`, `POST` |
 | `/v1/self/stepup` | Step-up (OTP) authentication for sensitive operations | `GET`, `POST` |
+| `/v1/self/transaction-pin` | Transaction PIN: status, enrolment, change and recovery | `GET`, `POST` |
+| `/v1/self/transaction-authorizations` | Authorising an operation with the PIN | `GET`, `POST` |
 | `/v1/self/activity` | Activity history of the logged-in user | `GET` |
 | `/v1/self/beneficiaries/tpt` | Third-Party Transfer Beneficiaries | `GET`, `POST`, `PUT`, `DELETE` |
 | `/v1/self/loanproducts` | Loan Products Catalog | `GET` |
@@ -37,6 +39,7 @@ All endpoints live under `/v1/self/`. Full OpenAPI/Swagger documentation is avai
 |---|---|---|
 | `/v1/selfservice/users` | User Administration | `GET`, `PUT`, `DELETE` |
 | `/v1/selfservice/users/{userId}/totp` | TOTP Reset (staff) | `DELETE` |
+| `/v1/selfservice/users/{userId}/transaction-pin` | Require a reset of, disable or enable a transaction PIN (staff) | `PUT` |
 
 ## Try It Out
 

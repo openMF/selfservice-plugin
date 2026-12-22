@@ -181,6 +181,18 @@ public class TransactionPinCredential extends AbstractPersistableCustom<Long> {
     registerSuccess();
   }
 
+  /** Staff action: the PIN stops working until the user recovers it, and its grants are void. */
+  public void markResetRequired() {
+    this.state = State.RESET_REQUIRED;
+    this.credentialVersion++;
+  }
+
+  /** Staff action: the PIN stops working and the user cannot recover it. */
+  public void markDisabled() {
+    this.state = State.DISABLED;
+    this.credentialVersion++;
+  }
+
   public Long getAppUserId() {
     return appUserId;
   }

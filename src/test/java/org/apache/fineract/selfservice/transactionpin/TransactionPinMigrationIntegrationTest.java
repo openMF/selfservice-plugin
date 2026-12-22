@@ -268,6 +268,24 @@ class TransactionPinMigrationIntegrationTest {
 
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
+  void retention_isSeededOnce_andAnOperatorsValueIsKept(boolean mariaDb) throws Exception {
+    try (GenericContainer<?> database = newDatabase(mariaDb)) {
+      final var dataSource = prepareDatabase(database, mariaDb);
+      final var jdbc = new JdbcTemplate(dataSource);
+      migrate(dataSource, "096-transaction-pin.xml");
+      migrate(dataSource, "103-transaction-authorization-retention.xml");
+      assertThat(property(jdbc, "retentionDays")).isEqualTo("30");
+
+      jdbc.update(
+          "UPDATE c_external_service_properties SET value = '90' WHERE name = 'retentionDays'");
+      migrate(dataSource, "103-transaction-authorization-retention.xml");
+
+      assertThat(property(jdbc, "retentionDays")).isEqualTo("90");
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
   void aUserCanHaveOnlyOnePin(boolean mariaDb) throws Exception {
     try (GenericContainer<?> database = newDatabase(mariaDb)) {
       final var dataSource = prepareDatabase(database, mariaDb);
