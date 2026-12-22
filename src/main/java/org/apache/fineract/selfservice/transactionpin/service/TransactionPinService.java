@@ -195,8 +195,11 @@ public class TransactionPinService {
   /**
    * Refuses to start a PIN challenge when the PIN cannot be used: not enrolled, locked, waiting for
    * a reset, disabled, or the server pepper is missing.
+   *
+   * <p>It runs inside the caller's transaction, which commits despite a refusal. Without the same
+   * {@code noRollbackFor} here that commit fails and the refusal reaches the client as a 500.
    */
-  @Transactional(readOnly = true)
+  @Transactional(readOnly = true, noRollbackFor = StepUpException.class)
   public void requireUsable(final Long userId) {
     final TransactionPinSettings settings = settings();
     if (!settings.enabled()) {
