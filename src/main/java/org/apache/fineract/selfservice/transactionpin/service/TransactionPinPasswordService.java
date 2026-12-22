@@ -8,6 +8,7 @@ package org.apache.fineract.selfservice.transactionpin.service;
 
 import java.time.LocalDateTime;
 import java.util.Optional;
+import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.fineract.infrastructure.core.util.TransactionDateUtil;
 import org.apache.fineract.selfservice.transactionpin.domain.TransactionPinPasswordAttempt;
@@ -35,6 +36,7 @@ import org.springframework.transaction.annotation.Transactional;
  * password. The check runs before the one-time verification grant is consumed, so a typo never burns
  * the user's SMS or e-mail code.
  */
+@Slf4j
 @Service
 public class TransactionPinPasswordService {
 
@@ -109,8 +111,9 @@ public class TransactionPinPasswordService {
   }
 
   /**
-   * The user's attempt row, locked. A first request that loses the race to insert it has its own
-   * transaction rolled back and carries on with the winner's row; any other failure is rethrown.
+   * The user's attempt row, locked. A failed insert (a first request that lost the race, whose own
+   * transaction was rolled back) is logged and recovered when the row exists; it is rethrown only
+   * when there is no row to carry on with.
    */
   private TransactionPinPasswordAttempt lockAttempt(final Long userId) {
     RuntimeException insertFailure = null;
@@ -124,7 +127,14 @@ public class TransactionPinPasswordService {
     if (attempt.isEmpty() && insertFailure != null) {
       throw insertFailure;
     }
-    return attempt.orElseThrow();
+    final TransactionPinPasswordAttempt row = attempt.orElseThrow();
+    if (insertFailure != null) {
+      log.warn(
+          "Carrying on with the existing password attempt row of user {} after a failed insert",
+          userId,
+          insertFailure);
+    }
+    return row;
   }
 
   /**
