@@ -49,6 +49,7 @@ Seeded by Liquibase (`096-transaction-pin.xml`):
 | `grantTtlSeconds` | `60` | Life of the single-use grant (15–300) |
 | `historySize` | `3` | Previous PINs that cannot be reused (0–10) |
 | `additionalFactorThreshold` | *(empty)* | Amount from which an SMS / e-mail / authenticator grant is also required |
+| `additionalFactorDailyThreshold` | *(empty)* | Total per user and day from which that grant is also required, the operation being authorized included |
 | `postResetRestrictionHours` | `24` | After a recovery, every protected operation also requires the additional factor (0 = off) |
 | `requirePasswordReauthentication` | `true` | Enrolling and changing the PIN also need the account password (`false` switches it off) |
 | `passwordMaxAttempts` | `5` | Wrong passwords in a row before that check locks (3–10) |
@@ -108,13 +109,30 @@ authorization binding. The status is one of `PENDING`, `AWAITING_ADDITIONAL_FACT
 challenge that is not yours (or unknown) answers `authorization.invalid`. The answer never contains the
 authorization token.
 
+**Daily total.** With `additionalFactorDailyThreshold` set, the amounts a user authorizes with the PIN
+add up per tenant day (transfers, including between own accounts, transfer confirmations, remittances
+and second signatures; not beneficiary limits). Once the total, with the operation being authorized,
+reaches the threshold, that operation and every later one that day also need the additional factor
+(`amount.daily.threshold`). Nothing is refused because of the total: it is not a spending limit.
+`GET /v1/self/transaction-pin/status` returns `additionalFactorDailyThreshold` and
+`dailyAmountAuthorized`. Know that:
+
+- amounts are added as plain numbers, whatever their currency, like `additionalFactorThreshold`;
+- only operations the PIN protects count, and counting starts when the threshold is set;
+- a held transfer counts for the initiator when confirmed and for the approver when approved;
+- an operation that fails after its authorization was committed (an approved transfer, a remittance)
+  still counts.
+
+**Second signature.** The challenge of `APPROVE_SECOND_SIGNATURE` only carries `approvalId`; the server
+looks up the amount of the held transfer, so both amount thresholds apply without a client change.
+
 There is deliberately **no endpoint that validates a PIN on its own**. Every answer carries
 `Cache-Control: no-store`.
 
 **Executing the operation:** send the token in `X-Transaction-Authorization`. The grant is consumed
 atomically (one request can use it), it is bound to the user, session, operation and parameters, and it
 dies when the PIN is changed or recovered. When the real amount reaches `additionalFactorThreshold`,
-or the PIN was recovered recently, a grant that did not go through the additional factor is refused
+the day's total reaches `additionalFactorDailyThreshold`, or the PIN was recovered recently, a grant that did not go through the additional factor is refused
 without being consumed. If a gateway or CORS policy lists allowed headers, add
 `X-Transaction-Authorization`.
 
@@ -128,7 +146,7 @@ without being consumed. If a gateway or CORS policy lists allowed headers, add
 
 `error.msg.selfservice.transaction.authorization.*`: `required` (403), `invalid` (403), `expired` (403),
 `consumed` (409, replay), `operation.mismatch` (403, tampering), `additional.factor.required` (403,
-`reason`: `amount.threshold` | `recent.recovery`), `not.required` (400).
+`reason`: `amount.threshold` | `amount.daily.threshold` | `recent.recovery`), `not.required` (400).
 
 ## 4. Security properties
 
@@ -170,9 +188,7 @@ without being consumed. If a gateway or CORS policy lists allowed headers, add
   collection request and moves no money out of the account, so it is not protected.
 - Password change and authenticator management stay on step-up only: a PIN is a weaker factor than
   the one-time code for removing or replacing the second factor.
-- The daily cumulative amount threshold is not implemented (only the per-operation threshold). For
-  `APPROVE_SECOND_SIGNATURE` the amount is not part of the payload, so only the post-recovery
-  restriction can require the additional factor there.
+- Amount thresholds per currency: both thresholds compare plain numbers.
 - Admin-initiated `RESET_REQUIRED` / `DISABLED` states are read but have no admin endpoint.
 - Old challenges and grants are not purged yet.
 

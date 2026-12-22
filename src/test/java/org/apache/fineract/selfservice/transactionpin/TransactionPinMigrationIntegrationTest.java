@@ -243,6 +243,31 @@ class TransactionPinMigrationIntegrationTest {
 
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
+  void dailyAmount_startsAtZeroForExistingPins_andTheThresholdIsSeededEmptyOnce(boolean mariaDb)
+      throws Exception {
+    try (GenericContainer<?> database = newDatabase(mariaDb)) {
+      final var dataSource = prepareDatabase(database, mariaDb);
+      final var jdbc = new JdbcTemplate(dataSource);
+      migrate(dataSource, "096-transaction-pin.xml");
+      jdbc.update(
+          "INSERT INTO m_selfservice_transaction_pin (appuser_id, pin_hash, status, enrolled_at)"
+              + " VALUES (7, 'hash', 'ACTIVE', '2026-12-21 10:00:00')");
+
+      migrate(dataSource, "102-transaction-pin-daily-amount.xml");
+      migrate(dataSource, "102-transaction-pin-daily-amount.xml");
+
+      assertThat(
+              jdbc.queryForObject(
+                  "SELECT COUNT(*) FROM m_selfservice_transaction_pin WHERE daily_amount = 0 AND"
+                      + " daily_amount_date IS NULL",
+                  Integer.class))
+          .isEqualTo(1);
+      assertThat(property(jdbc, "additionalFactorDailyThreshold")).isEmpty();
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
   void aUserCanHaveOnlyOnePin(boolean mariaDb) throws Exception {
     try (GenericContainer<?> database = newDatabase(mariaDb)) {
       final var dataSource = prepareDatabase(database, mariaDb);

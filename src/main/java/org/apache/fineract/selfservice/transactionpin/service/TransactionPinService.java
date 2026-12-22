@@ -131,13 +131,28 @@ public class TransactionPinService {
 
   /**
    * Why an additional (possession) factor is required on top of the PIN, or empty when it is not:
-   * {@code amount.threshold} (AC-11) or {@code recent.recovery} (post-recovery restriction).
+   * {@code amount.threshold} (AC-11), {@code amount.daily.threshold} (the day's total with this
+   * operation) or {@code recent.recovery} (post-recovery restriction).
+   *
+   * <p>When the daily total matters the PIN row is locked, so the total cannot change before the
+   * caller's transaction ends (see {@link #recordAuthorizedAmount}).
    */
-  @Transactional(readOnly = true)
-  public Optional<String> additionalFactorReason(final Long userId, final BigDecimal amount) {
+  @Transactional
+  public Optional<String> additionalFactorReason(
+      final Long userId, final StepUpAction action, final BigDecimal amount) {
     final TransactionPinSettings settings = settings();
     if (settings.amountNeedsAdditionalFactor(amount)) {
       return Optional.of("amount.threshold");
+    }
+    if (settings.countsTowardsDailyTotal(action, amount)) {
+      final BigDecimal authorizedToday =
+          credentialRepository
+              .findByAppUserIdForUpdate(userId)
+              .map(credential -> credential.dailyAmountOn(now().toLocalDate()))
+              .orElse(BigDecimal.ZERO);
+      if (settings.dailyTotalNeedsAdditionalFactor(authorizedToday.add(amount))) {
+        return Optional.of("amount.daily.threshold");
+      }
     }
     if (settings.postResetRestrictionHours() > 0) {
       final Optional<TransactionPinCredential> credential =
@@ -153,6 +168,25 @@ public class TransactionPinService {
       }
     }
     return Optional.empty();
+  }
+
+  /**
+   * Adds the real amount of an operation whose authorization was just consumed to the user's daily
+   * total. Runs in the caller's transaction: if the operation rolls back, so does the total.
+   */
+  @Transactional
+  public void recordAuthorizedAmount(
+      final Long userId, final StepUpAction action, final BigDecimal amount) {
+    if (!settings().countsTowardsDailyTotal(action, amount)) {
+      return;
+    }
+    credentialRepository
+        .findByAppUserIdForUpdate(userId)
+        .ifPresent(
+            credential -> {
+              credential.addDailyAmount(amount, now().toLocalDate());
+              credentialRepository.saveAndFlush(credential);
+            });
   }
 
   /**
@@ -228,6 +262,10 @@ public class TransactionPinService {
             ? settings.protectedActions().stream().map(Enum::name).sorted().toList()
             : List.of(),
         settings.additionalFactorThreshold(),
+        settings.additionalFactorDailyThreshold(),
+        settings.additionalFactorDailyThreshold() == null
+            ? null
+            : credential.map(c -> c.dailyAmountOn(now.toLocalDate())).orElse(BigDecimal.ZERO),
         restrictedUntil,
         settings.challengeTtlSeconds(),
         settings.grantTtlSeconds(),
