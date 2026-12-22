@@ -16,6 +16,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Supplier;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
@@ -40,8 +41,10 @@ import org.apache.fineract.selfservice.account.domain.SelfServiceTransferFee;
 import org.apache.fineract.selfservice.account.domain.SelfServiceTransferFeeRepository;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Fee-collection logic extracted from {@code SelfAccountTransferWritePlatformServiceImpl} and
@@ -89,6 +92,7 @@ public class SelfServiceFeeCollectionServiceImpl implements SelfServiceFeeCollec
   private final LoanAssembler loanAssembler;
   private final FromJsonHelper fromApiJsonHelper;
   private final JdbcTemplate jdbcTemplate;
+  private final PlatformTransactionManager transactionManager;
   private final Gson gson = new Gson();
 
   // ===================================================================
@@ -559,22 +563,53 @@ public class SelfServiceFeeCollectionServiceImpl implements SelfServiceFeeCollec
         .build();
   }
 
+  // A skipped fee has no debit to commit with the audit. Isolate the write so its rollback
+  // cannot turn SKIPPED into a collection failure with the client's quoted fee.
+  private void persistSkippedAudit(Supplier<SelfServiceTransferAudit> audit) {
+    TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+    transaction.setPropagationBehavior(Propagation.REQUIRES_NEW.value());
+    for (int attempt = 1; attempt <= 2; attempt++) {
+      Boolean saved =
+          transaction.execute(
+              status -> {
+                try {
+                  transferAuditRepository.saveAndFlush(audit.get());
+                  return true;
+                } catch (RuntimeException failure) {
+                  status.setRollbackOnly();
+                  log.error("FEE_COLLECT: Skipped-fee audit attempt failed", failure);
+                  return false;
+                }
+              });
+      if (Boolean.TRUE.equals(saved)) {
+        return;
+      }
+      // Retry only after a confirmed rollback, never after an ambiguous commit failure.
+
+    }
+  }
+
   private void persistAudit(
       FeeCollectionRequest req, BigDecimal fee, FeeCollectionResult.Status feeStatus) {
     try {
       // MX-531: DATE(processing_date) must match the tenant's wall clock.
-      SelfServiceTransferAudit audit =
-          SelfServiceTransferAudit.forProcessedTransfer(
-              req.getClientId(),
-              req.getTransferType(),
-              req.getCurrencyCode(),
-              req.getTransferAmount(),
-              fee,
-              DateUtils.getLocalDateTimeOfTenant()
-                  .atZone(ZoneId.systemDefault())
-                  .toOffsetDateTime(),
-              feeStatus == FeeCollectionResult.Status.FAILED);
-      transferAuditRepository.saveAndFlush(audit);
+      var processingDate =
+          DateUtils.getLocalDateTimeOfTenant().atZone(ZoneId.systemDefault()).toOffsetDateTime();
+      Supplier<SelfServiceTransferAudit> audit =
+          () ->
+              SelfServiceTransferAudit.forProcessedTransfer(
+                  req.getClientId(),
+                  req.getTransferType(),
+                  req.getCurrencyCode(),
+                  req.getTransferAmount(),
+                  fee,
+                  processingDate,
+                  feeStatus == FeeCollectionResult.Status.FAILED);
+      if (fee.signum() == 0 && "SINPE_MOVIL".equalsIgnoreCase(req.getTransferType())) {
+        persistSkippedAudit(audit);
+      } else {
+        transferAuditRepository.saveAndFlush(audit.get());
+      }
     } catch (Exception e) {
       log.error("FEE_COLLECT: Failed to persist audit (non-fatal)", e);
     }

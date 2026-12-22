@@ -103,6 +103,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
@@ -686,10 +688,11 @@ class SelfAccountTransferWritePlatformServiceImplTest {
     verify(sinpeExternalApiClient).transferToPhone(any());
   }
 
-  @Test
-  void rejectedSinpeTransferDoesNotContributeToDailyTotal() throws Exception {
+  @ParameterizedTest
+  @ValueSource(strings = {"{\"successful\": false}", "{\"stateCode\":128}", "{\"state\":\"128\"}"})
+  void rejectedSinpeTransferDoesNotContributeToDailyTotal(String response) throws Exception {
     ownSourceWithValidOtp();
-    when(sinpeExternalApiClient.transferToPhone(any())).thenReturn("{\"successful\":false}");
+    when(sinpeExternalApiClient.transferToPhone(any())).thenReturn(response);
 
     assertThrows(
         IllegalArgumentException.class,

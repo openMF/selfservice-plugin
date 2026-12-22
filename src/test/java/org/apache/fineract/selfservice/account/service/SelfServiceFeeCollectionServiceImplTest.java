@@ -59,6 +59,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowCallbackHandler;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionStatus;
 
 @ExtendWith(MockitoExtension.class)
 class SelfServiceFeeCollectionServiceImplTest {
@@ -79,6 +81,8 @@ class SelfServiceFeeCollectionServiceImplTest {
   @Mock private SavingsAccount savingsAccount;
   @Mock private Client client;
   @Mock private JdbcTemplate jdbcTemplate;
+  @Mock private PlatformTransactionManager transactionManager;
+  @Mock private TransactionStatus transactionStatus;
 
   private SelfServiceFeeCollectionServiceImpl service;
 
@@ -95,7 +99,8 @@ class SelfServiceFeeCollectionServiceImplTest {
             savingsAccountAssembler,
             null, // loanAssembler
             new FromJsonHelper(),
-            jdbcTemplate);
+            jdbcTemplate,
+            transactionManager);
     ThreadLocalContextUtil.setTenant(
         new FineractPlatformTenant(1L, "default", "Default", TENANT_TIMEZONE, null));
   }
@@ -216,6 +221,34 @@ class SelfServiceFeeCollectionServiceImplTest {
     verify(transferAuditRepository).saveAndFlush(audit.capture());
     assertEquals("COMPLETED_FEE_FAILED", audit.getValue().getStatus());
     assertEquals(BigDecimal.ZERO, audit.getValue().getFeeAmount());
+    verifyNoInteractions(accountTransfersWritePlatformService);
+  }
+
+  @Test
+  void skippedAuditRetriesWithZeroFeeAfterRollback() {
+    when(externalServicePropertiesRepository.getProperties("SELF_SERVICE_FEE_CONFIG"))
+        .thenReturn(Map.of("transfer_fee_enabled", "false"));
+    when(transactionManager.getTransaction(any())).thenReturn(transactionStatus);
+    when(transferAuditRepository.saveAndFlush(any()))
+        .thenThrow(new DataAccessResourceFailureException("write failed"))
+        .thenAnswer(invocation -> invocation.getArgument(0));
+
+    var result =
+        service.collectFee(
+            FeeCollectionRequest.builder()
+                .transferType("SINPE_MOVIL")
+                .clientId(CLIENT_ID)
+                .currencyCode("CRC")
+                .clientFeeAmount(BigDecimal.TEN)
+                .transferAmount(new BigDecimal("20000"))
+                .build());
+
+    assertEquals(FeeCollectionResult.Status.SKIPPED, result.getStatus());
+    verify(transactionStatus).setRollbackOnly();
+    var audit = ArgumentCaptor.forClass(SelfServiceTransferAudit.class);
+    verify(transferAuditRepository, times(2)).saveAndFlush(audit.capture());
+    assertEquals(BigDecimal.ZERO, audit.getValue().getFeeAmount());
+    assertEquals("COMPLETED_FEE_FAILED", audit.getValue().getStatus());
     verifyNoInteractions(accountTransfersWritePlatformService);
   }
 

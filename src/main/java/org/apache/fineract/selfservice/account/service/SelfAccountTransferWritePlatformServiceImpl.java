@@ -1649,16 +1649,21 @@ public class SelfAccountTransferWritePlatformServiceImpl
       throw new IllegalArgumentException("The external SINPE gateway rejected the transaction.");
     }
 
-    log.info("CONFIRM SINPE_MOVIL: Successfully processed by the external service.");
-
-    BigDecimal collectedFee = executeFeeTransaction(request, sourceSavingsAccount, confirmedFee);
-
     Map<String, Object> externalData =
         readAcceptedGatewayResponse("SINPE_MOVIL", sinpeServiceResponse);
-
     Map<String, Object> homologatedData =
-        homologateResponseData(externalData, request.getTransferAmount(), "CRC");
+        normalizeSinpeResponse(externalData, request.getTransferAmount());
+    if (Integer.valueOf(128).equals(homologatedData.get("stateCode"))
+        || (externalData != null
+            && "false".equalsIgnoreCase(String.valueOf(externalData.get("successful"))))) {
+      throw new IllegalArgumentException("The external SINPE gateway rejected the transaction.");
+    }
 
+    log.info(
+        "CONFIRM SINPE_MOVIL: Gateway accepted operationId={}, sinpeRefNumber={}",
+        homologatedData.get("operationId"),
+        homologatedData.get("sinpeRefNumber"));
+    BigDecimal collectedFee = executeFeeTransaction(request, sourceSavingsAccount, confirmedFee);
     homologatedData.put("commissionAmount", collectedFee);
 
     Map<String, Object> response = new HashMap<>();
@@ -2885,6 +2890,18 @@ public class SelfAccountTransferWritePlatformServiceImpl
     }
   }
 
+  private Map<String, Object> normalizeSinpeResponse(
+      Map<String, Object> rawData, BigDecimal requestedAmount) {
+    Map<String, Object> data = rawData == null ? new HashMap<>() : new HashMap<>(rawData);
+    Object debit =
+        data.get("debitedAmount") != null ? data.get("debitedAmount") : data.get("amount");
+    data.put("debitedAmount", responseDecimal(debit, requestedAmount));
+    // The locally collected commission replaces the gateway value.
+    data.remove("commissionAmount");
+    data.put("exchangeRate", responseDecimal(data.get("exchangeRate"), BigDecimal.ONE));
+    return homologateResponseData(data, requestedAmount, "CRC");
+  }
+
   private static BigDecimal responseDecimal(Object value, BigDecimal fallback) {
     try {
       return value == null ? fallback : new BigDecimal(value.toString());
@@ -2924,21 +2941,28 @@ public class SelfAccountTransferWritePlatformServiceImpl
 
     Object rawDebited =
         data.get("debitedAmount") != null ? data.get("debitedAmount") : data.get("amount");
-    BigDecimal debitedAmount = responseDecimal(rawDebited, fallbackAmount);
+    BigDecimal debitedAmount =
+        rawDebited != null ? new BigDecimal(rawDebited.toString()) : fallbackAmount;
 
     String debitCurrencyCode =
         data.get("debitCurrencyCode") != null
             ? data.get("debitCurrencyCode").toString()
             : (data.get("currency") != null ? data.get("currency").toString() : fallbackCurrency);
 
-    BigDecimal commissionAmount = responseDecimal(data.get("commissionAmount"), BigDecimal.ZERO);
+    BigDecimal commissionAmount =
+        data.get("commissionAmount") != null
+            ? new BigDecimal(data.get("commissionAmount").toString())
+            : BigDecimal.ZERO;
 
     String commissionCurrency =
         data.get("commissionCurrency") != null
             ? data.get("commissionCurrency").toString()
             : (debitCurrencyCode != null ? debitCurrencyCode : "");
 
-    BigDecimal exchangeRate = responseDecimal(data.get("exchangeRate"), BigDecimal.ONE);
+    BigDecimal exchangeRate =
+        data.get("exchangeRate") != null
+            ? new BigDecimal(data.get("exchangeRate").toString())
+            : BigDecimal.ONE;
 
     String registrationDate =
         data.get("registrationDate") != null ? data.get("registrationDate").toString() : "";
