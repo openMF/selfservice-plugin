@@ -12,6 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -34,8 +35,10 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.authentication.AuthenticationProvider;
 import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.authentication.InternalAuthenticationServiceException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 
@@ -64,7 +67,7 @@ class TransactionPinPasswordServiceTest {
     when(user.getId()).thenReturn(USER);
     when(user.getUsername()).thenReturn("ana");
     when(transactionDateUtil.getCurrentTenantLocalDateTime()).thenReturn(T0);
-    when(pinService.settings()).thenReturn(TransactionPinSettings.defaults());
+    when(pinService.requireEnabledAndConfigured()).thenReturn(TransactionPinSettings.defaults());
     attempt = TransactionPinPasswordAttempt.forUser(USER);
     when(repository.findByAppUserIdForUpdate(USER)).thenReturn(java.util.Optional.of(attempt));
     service =
@@ -75,6 +78,7 @@ class TransactionPinPasswordServiceTest {
   private void passwordIsCorrect() {
     final Authentication ok = org.mockito.Mockito.mock(Authentication.class);
     when(ok.isAuthenticated()).thenReturn(true);
+    when(ok.getPrincipal()).thenReturn(user);
     when(provider.authenticate(any())).thenReturn(ok);
   }
 
@@ -88,7 +92,7 @@ class TransactionPinPasswordServiceTest {
 
   @Test
   void switchedOff_asksForNothing() {
-    when(pinService.settings())
+    when(pinService.requireEnabledAndConfigured())
         .thenReturn(
             TransactionPinSettings.fromProperties(Map.of("requirePasswordReauthentication", "false")));
 
@@ -179,6 +183,87 @@ class TransactionPinPasswordServiceTest {
 
     assertEquals(0, attempt.getFailedAttempts());
     assertEquals(null, attempt.getLockedUntil());
+  }
+
+  @Test
+  void aPinThatCannotBeManaged_isRefusedBeforeThePasswordIsTouched() {
+    when(pinService.requireEnabledAndConfigured())
+        .thenThrow(TransactionPinException.featureDisabled());
+
+    assertThrows(
+        TransactionPinException.class, () -> service.requireIfEnabled(user, "s3cret", IP));
+
+    verifyNoInteractions(provider, repository, initializer);
+  }
+
+  @Test
+  void aFailingUserLookup_isNotCountedAsAWrongPassword() {
+    when(provider.authenticate(any()))
+        .thenThrow(new InternalAuthenticationServiceException("lookup failed"));
+
+    assertThrows(
+        InternalAuthenticationServiceException.class,
+        () -> service.requireIfEnabled(user, "s3cret", IP));
+
+    assertEquals(0, attempt.getFailedAttempts());
+    verify(repository, never()).saveAndFlush(any());
+  }
+
+  @Test
+  void aPasswordThatVerifiesAnotherAccount_isRefused() {
+    final AppSelfServiceUser other = org.mockito.Mockito.mock(AppSelfServiceUser.class);
+    when(other.getId()).thenReturn(8L);
+    final Authentication ok = org.mockito.Mockito.mock(Authentication.class);
+    when(ok.isAuthenticated()).thenReturn(true);
+    when(ok.getPrincipal()).thenReturn(other);
+    when(provider.authenticate(any())).thenReturn(ok);
+
+    final TransactionPinException ex =
+        assertThrows(
+            TransactionPinException.class, () -> service.requireIfEnabled(user, "s3cret", IP));
+
+    assertEquals("password.invalid", code(ex));
+  }
+
+  @Test
+  void aLockThatRanOutWhileWaitingForTheRow_isReleased() {
+    attempt.registerFailure(T0.minusSeconds(899), 1, 900);
+    when(repository.findByAppUserIdForUpdate(USER))
+        .thenAnswer(
+            call -> {
+              when(transactionDateUtil.getCurrentTenantLocalDateTime())
+                  .thenReturn(T0.plusSeconds(2));
+              return java.util.Optional.of(attempt);
+            });
+    passwordIsCorrect();
+
+    service.requireIfEnabled(user, "s3cret", IP);
+
+    assertEquals(0, attempt.getFailedAttempts());
+  }
+
+  @Test
+  void losingTheRaceToCreateTheRow_carriesOnWithTheWinners() {
+    doThrow(new DataIntegrityViolationException("duplicate")).when(initializer).ensureRow(USER);
+    passwordIsCorrect();
+
+    service.requireIfEnabled(user, "s3cret", IP);
+
+    verify(repository).saveAndFlush(attempt);
+  }
+
+  @Test
+  void anInsertFailureThatLeftNoRow_isRethrown() {
+    final DataIntegrityViolationException failure = new DataIntegrityViolationException("no user");
+    doThrow(failure).when(initializer).ensureRow(USER);
+    when(repository.findByAppUserIdForUpdate(USER)).thenReturn(java.util.Optional.empty());
+
+    assertEquals(
+        failure,
+        assertThrows(
+            DataIntegrityViolationException.class,
+            () -> service.requireIfEnabled(user, "s3cret", IP)));
+    verifyNoInteractions(provider);
   }
 
   private void assertEvent(final TransactionPinEvent.Type type, final String reason) {

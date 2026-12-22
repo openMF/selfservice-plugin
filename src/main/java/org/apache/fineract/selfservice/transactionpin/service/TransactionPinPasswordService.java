@@ -7,6 +7,7 @@
 package org.apache.fineract.selfservice.transactionpin.service;
 
 import java.time.LocalDateTime;
+import java.util.Optional;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.fineract.infrastructure.core.util.TransactionDateUtil;
 import org.apache.fineract.selfservice.transactionpin.domain.TransactionPinPasswordAttempt;
@@ -16,9 +17,11 @@ import org.apache.fineract.selfservice.transactionpin.exception.TransactionPinEx
 import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUser;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.dao.DataAccessException;
 import org.springframework.security.authentication.AuthenticationProvider;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.AuthenticationException;
+import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -67,7 +70,8 @@ public class TransactionPinPasswordService {
   @Transactional(noRollbackFor = TransactionPinException.class)
   public void requireIfEnabled(
       final AppSelfServiceUser user, final String password, final String ipAddress) {
-    final TransactionPinSettings settings = pinService.settings();
+    // A PIN that cannot be managed is refused before any password is read or counted.
+    final TransactionPinSettings settings = pinService.requireEnabledAndConfigured();
     if (!settings.requirePasswordReauthentication()) {
       return;
     }
@@ -75,10 +79,9 @@ public class TransactionPinPasswordService {
       throw TransactionPinException.passwordRequired();
     }
     final Long userId = user.getId();
+    final TransactionPinPasswordAttempt attempt = lockAttempt(userId);
+    // Read after the row lock: a request that waited for it must not judge a lock by an older time.
     final LocalDateTime now = transactionDateUtil.getCurrentTenantLocalDateTime();
-    initializer.ensureRow(userId);
-    final TransactionPinPasswordAttempt attempt =
-        attemptRepository.findByAppUserIdForUpdate(userId).orElseThrow();
     attempt.releaseExpiredLock(now);
     if (attempt.isLocked(now)) {
       throw TransactionPinException.passwordLocked(secondsUntil(now, attempt.getLockedUntil()));
@@ -105,12 +108,38 @@ public class TransactionPinPasswordService {
     throw TransactionPinException.passwordInvalid();
   }
 
+  /**
+   * The user's attempt row, locked. A first request that loses the race to insert it has its own
+   * transaction rolled back and carries on with the winner's row; any other failure is rethrown.
+   */
+  private TransactionPinPasswordAttempt lockAttempt(final Long userId) {
+    RuntimeException insertFailure = null;
+    try {
+      initializer.ensureRow(userId);
+    } catch (DataAccessException e) {
+      insertFailure = e;
+    }
+    final Optional<TransactionPinPasswordAttempt> attempt =
+        attemptRepository.findByAppUserIdForUpdate(userId);
+    if (attempt.isEmpty() && insertFailure != null) {
+      throw insertFailure;
+    }
+    return attempt.orElseThrow();
+  }
+
+  /**
+   * Only bad credentials are a wrong password. A failing user lookup or an unusable account is not
+   * counted and propagates, as it does at login. The verified account must be this user's.
+   */
   private boolean matches(final AppSelfServiceUser user, final String password) {
     try {
-      return authenticationProvider
-          .authenticate(new UsernamePasswordAuthenticationToken(user.getUsername(), password))
-          .isAuthenticated();
-    } catch (AuthenticationException e) {
+      final Authentication result =
+          authenticationProvider.authenticate(
+              new UsernamePasswordAuthenticationToken(user.getUsername(), password));
+      return result.isAuthenticated()
+          && result.getPrincipal() instanceof AppSelfServiceUser verified
+          && user.getId().equals(verified.getId());
+    } catch (BadCredentialsException e) {
       return false;
     }
   }

@@ -9,7 +9,6 @@ package org.apache.fineract.selfservice.transactionpin.service;
 import lombok.RequiredArgsConstructor;
 import org.apache.fineract.selfservice.transactionpin.domain.TransactionPinPasswordAttempt;
 import org.apache.fineract.selfservice.transactionpin.domain.TransactionPinPasswordAttemptRepository;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -17,7 +16,8 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * Creates the per-user attempt row in its own transaction. Two first requests of one user can race
  * on the unique key; on PostgreSQL that aborts the surrounding transaction, so the insert must not
- * share it. Whoever loses simply finds the row the winner created.
+ * share it. The loser's failure is thrown out of this transaction, so that it rolls back cleanly; the
+ * caller then finds the row the winner created.
  */
 @Component
 @RequiredArgsConstructor
@@ -30,10 +30,6 @@ public class TransactionPinPasswordAttemptInitializer {
     if (repository.findByAppUserId(userId).isPresent()) {
       return;
     }
-    try {
-      repository.saveAndFlush(TransactionPinPasswordAttempt.forUser(userId));
-    } catch (DataIntegrityViolationException e) {
-      // Another request created it first.
-    }
+    repository.saveAndFlush(TransactionPinPasswordAttempt.forUser(userId));
   }
 }
