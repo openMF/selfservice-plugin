@@ -216,6 +216,33 @@ class TransactionPinMigrationIntegrationTest {
 
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
+  void passwordAttempts_areOneRowPerUser_startAtZero_andTheMigrationIsRepeatable(boolean mariaDb)
+      throws Exception {
+    try (GenericContainer<?> database = newDatabase(mariaDb)) {
+      final var dataSource = prepareDatabase(database, mariaDb);
+      final var jdbc = new JdbcTemplate(dataSource);
+      migrate(dataSource, "101-transaction-pin-password-attempt.xml");
+      migrate(dataSource, "101-transaction-pin-password-attempt.xml");
+
+      jdbc.update("INSERT INTO m_selfservice_transaction_pin_password_attempt (appuser_id) VALUES (7)");
+
+      assertThat(
+              jdbc.queryForObject(
+                  "SELECT failed_attempts + version FROM"
+                      + " m_selfservice_transaction_pin_password_attempt WHERE appuser_id = 7",
+                  Integer.class))
+          .isZero();
+      assertThatThrownBy(
+              () ->
+                  jdbc.update(
+                      "INSERT INTO m_selfservice_transaction_pin_password_attempt (appuser_id)"
+                          + " VALUES (7)"))
+          .isInstanceOf(DataAccessException.class);
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
   void aUserCanHaveOnlyOnePin(boolean mariaDb) throws Exception {
     try (GenericContainer<?> database = newDatabase(mariaDb)) {
       final var dataSource = prepareDatabase(database, mariaDb);

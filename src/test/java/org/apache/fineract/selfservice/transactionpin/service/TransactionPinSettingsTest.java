@@ -96,4 +96,25 @@ class TransactionPinSettingsTest {
         TransactionPinSettings.fromProperties(Map.of("additionalFactorThreshold", "-1"))
             .additionalFactorThreshold());
   }
+
+  @Test
+  void passwordReauthentication_isOnByDefault_andCanBeSwitchedOffAndTuned() {
+    final TransactionPinSettings defaults = TransactionPinSettings.defaults();
+    assertTrue(defaults.requirePasswordReauthentication());
+    assertEquals(5, defaults.passwordMaxAttempts());
+    assertEquals(900, defaults.passwordLockoutSeconds());
+
+    assertFalse(
+        TransactionPinSettings.fromProperties(Map.of("requirePasswordReauthentication", " False "))
+            .requirePasswordReauthentication());
+    // Anything that is not an explicit "false" keeps the check on.
+    assertTrue(
+        TransactionPinSettings.fromProperties(Map.of("requirePasswordReauthentication", "nope"))
+            .requirePasswordReauthentication());
+    final TransactionPinSettings clamped =
+        TransactionPinSettings.fromProperties(
+            Map.of("passwordMaxAttempts", "1", "passwordLockoutSeconds", "5"));
+    assertEquals(3, clamped.passwordMaxAttempts());
+    assertEquals(60, clamped.passwordLockoutSeconds());
+  }
 }

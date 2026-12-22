@@ -1,0 +1,130 @@
+/**
+ * Copyright since 2026 Mifos Initiative
+ *
+ * <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
+ * of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
+ */
+package org.apache.fineract.selfservice.transactionpin.service;
+
+import java.time.LocalDateTime;
+import org.apache.commons.lang3.StringUtils;
+import org.apache.fineract.infrastructure.core.util.TransactionDateUtil;
+import org.apache.fineract.selfservice.transactionpin.domain.TransactionPinPasswordAttempt;
+import org.apache.fineract.selfservice.transactionpin.domain.TransactionPinPasswordAttemptRepository;
+import org.apache.fineract.selfservice.transactionpin.event.TransactionPinEvent;
+import org.apache.fineract.selfservice.transactionpin.exception.TransactionPinException;
+import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUser;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.security.authentication.AuthenticationProvider;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.AuthenticationException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * Asks for the account password again before the transaction PIN is set up or changed, so a stolen
+ * session (even with a verification code) cannot plant a PIN of its own.
+ *
+ * <p>The password is checked by the same provider as the login, so the hashing and the account rules
+ * are the same. It is never kept, logged or put in an event. Wrong passwords are counted per user in
+ * the database under a row lock and lock the check for a while, so this cannot be used to guess the
+ * password. The check runs before the one-time verification grant is consumed, so a typo never burns
+ * the user's SMS or e-mail code.
+ */
+@Service
+public class TransactionPinPasswordService {
+
+  private final TransactionPinService pinService;
+  private final AuthenticationProvider authenticationProvider;
+  private final TransactionPinPasswordAttemptRepository attemptRepository;
+  private final TransactionPinPasswordAttemptInitializer initializer;
+  private final TransactionDateUtil transactionDateUtil;
+  private final ApplicationEventPublisher eventPublisher;
+
+  public TransactionPinPasswordService(
+      final TransactionPinService pinService,
+      @Qualifier("selfServiceAuthenticationProvider")
+          final AuthenticationProvider authenticationProvider,
+      final TransactionPinPasswordAttemptRepository attemptRepository,
+      final TransactionPinPasswordAttemptInitializer initializer,
+      final TransactionDateUtil transactionDateUtil,
+      final ApplicationEventPublisher eventPublisher) {
+    this.pinService = pinService;
+    this.authenticationProvider = authenticationProvider;
+    this.attemptRepository = attemptRepository;
+    this.initializer = initializer;
+    this.transactionDateUtil = transactionDateUtil;
+    this.eventPublisher = eventPublisher;
+  }
+
+  /**
+   * Requires the account password when the tenant asks for it (on unless switched off).
+   *
+   * @throws TransactionPinException {@code password.required} (400), {@code password.invalid} (403)
+   *     or {@code password.locked} (429)
+   */
+  @Transactional(noRollbackFor = TransactionPinException.class)
+  public void requireIfEnabled(
+      final AppSelfServiceUser user, final String password, final String ipAddress) {
+    final TransactionPinSettings settings = pinService.settings();
+    if (!settings.requirePasswordReauthentication()) {
+      return;
+    }
+    if (StringUtils.isEmpty(password)) {
+      throw TransactionPinException.passwordRequired();
+    }
+    final Long userId = user.getId();
+    final LocalDateTime now = transactionDateUtil.getCurrentTenantLocalDateTime();
+    initializer.ensureRow(userId);
+    final TransactionPinPasswordAttempt attempt =
+        attemptRepository.findByAppUserIdForUpdate(userId).orElseThrow();
+    attempt.releaseExpiredLock(now);
+    if (attempt.isLocked(now)) {
+      throw TransactionPinException.passwordLocked(secondsUntil(now, attempt.getLockedUntil()));
+    }
+    if (matches(user, password)) {
+      attempt.registerSuccess();
+      attemptRepository.saveAndFlush(attempt);
+      publish(TransactionPinEvent.Type.PASSWORD_VERIFIED, userId, null, now, ipAddress);
+      return;
+    }
+    final boolean locked =
+        attempt.registerFailure(
+            now, settings.passwordMaxAttempts(), settings.passwordLockoutSeconds());
+    attemptRepository.saveAndFlush(attempt);
+    publish(
+        locked ? TransactionPinEvent.Type.PASSWORD_LOCKED : TransactionPinEvent.Type.PASSWORD_REJECTED,
+        userId,
+        "password.mismatch",
+        now,
+        ipAddress);
+    if (locked) {
+      throw TransactionPinException.passwordLocked(settings.passwordLockoutSeconds());
+    }
+    throw TransactionPinException.passwordInvalid();
+  }
+
+  private boolean matches(final AppSelfServiceUser user, final String password) {
+    try {
+      return authenticationProvider
+          .authenticate(new UsernamePasswordAuthenticationToken(user.getUsername(), password))
+          .isAuthenticated();
+    } catch (AuthenticationException e) {
+      return false;
+    }
+  }
+
+  private static long secondsUntil(final LocalDateTime now, final LocalDateTime until) {
+    return Math.max(1L, java.time.Duration.between(now, until).getSeconds());
+  }
+
+  private void publish(
+      final TransactionPinEvent.Type type,
+      final Long userId,
+      final String reason,
+      final LocalDateTime now,
+      final String ipAddress) {
+    eventPublisher.publishEvent(new TransactionPinEvent(type, userId, null, reason, now, ipAddress));
+  }
+}
