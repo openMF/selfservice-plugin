@@ -35,6 +35,7 @@ import org.apache.fineract.selfservice.stepup.domain.StepUpAction;
  *     account password (on unless switched off)
  * @param passwordMaxAttempts wrong passwords in a row before the re-authentication locks
  * @param passwordLockoutSeconds how long that lock lasts
+ * @param retentionDays how long old challenges and grants are kept (audit trail)
  */
 public record TransactionPinSettings(
     boolean enabled,
@@ -49,7 +50,8 @@ public record TransactionPinSettings(
     int postResetRestrictionHours,
     boolean requirePasswordReauthentication,
     int passwordMaxAttempts,
-    int passwordLockoutSeconds) {
+    int passwordLockoutSeconds,
+    int retentionDays) {
 
   public static final String SERVICE_NAME = "SELF_SERVICE_TRANSACTION_PIN";
 
@@ -94,7 +96,8 @@ public record TransactionPinSettings(
         clamp(properties.get("postResetRestrictionHours"), 24, 0, 720),
         !"false".equalsIgnoreCase(trim(properties.get("requirePasswordReauthentication"))),
         clamp(properties.get("passwordMaxAttempts"), 5, 3, 10),
-        clamp(properties.get("passwordLockoutSeconds"), 900, 60, 86_400));
+        clamp(properties.get("passwordLockoutSeconds"), 900, 60, 86_400),
+        clamp(properties.get("retentionDays"), 30, 1, 365));
   }
 
   /** {@code true} when the feature is on and {@code action} needs the PIN. */
