@@ -358,7 +358,7 @@ public class SelfServiceFeeCollectionServiceImpl implements SelfServiceFeeCollec
 
     } catch (Exception e) {
       // Let the REQUIRES_NEW transaction roll back cleanly.
-      // The caller catches this and records the fee failure in its own TX.
+      // The caller records the fee failure in a separate transaction.
       log.error("FEE_COLLECT: Commission collection failed. Rolling back fee TX.", e);
       throw new RuntimeException("Fee collection failed: " + e.getMessage(), e);
     }
@@ -548,7 +548,8 @@ public class SelfServiceFeeCollectionServiceImpl implements SelfServiceFeeCollec
 
   private FeeCollectionResult skipped(FeeCollectionRequest req, String reason) {
     if ("SINPE_MOVIL".equalsIgnoreCase(req.getTransferType())) {
-      persistAudit(req, BigDecimal.ZERO, FeeCollectionResult.Status.SKIPPED);
+      // Unlike a threshold waiver, missing or disabled configuration needs reconciliation.
+      persistAudit(req, BigDecimal.ZERO, FeeCollectionResult.Status.FAILED);
     }
     return FeeCollectionResult.builder()
         .successful(true)

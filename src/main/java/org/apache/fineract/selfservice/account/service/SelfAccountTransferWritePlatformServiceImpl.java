@@ -1384,7 +1384,7 @@ public class SelfAccountTransferWritePlatformServiceImpl
               request.getFeeAmount() != null ? request.getFeeAmount() : BigDecimal.ZERO,
               currentTenantOffsetDateTime(),
               true);
-      transferAuditRepository.saveAndFlush(audit);
+      newTransaction().executeWithoutResult(status -> transferAuditRepository.saveAndFlush(audit));
     } catch (Exception e) {
       log.error("Failed to persist transfer audit", e);
     }
@@ -2885,6 +2885,15 @@ public class SelfAccountTransferWritePlatformServiceImpl
     }
   }
 
+  private static BigDecimal responseDecimal(Object value, BigDecimal fallback) {
+    try {
+      return value == null ? fallback : new BigDecimal(value.toString());
+    } catch (NumberFormatException ignored) {
+      // The gateway already accepted the transfer. Keep the remaining response fields.
+      return fallback;
+    }
+  }
+
   private Map<String, Object> homologateResponseData(
       Map<String, Object> rawData, BigDecimal fallbackAmount, String fallbackCurrency) {
     if (rawData == null) {
@@ -2915,28 +2924,21 @@ public class SelfAccountTransferWritePlatformServiceImpl
 
     Object rawDebited =
         data.get("debitedAmount") != null ? data.get("debitedAmount") : data.get("amount");
-    BigDecimal debitedAmount =
-        rawDebited != null ? new BigDecimal(rawDebited.toString()) : fallbackAmount;
+    BigDecimal debitedAmount = responseDecimal(rawDebited, fallbackAmount);
 
     String debitCurrencyCode =
         data.get("debitCurrencyCode") != null
             ? data.get("debitCurrencyCode").toString()
             : (data.get("currency") != null ? data.get("currency").toString() : fallbackCurrency);
 
-    BigDecimal commissionAmount =
-        data.get("commissionAmount") != null
-            ? new BigDecimal(data.get("commissionAmount").toString())
-            : BigDecimal.ZERO;
+    BigDecimal commissionAmount = responseDecimal(data.get("commissionAmount"), BigDecimal.ZERO);
 
     String commissionCurrency =
         data.get("commissionCurrency") != null
             ? data.get("commissionCurrency").toString()
             : (debitCurrencyCode != null ? debitCurrencyCode : "");
 
-    BigDecimal exchangeRate =
-        data.get("exchangeRate") != null
-            ? new BigDecimal(data.get("exchangeRate").toString())
-            : BigDecimal.ONE;
+    BigDecimal exchangeRate = responseDecimal(data.get("exchangeRate"), BigDecimal.ONE);
 
     String registrationDate =
         data.get("registrationDate") != null ? data.get("registrationDate").toString() : "";

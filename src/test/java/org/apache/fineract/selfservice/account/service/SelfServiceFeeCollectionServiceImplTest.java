@@ -214,7 +214,7 @@ class SelfServiceFeeCollectionServiceImplTest {
     assertEquals(FeeCollectionResult.Status.SKIPPED, result.getStatus());
     var audit = ArgumentCaptor.forClass(SelfServiceTransferAudit.class);
     verify(transferAuditRepository).saveAndFlush(audit.capture());
-    assertEquals("COMPLETED", audit.getValue().getStatus());
+    assertEquals("COMPLETED_FEE_FAILED", audit.getValue().getStatus());
     assertEquals(BigDecimal.ZERO, audit.getValue().getFeeAmount());
     verifyNoInteractions(accountTransfersWritePlatformService);
   }
@@ -251,6 +251,7 @@ class SelfServiceFeeCollectionServiceImplTest {
         ArgumentCaptor.forClass(SelfServiceTransferAudit.class);
     verify(transferAuditRepository).saveAndFlush(audit.capture());
 
+    assertEquals("COMPLETED", audit.getValue().getStatus());
     LocalDateTime stored = audit.getValue().getProcessingDate().toLocalDateTime();
     LocalDateTime tenantNow = LocalDateTime.now(ZoneId.of(TENANT_TIMEZONE));
     assertTrue(

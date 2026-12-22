@@ -663,6 +663,30 @@ class SelfAccountTransferWritePlatformServiceImplTest {
   }
 
   @Test
+  void malformedAcceptedSinpeAmountsSurviveFeeAndAuditRollback() throws Exception {
+    var registration = ownSourceWithValidOtp();
+    when(sinpeExternalApiClient.transferToPhone(any()))
+        .thenReturn(
+            """
+            {"debitedAmount":"bad","commissionAmount":"bad","exchangeRate":"bad","operationId":"123"}
+            """);
+    when(feeCollectionService.collectFee(any())).thenThrow(new IllegalStateException("Fee failed"));
+    when(transferAuditRepository.saveAndFlush(any()))
+        .thenThrow(new IllegalStateException("Audit failed"));
+
+    var response = (Map<?, ?>) service.confirmTransfer(confirmRequest("SINPE_MOVIL"), httpRequest);
+
+    var data = (Map<?, ?>) response.get("data");
+    assertEquals(BigDecimal.TEN, data.get("debitedAmount"));
+    assertEquals(BigDecimal.ZERO, data.get("commissionAmount"));
+    assertEquals(BigDecimal.ONE, data.get("exchangeRate"));
+    assertEquals("123", data.get("operationId"));
+    verify(transactionManager).rollback(any());
+    verify(registration).markConsumed();
+    verify(sinpeExternalApiClient).transferToPhone(any());
+  }
+
+  @Test
   void rejectedSinpeTransferDoesNotContributeToDailyTotal() throws Exception {
     ownSourceWithValidOtp();
     when(sinpeExternalApiClient.transferToPhone(any())).thenReturn("{\"successful\":false}");
