@@ -241,4 +241,37 @@ class StepUpPayloadHasherTest {
     assertEquals("transferLimit", StepUpAction.UPDATE_BENEFICIARY.amountField());
     assertEquals("transferAmount", StepUpAction.TPT_TRANSFER.amountField());
   }
+
+  // Remittance (MX-804) --------------------------------------------------------------------------
+
+  private static final String REMITTANCE =
+      "{\"vendor\":\"RIA\",\"operationType\":\"SEND\",\"savingsAccountId\":5,"
+          + "\"amount\":250.5,\"currency\":\"usd\",\"countryTo\":\"MX\","
+          + "\"recipientFirstName\":\"Luis\",\"recipientLastName\":\"Mora\","
+          + "\"recipientDocumentNumber\":\"123\",\"bankAccountNo\":\"0001\","
+          + "\"senderPhone\":\"555\",\"transferReason\":\"family\"}";
+
+  @Test
+  void sendRemittance_isBoundToTheAccountTheAmountAndTheRecipient() {
+    final String base = hashOf(StepUpAction.SEND_REMITTANCE, REMITTANCE);
+
+    // Amount scale and currency case do not matter; sender details and the reason are not bound.
+    assertEquals(
+        base,
+        hashOf(
+            StepUpAction.SEND_REMITTANCE,
+            REMITTANCE
+                .replace("250.5", "250.50")
+                .replace("usd", "USD")
+                .replace("\"senderPhone\":\"555\"", "\"senderPhone\":\"999\"")
+                .replace("family", "gift")));
+    assertNotEquals(base, hashOf(StepUpAction.SEND_REMITTANCE, REMITTANCE.replace("250.5", "2505")));
+    assertNotEquals(
+        base, hashOf(StepUpAction.SEND_REMITTANCE, REMITTANCE.replace("\"Mora\"", "\"Soto\"")));
+    assertNotEquals(
+        base, hashOf(StepUpAction.SEND_REMITTANCE, REMITTANCE.replace("\"0001\"", "\"0002\"")));
+    assertNotEquals(
+        base, hashOf(StepUpAction.SEND_REMITTANCE, REMITTANCE.replace("\"savingsAccountId\":5", "\"savingsAccountId\":6")));
+    assertEquals("amount", StepUpAction.SEND_REMITTANCE.amountField());
+  }
 }

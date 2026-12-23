@@ -34,6 +34,7 @@ import java.util.Collection;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import org.apache.commons.lang3.StringUtils;
@@ -645,8 +646,8 @@ public class AppSelfServiceUser extends AbstractPersistableCustom<Long>
    */
   public void validateHasSelfServiceReadPermission(final String resourceType) {
     final String authorizationMessage =
-        "Self-service user has no authority to read " + resourceType.toLowerCase() + "s";
-    final String matchPermission = "READ_" + resourceType.toUpperCase();
+        "Self-service user has no authority to read " + resourceType.toLowerCase(Locale.ROOT) + "s";
+    final String matchPermission = "READ_" + resourceType.toUpperCase(Locale.ROOT);
 
     if (hasSpecificPermissionTo(matchPermission)) {
       return;
@@ -669,8 +670,8 @@ public class AppSelfServiceUser extends AbstractPersistableCustom<Long>
 
   private void validateHasPermission(final String prefix, final String resourceType) {
     final String authorizationMessage =
-        "User has no authority to " + prefix + " " + resourceType.toLowerCase() + "s";
-    final String matchPermission = prefix + "_" + resourceType.toUpperCase();
+        "User has no authority to " + prefix + " " + resourceType.toLowerCase(Locale.ROOT) + "s";
+    final String matchPermission = prefix + "_" + resourceType.toUpperCase(Locale.ROOT);
 
     if (!hasNotPermissionForAnyOf("ALL_FUNCTIONS", "ALL_FUNCTIONS_READ", matchPermission)) {
       return;
@@ -753,7 +754,7 @@ public class AppSelfServiceUser extends AbstractPersistableCustom<Long>
   }
 
   public void validateHasCheckerPermissionTo(final String function) {
-    final String checkerPermissionName = function.toUpperCase() + "_CHECKER";
+    final String checkerPermissionName = function.toUpperCase(Locale.ROOT) + "_CHECKER";
     if (hasNotPermissionTo("CHECKER_SUPER_USER") && hasNotPermissionTo(checkerPermissionName)) {
       final String authorizationMessage = "User has no authority to be a checker for: " + function;
       throw new NoAuthorizationException(authorizationMessage);

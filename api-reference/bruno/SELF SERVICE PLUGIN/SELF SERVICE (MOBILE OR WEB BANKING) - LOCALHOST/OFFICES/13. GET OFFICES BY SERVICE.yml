@@ -1,0 +1,24 @@
+info:
+  name: 13. GET OFFICES BY SERVICE
+  type: http
+  seq: 13
+
+http:
+  method: GET
+  url: http://localhost:8080/fineract-provider/api/v1/self/services/REMITTANCE/offices?latitude=19.43&longitude=-99.13&radiusKm=10
+  headers:
+    - name: Fineract-Platform-TenantId
+      value: default
+    - name: Authorization
+      value: "{{auth_token}}"
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+
+docs: |
+  Find active offices offering this service. Omit coordinates and radius to list all matches.
+  Ranked searches default to five results, capped by fineract.selfservice.offices.nearest.max-limit (default five).
