@@ -242,6 +242,19 @@ class NotificationCooldownCacheTest {
     assertEquals(2, onCooldown, "Exactly 2 entries should remain after eviction (maxSize=2)");
   }
 
+  @Test
+  void repeatedAcquireAtCapacityDoesNotEvictActiveCooldowns() {
+    Clock clock = Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneOffset.UTC);
+    NotificationCooldownCache cache = new NotificationCooldownCache(TTL, 2, clock);
+
+    assertTrue(cache.tryAcquire("A"));
+    assertTrue(cache.tryAcquire("B"));
+    assertFalse(cache.tryAcquire("A"));
+    assertTrue(cache.isOnCooldown("A"));
+    assertTrue(cache.isOnCooldown("B"));
+    assertFalse(cache.tryAcquire("B"));
+  }
+
   // ---- MutableClock helper for time-based tests ----
 
   /** A simple mutable clock for testing. Allows advancing time without rebuilding the cache. */
