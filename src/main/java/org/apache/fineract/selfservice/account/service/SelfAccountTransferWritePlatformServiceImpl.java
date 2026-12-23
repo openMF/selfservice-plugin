@@ -1373,25 +1373,18 @@ public class SelfAccountTransferWritePlatformServiceImpl
     return datePart + officePart + resourcePart;
   }
 
-  private void persistTransferAudit(
-      Long clientId,
-      String transferType,
-      String currencyCode,
-      BigDecimal transferAmount,
-      BigDecimal feeAmount,
-      String status) {
+  private void persistFailedFeeAudit(Long clientId, AccountTransferConfirmRequest request) {
     try {
       SelfServiceTransferAudit audit =
-          SelfServiceTransferAudit.builder()
-              .clientId(clientId)
-              .transferType(transferType)
-              .currencyCode(currencyCode)
-              .transferAmount(transferAmount)
-              .feeAmount(feeAmount)
-              .processingDate(currentTenantOffsetDateTime())
-              .status(status)
-              .build();
-      transferAuditRepository.saveAndFlush(audit);
+          SelfServiceTransferAudit.forProcessedTransfer(
+              clientId,
+              request.getTransferType(),
+              request.getCurrencyCode(),
+              request.getTransferAmount(),
+              request.getFeeAmount() != null ? request.getFeeAmount() : BigDecimal.ZERO,
+              currentTenantOffsetDateTime(),
+              true);
+      newTransaction().executeWithoutResult(status -> transferAuditRepository.saveAndFlush(audit));
     } catch (Exception e) {
       log.error("Failed to persist transfer audit", e);
     }
@@ -1656,16 +1649,21 @@ public class SelfAccountTransferWritePlatformServiceImpl
       throw new IllegalArgumentException("The external SINPE gateway rejected the transaction.");
     }
 
-    log.info("CONFIRM SINPE_MOVIL: Successfully processed by the external service.");
-
-    BigDecimal collectedFee = executeFeeTransaction(request, sourceSavingsAccount, confirmedFee);
-
     Map<String, Object> externalData =
         readAcceptedGatewayResponse("SINPE_MOVIL", sinpeServiceResponse);
-
     Map<String, Object> homologatedData =
-        homologateResponseData(externalData, request.getTransferAmount(), "CRC");
+        normalizeSinpeResponse(externalData, request.getTransferAmount());
+    if (Integer.valueOf(128).equals(homologatedData.get("stateCode"))
+        || (externalData != null
+            && "false".equalsIgnoreCase(String.valueOf(externalData.get("successful"))))) {
+      throw new IllegalArgumentException("The external SINPE gateway rejected the transaction.");
+    }
 
+    log.info(
+        "CONFIRM SINPE_MOVIL: Gateway accepted operationId={}, sinpeRefNumber={}",
+        homologatedData.get("operationId"),
+        homologatedData.get("sinpeRefNumber"));
+    BigDecimal collectedFee = executeFeeTransaction(request, sourceSavingsAccount, confirmedFee);
     homologatedData.put("commissionAmount", collectedFee);
 
     Map<String, Object> response = new HashMap<>();
@@ -2651,13 +2649,7 @@ public class SelfAccountTransferWritePlatformServiceImpl
           "ACCOUNTING CONFIRM: Commission collection failed (non-fatal). "
               + "Original transfer remains intact.",
           e);
-      persistTransferAudit(
-          client.getId(),
-          request.getTransferType(),
-          request.getCurrencyCode(),
-          request.getTransferAmount(),
-          request.getFeeAmount() != null ? request.getFeeAmount() : BigDecimal.ZERO,
-          "FAILED");
+      persistFailedFeeAudit(client.getId(), request);
       return BigDecimal.ZERO;
     }
   }
@@ -2895,6 +2887,27 @@ public class SelfAccountTransferWritePlatformServiceImpl
           channel,
           StringUtils.abbreviate(body, 200));
       return null;
+    }
+  }
+
+  private Map<String, Object> normalizeSinpeResponse(
+      Map<String, Object> rawData, BigDecimal requestedAmount) {
+    Map<String, Object> data = rawData == null ? new HashMap<>() : new HashMap<>(rawData);
+    Object debit =
+        data.get("debitedAmount") != null ? data.get("debitedAmount") : data.get("amount");
+    data.put("debitedAmount", responseDecimal(debit, requestedAmount));
+    // The locally collected commission replaces the gateway value.
+    data.remove("commissionAmount");
+    data.put("exchangeRate", responseDecimal(data.get("exchangeRate"), BigDecimal.ONE));
+    return homologateResponseData(data, requestedAmount, "CRC");
+  }
+
+  private static BigDecimal responseDecimal(Object value, BigDecimal fallback) {
+    try {
+      return value == null ? fallback : new BigDecimal(value.toString());
+    } catch (NumberFormatException ignored) {
+      // The gateway already accepted the transfer. Keep the remaining response fields.
+      return fallback;
     }
   }
 
