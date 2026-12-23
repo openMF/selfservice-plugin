@@ -242,6 +242,49 @@ SELECT setval(
     Assertions.assertNotNull(resourceId, "resourceId should be present in response");
   }
 
+  /** The office is optional: it comes from the account. A wrong one is still refused. */
+  @Test
+  @DisplayName("POST /self/beneficiaries/tpt takes the office from the account when none is sent")
+  void addBeneficiary_withoutOfficeName_takesItFromTheAccount() {
+    SeedResult seed = seedSelfServiceUserAndSavingsAccount();
+
+    Map<String, Object> body = new HashMap<>();
+    body.put("locale", "en");
+    body.put("name", "No Office Beneficiary");
+    body.put("officeName", "Another Office");
+    body.put("accountNumber", seed.accountNumber());
+    body.put("accountType", 2);
+    body.put("transferLimit", 500);
+    body.put("paymentType", "SAME_BANK");
+    body.put("currency", "USD");
+
+    given(SelfServiceTestUtils.requestSpecWithAuth(getFineractPort(), seed.username(), "password"))
+        .body(body)
+        .post(BENEFICIARIES_PATH)
+        .then()
+        .statusCode(403);
+
+    body.remove("officeName");
+    Integer beneficiaryId =
+        given(
+                SelfServiceTestUtils.requestSpecWithAuth(
+                    getFineractPort(), seed.username(), "password"))
+            .body(body)
+            .post(BENEFICIARIES_PATH)
+            .then()
+            .statusCode(200)
+            .extract()
+            .path("resourceId");
+
+    given(SelfServiceTestUtils.requestSpecWithAuth(getFineractPort(), seed.username(), "password"))
+        .get(BENEFICIARIES_PATH)
+        .then()
+        .statusCode(200)
+        .body(
+            "find { it.id == " + beneficiaryId + " }.officeName",
+            org.hamcrest.Matchers.equalTo("Head Office"));
+  }
+
   /** Tests successfully updating an existing beneficiary using a self-service user context. */
   @Test
   @DisplayName("PUT /self/beneficiaries/tpt/{id} returns 200 for self-service user")

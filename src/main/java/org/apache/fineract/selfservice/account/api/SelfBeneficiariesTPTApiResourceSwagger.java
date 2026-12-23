@@ -55,7 +55,11 @@ final class SelfBeneficiariesTPTApiResourceSwagger {
     @Schema(example = "beneficiary nick name")
     public String name;
 
-    @Schema(example = "HEAD OFFICE")
+    @Schema(
+        example = "HEAD OFFICE",
+        description =
+            "Optional. The office is taken from the account; when sent, it must be the account's"
+                + " office.")
     public String officeName;
 
     @Schema(example = "0000001")
