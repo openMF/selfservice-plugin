@@ -40,8 +40,7 @@ public class ExistingClientLookupRepository {
   private static final String CLIENT_SELECT =
       "SELECT c.id, c.account_no, c.legal_form_enum, c.status_enum, c.display_name, c.firstname,"
           + " c.middlename, c.lastname, c.fullname, c.email_address, c.mobile_no,"
-          + " c.date_of_birth, cnp.incorporation_date"
-          + " FROM m_client c LEFT JOIN m_client_non_person cnp ON cnp.client_id = c.id";
+          + " c.date_of_birth FROM m_client c";
 
   private static final String LOOKUP_COLUMNS =
       "token, client_id, registration_id, channel, created_at, expires_at, birthdate_failures,"
@@ -150,8 +149,7 @@ public class ExistingClientLookupRepository {
               rs.getString("fullname"),
               rs.getString("email_address"),
               rs.getString("mobile_no"),
-              toLocalDate(rs.getDate("date_of_birth")),
-              toLocalDate(rs.getDate("incorporation_date")));
+              toLocalDate(rs.getDate("date_of_birth")));
 
   private static final RowMapper<ExistingClientLookup> LOOKUP_MAPPER =
       (ResultSet rs, int rowNum) -> {
