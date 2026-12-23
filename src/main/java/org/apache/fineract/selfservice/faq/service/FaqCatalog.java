@@ -55,7 +55,7 @@ public final class FaqCatalog {
     if (locale == null) {
       return null;
     }
-    final String language = locale.trim().split("[_-]")[0];
+    final String language = locale.trim().split("[_-]", -1)[0];
     return language.length() == 2 ? language.toUpperCase(Locale.ROOT) : null;
   }
 
