@@ -7,9 +7,11 @@
 package org.apache.fineract.selfservice.account.api;
 
 import com.google.gson.Gson;
+import com.google.gson.JsonObject;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.GET;
@@ -18,7 +20,10 @@ import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.QueryParam;
+import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.MediaType;
+import java.util.Map;
+import java.util.function.Supplier;
 import lombok.RequiredArgsConstructor;
 import org.apache.fineract.infrastructure.core.serialization.DefaultToApiJsonSerializer;
 import org.apache.fineract.selfservice.account.data.RemittanceConfirmRequest;
@@ -28,6 +33,10 @@ import org.apache.fineract.selfservice.account.data.RemittanceRecipientRequest;
 import org.apache.fineract.selfservice.account.data.RemittanceResponse;
 import org.apache.fineract.selfservice.account.service.RemittanceService;
 import org.apache.fineract.selfservice.security.service.PlatformSelfServiceSecurityContext;
+import org.apache.fineract.selfservice.stepup.domain.StepUpAction;
+import org.apache.fineract.selfservice.stepup.service.StepUpGuard;
+import org.apache.fineract.selfservice.stepup.service.StepUpPayloadHasher;
+import org.apache.fineract.selfservice.transactionpin.service.TransactionAuthorizationGuard;
 import org.springframework.stereotype.Component;
 
 @Path("/v1/self/remittance")
@@ -43,6 +52,8 @@ public class SelfRemittanceApiResource {
   private final PlatformSelfServiceSecurityContext context;
   private final RemittanceService remittanceService;
   private final DefaultToApiJsonSerializer<RemittanceResponse> toApiJsonSerializer;
+  private final TransactionAuthorizationGuard authorizationGuard;
+  private final StepUpGuard stepUpGuard;
   private final Gson gson = new Gson();
 
   @GET
@@ -113,10 +124,14 @@ public class SelfRemittanceApiResource {
   @Operation(
       summary = "Confirm / create remittance",
       description = "Confirms and submits a SEND remittance to the external provider.")
-  public String confirm(final String apiRequestBodyAsJson) {
+  public String confirm(
+      final String apiRequestBodyAsJson, @Context final HttpServletRequest httpRequest) {
     context.authenticatedSelfServiceUser().validateHasCreatePermission("ACCOUNTTRANSFER");
     RemittanceConfirmRequest request =
         gson.fromJson(apiRequestBodyAsJson, RemittanceConfirmRequest.class);
+    if (request != null) {
+      requireAuthorization(request, httpRequest);
+    }
     RemittanceResponse response = remittanceService.confirmRemittance(request);
     return toApiJsonSerializer.serialize(response);
   }
@@ -212,5 +227,27 @@ public class SelfRemittanceApiResource {
         gson.fromJson(apiRequestBodyAsJson, RemittancePayoutRequest.class);
     RemittanceResponse response = remittanceService.rejectPayout(vendor, id, request);
     return toApiJsonSerializer.serialize(response);
+  }
+
+  /**
+   * Sending money out needs the transaction PIN authorization (or step-up when the PIN does not
+   * protect it). It is bound to the digest of the request as it will be executed, so a grant for one
+   * amount, account or recipient never works for another. A missing body is left to the service,
+   * which refuses it.
+   */
+  private void requireAuthorization(
+      final RemittanceConfirmRequest request, final HttpServletRequest httpRequest) {
+    final Map<String, String> values = payloadValues(request);
+    final Supplier<String> payloadHash =
+        () -> StepUpPayloadHasher.hash(StepUpAction.SEND_REMITTANCE, values);
+    if (!authorizationGuard.requireIfProtected(
+        StepUpAction.SEND_REMITTANCE, httpRequest, payloadHash, request.getAmount())) {
+      stepUpGuard.requireIfProtected(StepUpAction.SEND_REMITTANCE, httpRequest, payloadHash);
+    }
+  }
+
+  private Map<String, String> payloadValues(final RemittanceConfirmRequest request) {
+    final JsonObject json = gson.toJsonTree(request).getAsJsonObject();
+    return StepUpPayloadHasher.valuesFromJson(StepUpAction.SEND_REMITTANCE, json);
   }
 }

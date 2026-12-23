@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
@@ -90,6 +91,7 @@ import org.apache.fineract.selfservice.security.service.PlatformSelfServiceSecur
 import org.apache.fineract.selfservice.stepup.domain.StepUpAction;
 import org.apache.fineract.selfservice.stepup.exception.StepUpException;
 import org.apache.fineract.selfservice.stepup.service.StepUpGuard;
+import org.apache.fineract.selfservice.transactionpin.service.TransactionAuthorizationGuard;
 import org.apache.fineract.selfservice.stepup.service.StepUpPayloadHasher;
 import org.apache.fineract.selfservice.stepup.service.StepUpTransferPayloads;
 import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUser;
@@ -140,6 +142,7 @@ public class SelfAccountTransferWritePlatformServiceImpl
 
   /** MX-488: step-up (OTP) enforcement; a no-op unless enabled for the tenant. */
   private final StepUpGuard stepUpGuard;
+  private final TransactionAuthorizationGuard authorizationGuard;
 
   /** MX-489: transfers held for a second signatory. */
   private final SelfServiceTransferApprovalRepository transferApprovalRepository;
@@ -270,7 +273,7 @@ public class SelfAccountTransferWritePlatformServiceImpl
     // MX-488: when step-up protects the confirmation, the OTP is requested explicitly through
     // /v1/self/stepup/challenges (bound to this payload) instead of being sent as a side effect of
     // a quote.
-    if (!stepUpGuard.isProtected(StepUpAction.CONFIRM_TRANSFER)) {
+    if (!isAuthorizationProtected(StepUpAction.CONFIRM_TRANSFER)) {
       cleanupOldOtpRegistrations(sourceClient, currentUser);
       releaseOtpCooldown(currentUser);
 
@@ -342,7 +345,7 @@ public class SelfAccountTransferWritePlatformServiceImpl
     AccountTransferQuoteResponse confirmedFee = confirmConvertedFee(request, sourceClient);
     // MX-488: with step-up enabled for CONFIRM_TRANSFER the in-line OTP is replaced by a
     // single-use step-up token bound to this exact transfer; otherwise the legacy OTP applies.
-    if (stepUpGuard.isProtected(StepUpAction.CONFIRM_TRANSFER)) {
+    if (isAuthorizationProtected(StepUpAction.CONFIRM_TRANSFER)) {
       requireStepUpForConfirm(request, httpRequest);
     } else {
       validateOtp(request, sourceClient, user);
@@ -638,13 +641,14 @@ public class SelfAccountTransferWritePlatformServiceImpl
         transfer.request().getTransferAmount(),
         feeForBalanceCheck(transfer.request(), transfer.source().getClient(), confirmedFee));
     checkLimitsOfConfirmedTransfer(transfer.request(), transfer.initiator(), transfer.source());
-    stepUpGuard.requireIfProtected(
+    requireAuthorization(
         StepUpAction.APPROVE_SECOND_SIGNATURE,
         httpRequest,
         () ->
             StepUpPayloadHasher.hash(
                 StepUpAction.APPROVE_SECOND_SIGNATURE,
-                Map.of("approvalId", String.valueOf(approval.getId()))));
+                Map.of("approvalId", String.valueOf(approval.getId()))),
+        approval.getTransferAmount());
     decide(approval, SelfServiceTransferApproval.Status.APPROVED, approver);
     return new ClaimedApproval(approval.getId(), confirmedFee);
   }
@@ -741,7 +745,7 @@ public class SelfAccountTransferWritePlatformServiceImpl
    * approve without an OTP, and no challenge could be issued for it either.
    */
   private void requireApproverOtpAvailable() {
-    if (!stepUpGuard.isProtected(StepUpAction.APPROVE_SECOND_SIGNATURE)) {
+    if (!isAuthorizationProtected(StepUpAction.APPROVE_SECOND_SIGNATURE)) {
       throw approvalError(
           "otp.not.configured",
           "Dual approval needs step-up enabled for APPROVE_SECOND_SIGNATURE on this tenant.");
@@ -1369,25 +1373,18 @@ public class SelfAccountTransferWritePlatformServiceImpl
     return datePart + officePart + resourcePart;
   }
 
-  private void persistTransferAudit(
-      Long clientId,
-      String transferType,
-      String currencyCode,
-      BigDecimal transferAmount,
-      BigDecimal feeAmount,
-      String status) {
+  private void persistFailedFeeAudit(Long clientId, AccountTransferConfirmRequest request) {
     try {
       SelfServiceTransferAudit audit =
-          SelfServiceTransferAudit.builder()
-              .clientId(clientId)
-              .transferType(transferType)
-              .currencyCode(currencyCode)
-              .transferAmount(transferAmount)
-              .feeAmount(feeAmount)
-              .processingDate(currentTenantOffsetDateTime())
-              .status(status)
-              .build();
-      transferAuditRepository.saveAndFlush(audit);
+          SelfServiceTransferAudit.forProcessedTransfer(
+              clientId,
+              request.getTransferType(),
+              request.getCurrencyCode(),
+              request.getTransferAmount(),
+              request.getFeeAmount() != null ? request.getFeeAmount() : BigDecimal.ZERO,
+              currentTenantOffsetDateTime(),
+              true);
+      newTransaction().executeWithoutResult(status -> transferAuditRepository.saveAndFlush(audit));
     } catch (Exception e) {
       log.error("Failed to persist transfer audit", e);
     }
@@ -1652,16 +1649,21 @@ public class SelfAccountTransferWritePlatformServiceImpl
       throw new IllegalArgumentException("The external SINPE gateway rejected the transaction.");
     }
 
-    log.info("CONFIRM SINPE_MOVIL: Successfully processed by the external service.");
-
-    BigDecimal collectedFee = executeFeeTransaction(request, sourceSavingsAccount, confirmedFee);
-
     Map<String, Object> externalData =
         readAcceptedGatewayResponse("SINPE_MOVIL", sinpeServiceResponse);
-
     Map<String, Object> homologatedData =
-        homologateResponseData(externalData, request.getTransferAmount(), "CRC");
+        normalizeSinpeResponse(externalData, request.getTransferAmount());
+    if (Integer.valueOf(128).equals(homologatedData.get("stateCode"))
+        || (externalData != null
+            && "false".equalsIgnoreCase(String.valueOf(externalData.get("successful"))))) {
+      throw new IllegalArgumentException("The external SINPE gateway rejected the transaction.");
+    }
 
+    log.info(
+        "CONFIRM SINPE_MOVIL: Gateway accepted operationId={}, sinpeRefNumber={}",
+        homologatedData.get("operationId"),
+        homologatedData.get("sinpeRefNumber"));
+    BigDecimal collectedFee = executeFeeTransaction(request, sourceSavingsAccount, confirmedFee);
     homologatedData.put("commissionAmount", collectedFee);
 
     Map<String, Object> response = new HashMap<>();
@@ -2647,13 +2649,7 @@ public class SelfAccountTransferWritePlatformServiceImpl
           "ACCOUNTING CONFIRM: Commission collection failed (non-fatal). "
               + "Original transfer remains intact.",
           e);
-      persistTransferAudit(
-          client.getId(),
-          request.getTransferType(),
-          request.getCurrencyCode(),
-          request.getTransferAmount(),
-          request.getFeeAmount() != null ? request.getFeeAmount() : BigDecimal.ZERO,
-          "FAILED");
+      persistFailedFeeAudit(client.getId(), request);
       return BigDecimal.ZERO;
     }
   }
@@ -2752,7 +2748,7 @@ public class SelfAccountTransferWritePlatformServiceImpl
   @Override
   @Transactional
   public Object resendTransferOtp(ResendOtpRequest resendRequest, HttpServletRequest httpRequest) {
-    if (stepUpGuard.isProtected(StepUpAction.CONFIRM_TRANSFER)) {
+    if (isAuthorizationProtected(StepUpAction.CONFIRM_TRANSFER)) {
       // The transfer OTP is now issued and resent by /v1/self/stepup/challenges.
       throw StepUpException.legacyOtpDisabled();
     }
@@ -2809,7 +2805,7 @@ public class SelfAccountTransferWritePlatformServiceImpl
       String type, Map<String, Object> params, HttpServletRequest httpRequest) {
     final StepUpAction action =
         "tpt".equals(type) ? StepUpAction.TPT_TRANSFER : StepUpAction.OWN_TRANSFER;
-    stepUpGuard.requireIfProtected(
+    requireAuthorization(
         action,
         httpRequest,
         () -> {
@@ -2824,13 +2820,14 @@ public class SelfAccountTransferWritePlatformServiceImpl
                   to.getAccountId(),
                   to.getAccountType(),
                   amount));
-        });
+        },
+        (BigDecimal) params.get("transactionAmount"));
   }
 
   /** Step-up (MX-488) for {@code POST /accounttransfers/confirm}. */
   private void requireStepUpForConfirm(
       AccountTransferConfirmRequest request, HttpServletRequest httpRequest) {
-    stepUpGuard.requireIfProtected(
+    requireAuthorization(
         StepUpAction.CONFIRM_TRANSFER,
         httpRequest,
         () ->
@@ -2844,7 +2841,27 @@ public class SelfAccountTransferWritePlatformServiceImpl
                     request.getToPhoneNumber(),
                     request.getTransferType(),
                     request.getCurrencyCode(),
-                    request.getTransferAmount())));
+                    request.getTransferAmount())),
+        request.getTransferAmount());
+  }
+
+  /** {@code true} when the transaction PIN or step-up protects {@code action}. */
+  private boolean isAuthorizationProtected(StepUpAction action) {
+    return authorizationGuard.isProtected(action) || stepUpGuard.isProtected(action);
+  }
+
+  /**
+   * Requires the grant of the framework that protects {@code action}: the transaction PIN
+   * authorization when the tenant protects it that way, otherwise step-up.
+   */
+  private void requireAuthorization(
+      StepUpAction action,
+      HttpServletRequest httpRequest,
+      Supplier<String> payloadHash,
+      BigDecimal amount) {
+    if (!authorizationGuard.requireIfProtected(action, httpRequest, payloadHash, amount)) {
+      stepUpGuard.requireIfProtected(action, httpRequest, payloadHash);
+    }
   }
 
   private void markAsExpired(SelfServiceRegistration reg) {
@@ -2870,6 +2887,27 @@ public class SelfAccountTransferWritePlatformServiceImpl
           channel,
           StringUtils.abbreviate(body, 200));
       return null;
+    }
+  }
+
+  private Map<String, Object> normalizeSinpeResponse(
+      Map<String, Object> rawData, BigDecimal requestedAmount) {
+    Map<String, Object> data = rawData == null ? new HashMap<>() : new HashMap<>(rawData);
+    Object debit =
+        data.get("debitedAmount") != null ? data.get("debitedAmount") : data.get("amount");
+    data.put("debitedAmount", responseDecimal(debit, requestedAmount));
+    // The locally collected commission replaces the gateway value.
+    data.remove("commissionAmount");
+    data.put("exchangeRate", responseDecimal(data.get("exchangeRate"), BigDecimal.ONE));
+    return homologateResponseData(data, requestedAmount, "CRC");
+  }
+
+  private static BigDecimal responseDecimal(Object value, BigDecimal fallback) {
+    try {
+      return value == null ? fallback : new BigDecimal(value.toString());
+    } catch (NumberFormatException ignored) {
+      // The gateway already accepted the transfer. Keep the remaining response fields.
+      return fallback;
     }
   }
 

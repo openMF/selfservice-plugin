@@ -15,6 +15,7 @@ import org.apache.fineract.infrastructure.core.serialization.FromJsonHelper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class SelfShareAccountsDataValidatorTest {
@@ -32,6 +33,14 @@ class SelfShareAccountsDataValidatorTest {
     assertThrows(InvalidJsonException.class, () -> validator.validateShareAccountApplication(""));
     assertThrows(
         InvalidJsonException.class, () -> validator.validateShareAccountApplication("   "));
+  }
+
+  @ParameterizedTest
+  @NullAndEmptySource
+  @ValueSource(strings = {"   ", "[]", "[{}]", "null", "true", "123", "\"text\""})
+  void validateShareAccountApplication_shouldRejectNonObjectJson(String json) {
+    assertThrows(
+        InvalidJsonException.class, () -> validator.validateShareAccountApplication(json));
   }
 
   @Test

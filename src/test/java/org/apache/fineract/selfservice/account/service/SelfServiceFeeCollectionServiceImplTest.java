@@ -59,6 +59,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowCallbackHandler;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionStatus;
 
 @ExtendWith(MockitoExtension.class)
 class SelfServiceFeeCollectionServiceImplTest {
@@ -79,6 +81,8 @@ class SelfServiceFeeCollectionServiceImplTest {
   @Mock private SavingsAccount savingsAccount;
   @Mock private Client client;
   @Mock private JdbcTemplate jdbcTemplate;
+  @Mock private PlatformTransactionManager transactionManager;
+  @Mock private TransactionStatus transactionStatus;
 
   private SelfServiceFeeCollectionServiceImpl service;
 
@@ -95,7 +99,8 @@ class SelfServiceFeeCollectionServiceImplTest {
             savingsAccountAssembler,
             null, // loanAssembler
             new FromJsonHelper(),
-            jdbcTemplate);
+            jdbcTemplate,
+            transactionManager);
     ThreadLocalContextUtil.setTenant(
         new FineractPlatformTenant(1L, "default", "Default", TENANT_TIMEZONE, null));
   }
@@ -154,6 +159,99 @@ class SelfServiceFeeCollectionServiceImplTest {
     }
   }
 
+  @ParameterizedTest
+  @CsvSource({"SINPE_MOVIL, COMPLETED_FEE_FAILED", "PIN, FAILED"})
+  void recordsMissingCommissionResourceId(String type, String expectedStatus) {
+    when(externalServicePropertiesRepository.getProperties("SELF_SERVICE_FEE_CONFIG"))
+        .thenReturn(Map.of("transfer_fee_enabled", "true"));
+    when(externalServicePropertiesRepository.getProperties("INSTITUTION_ACCOUNT_FOR_FEES"))
+        .thenReturn(
+            Map.of(
+                "to_office_id",
+                "1",
+                "to_client_id",
+                "2",
+                "to_account_type",
+                "2",
+                "to_account_id_crc",
+                "3"));
+    when(savingsAccountAssembler.assembleFrom(10L, false)).thenReturn(savingsAccount);
+    when(savingsAccount.getId()).thenReturn(10L);
+    when(accountTransfersWritePlatformService.create(any(JsonCommand.class)))
+        .thenReturn(new CommandProcessingResultBuilder().build());
+
+    var result =
+        service.collectFee(
+            FeeCollectionRequest.builder()
+                .transferType(type)
+                .currencyCode("CRC")
+                .clientId(CLIENT_ID)
+                .transferAmount(new BigDecimal("20000"))
+                .confirmedConvertedFee(new BigDecimal("150"))
+                .fromOfficeId(1L)
+                .fromAccount("10")
+                .transferDateForFineract("2026-11-30")
+                .dateFormat("yyyy-MM-dd")
+                .build());
+
+    assertEquals(FeeCollectionResult.Status.FAILED, result.getStatus());
+    var audit = ArgumentCaptor.forClass(SelfServiceTransferAudit.class);
+    verify(transferAuditRepository).saveAndFlush(audit.capture());
+    assertEquals(expectedStatus, audit.getValue().getStatus());
+    assertEquals(new BigDecimal("20000"), audit.getValue().getTransferAmount());
+    assertEquals(new BigDecimal("150"), audit.getValue().getFeeAmount());
+  }
+
+  @ParameterizedTest
+  @CsvSource({"true", "false"})
+  void recordsAcceptedSinpeWhenFeeIsDisabledOrUnconfigured(boolean enabled) {
+    when(externalServicePropertiesRepository.getProperties("SELF_SERVICE_FEE_CONFIG"))
+        .thenReturn(Map.of("transfer_fee_enabled", Boolean.toString(enabled)));
+    var result =
+        service.collectFee(
+            FeeCollectionRequest.builder()
+                .transferType("SINPE_MOVIL")
+                .currencyCode("CRC")
+                .clientId(CLIENT_ID)
+                .transferAmount(new BigDecimal("20000"))
+                .build());
+
+    assertEquals(FeeCollectionResult.Status.SKIPPED, result.getStatus());
+    var audit = ArgumentCaptor.forClass(SelfServiceTransferAudit.class);
+    verify(transferAuditRepository).saveAndFlush(audit.capture());
+    assertEquals("COMPLETED_FEE_FAILED", audit.getValue().getStatus());
+    assertEquals(BigDecimal.ZERO, audit.getValue().getFeeAmount());
+    verifyNoInteractions(accountTransfersWritePlatformService);
+  }
+
+  @Test
+  void skippedAuditRetriesWithZeroFeeAfterRollback() {
+    when(externalServicePropertiesRepository.getProperties("SELF_SERVICE_FEE_CONFIG"))
+        .thenReturn(Map.of("transfer_fee_enabled", "false"));
+    when(transactionManager.getTransaction(any())).thenReturn(transactionStatus);
+    when(transferAuditRepository.saveAndFlush(any()))
+        .thenThrow(new DataAccessResourceFailureException("write failed"))
+        .thenAnswer(invocation -> invocation.getArgument(0));
+
+    var result =
+        service.collectFee(
+            FeeCollectionRequest.builder()
+                .transferType("SINPE_MOVIL")
+                .clientId(CLIENT_ID)
+                .currencyCode("CRC")
+                .clientFeeAmount(BigDecimal.TEN)
+                .transferAmount(new BigDecimal("20000"))
+                .build());
+
+    assertEquals(FeeCollectionResult.Status.SKIPPED, result.getStatus());
+    verify(transactionStatus).setRollbackOnly();
+    var audit = ArgumentCaptor.forClass(SelfServiceTransferAudit.class);
+    verify(transferAuditRepository, times(2)).saveAndFlush(audit.capture());
+    assertEquals(BigDecimal.ZERO, audit.getValue().getFeeAmount());
+    assertEquals("COMPLETED_FEE_FAILED", audit.getValue().getStatus());
+    verifyNoInteractions(accountTransfersWritePlatformService);
+  }
+
   @Test
   void collectFee_auditRowIsStampedWithTheTenantClock() {
     when(externalServicePropertiesRepository.getProperties("SELF_SERVICE_FEE_CONFIG"))
@@ -186,6 +284,7 @@ class SelfServiceFeeCollectionServiceImplTest {
         ArgumentCaptor.forClass(SelfServiceTransferAudit.class);
     verify(transferAuditRepository).saveAndFlush(audit.capture());
 
+    assertEquals("COMPLETED", audit.getValue().getStatus());
     LocalDateTime stored = audit.getValue().getProcessingDate().toLocalDateTime();
     LocalDateTime tenantNow = LocalDateTime.now(ZoneId.of(TENANT_TIMEZONE));
     assertTrue(

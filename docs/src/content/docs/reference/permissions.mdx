@@ -24,6 +24,15 @@ DELETE /v1/selfservice/users/{userId}/totp
 ```
 Requires `UPDATE_SELFSERVICEUSER` with the same office-hierarchy rule as other user administration calls.
 
+## Transaction PIN
+
+Staff can make a user's transaction PIN unusable, and lift that again:
+
+```
+PUT /v1/selfservice/users/{userId}/transaction-pin?command=requireReset|disable|enable
+```
+Requires `UPDATE_SELFSERVICEUSER` with the same office-hierarchy rule. Staff can never see or set a PIN.
+
 ## Endpoint-Level Security
 
 Each `/v1/self/*` resource enforces appropriate permissions. Sensitive operations (TPT transfer, confirm transfer, change password) require step-up OTP verification when enabled for the tenant.
