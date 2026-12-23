@@ -31,8 +31,8 @@ import java.time.LocalDate;
  * @param fullName entity name
  * @param email email on file
  * @param mobile mobile number on file
- * @param dateOfBirth person birth date
- * @param incorporationDate entity constitution date ({@code m_client_non_person})
+ * @param dateOfBirth {@code m_client.date_of_birth}: birth date of a person, constitution date of an
+ *     entity (Fineract keeps both there)
  */
 public record ExistingClientRecord(
     Long clientId,
@@ -46,8 +46,7 @@ public record ExistingClientRecord(
     String fullName,
     String email,
     String mobile,
-    LocalDate dateOfBirth,
-    LocalDate incorporationDate) {
+    LocalDate dateOfBirth) {
 
   public static final int LEGAL_FORM_ENTITY = 2;
   public static final int STATUS_ACTIVE = 300;
@@ -62,7 +61,7 @@ public record ExistingClientRecord(
 
   /** Birth date for a person, constitution date for an entity. */
   public LocalDate referenceDate() {
-    return isEntity() ? incorporationDate : dateOfBirth;
+    return dateOfBirth;
   }
 
   /** Name shown (masked) to the caller. */
