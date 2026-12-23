@@ -125,6 +125,23 @@ class SelfServiceSecurityFilterChainIntegrationTest {
   }
 
   @Test
+  void companyTypes_isPublicAndNotBlockedByAuthentication() throws Exception {
+    ResultMatcher notAuthBlocked =
+        result -> {
+          int status = result.getResponse().getStatus();
+          if (status == 401 || status == 403) {
+            throw new AssertionError(
+                "Expected public company types endpoint to not be blocked by auth, but was "
+                    + status);
+          }
+        };
+
+    mockMvc
+        .perform(get("/v1/self/registration/company-types").accept(MediaType.APPLICATION_JSON))
+        .andExpect(notAuthBlocked);
+  }
+
+  @Test
   void loanSimulationProducts_isPublicAndNotBlockedByAuthentication() throws Exception {
     ResultMatcher notAuthBlocked =
         result -> {
