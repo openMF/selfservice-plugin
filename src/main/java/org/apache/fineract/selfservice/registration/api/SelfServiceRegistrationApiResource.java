@@ -36,7 +36,9 @@ import org.apache.fineract.infrastructure.core.data.CommandProcessingResult;
 import org.apache.fineract.infrastructure.core.serialization.DefaultToApiJsonSerializer;
 import org.apache.fineract.selfservice.client.service.SelfServiceClientIdentifierReadPlatformService;
 import org.apache.fineract.selfservice.registration.SelfServiceApiConstants;
+import org.apache.fineract.selfservice.registration.data.CompanyTypeData;
 import org.apache.fineract.selfservice.registration.data.IdentityDocumentData;
+import org.apache.fineract.selfservice.registration.service.SelfServiceCompanyTypeReadPlatformService;
 import org.apache.fineract.selfservice.registration.service.SelfServiceRegistrationWritePlatformService;
 import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUser;
 import org.springframework.stereotype.Component;
@@ -52,6 +54,7 @@ public class SelfServiceRegistrationApiResource {
       selfServiceRegistrationWritePlatformService;
   private final DefaultToApiJsonSerializer<AppSelfServiceUser> toApiJsonSerializer;
   private final SelfServiceClientIdentifierReadPlatformService clientIdentifierReadPlatformService;
+  private final SelfServiceCompanyTypeReadPlatformService companyTypeReadPlatformService;
 
   /**
    * Creates a self-service registration request pending later confirmation.
@@ -163,5 +166,17 @@ public class SelfServiceRegistrationApiResource {
       description = "Returns all the available client identity documents supported")
   public List<IdentityDocumentData> retrieveAllClientIdentifiers() {
     return this.clientIdentifierReadPlatformService.retrieveClientIdentifiers();
+  }
+
+  @GET
+  @Path("company-types")
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "List the company types",
+      description =
+          "Returns the active values of the Constitution code. Entity self-enrollment sends one of"
+              + " them as clientNonPersonDetails.constitutionId.")
+  public List<CompanyTypeData> retrieveCompanyTypes() {
+    return this.companyTypeReadPlatformService.retrieveCompanyTypes();
   }
 }
