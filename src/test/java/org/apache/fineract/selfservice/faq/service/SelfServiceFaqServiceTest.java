@@ -87,6 +87,32 @@ class SelfServiceFaqServiceTest {
   }
 
   @Test
+  void eventsForQuestionsPublishedOnlyInTheRequestedLanguageAreStored() {
+    final List<Template> localized =
+        List.of(
+            template("SELF_SERVICE_MOBILE_FAQ_QUESTION_2_EN", "Where is my statement?"),
+            template("SELF_SERVICE_MOBILE_FAQ_RESPONSE_2_EN", "Open the account menu."));
+    when(templates.findByEntityAndType(TemplateEntity.CLIENT, TemplateType.SMS))
+        .thenReturn(localized);
+
+    assertEquals("MOBILE_2", service.catalog("MOBILE", "en-US").getItems().getFirst().getKey());
+    assertTrue(service.record("t", 5L, "MOBILE", FaqEventType.VIEW, "MOBILE_2", null, null, "en-US"));
+    verify(events)
+        .insert(
+            eq("MOBILE"),
+            eq(FaqEventType.VIEW),
+            eq(2),
+            isNull(),
+            isNull(),
+            eq("EN"),
+            any(LocalDateTime.class));
+    assertFalse(
+        service.record("t", 5L, "MOBILE", FaqEventType.HELPFUL, "MOBILE_2", null, null, "es"));
+    assertFalse(
+        service.record("t", 5L, "MOBILE", FaqEventType.VIEW, "MOBILE_2", null, null, null));
+  }
+
+  @Test
   void unknownQuestionsAreNotStored() {
     assertFalse(
         service.record("default", 5L, "MOBILE", FaqEventType.VIEW, "MOBILE_9", null, null, "es"));
