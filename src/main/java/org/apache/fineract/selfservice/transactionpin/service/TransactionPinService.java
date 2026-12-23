@@ -17,6 +17,7 @@ import org.apache.fineract.infrastructure.core.util.TransactionDateUtil;
 import org.apache.fineract.selfservice.stepup.domain.StepUpAction;
 import org.apache.fineract.selfservice.stepup.exception.StepUpException;
 import org.apache.fineract.selfservice.stepup.service.StepUpSettingsProvider;
+import org.apache.fineract.selfservice.transactionpin.data.TransactionPinAdminResultData;
 import org.apache.fineract.selfservice.transactionpin.data.TransactionPinResultData;
 import org.apache.fineract.selfservice.transactionpin.data.TransactionPinStatusData;
 import org.apache.fineract.selfservice.transactionpin.domain.TransactionAuthorizationChallenge;
@@ -131,13 +132,31 @@ public class TransactionPinService {
 
   /**
    * Why an additional (possession) factor is required on top of the PIN, or empty when it is not:
-   * {@code amount.threshold} (AC-11) or {@code recent.recovery} (post-recovery restriction).
+   * {@code amount.threshold} (AC-11), {@code amount.daily.threshold} (the day's total with this
+   * operation) or {@code recent.recovery} (post-recovery restriction).
+   *
+   * <p>When the daily total matters the PIN row is locked, so the total cannot change before the
+   * caller's transaction ends (see {@link #recordAuthorizedAmount}). The lock comes before any
+   * other check: consuming a grant must lock the PIN row before the grant, like a PIN change does,
+   * or the two could deadlock.
    */
-  @Transactional(readOnly = true)
-  public Optional<String> additionalFactorReason(final Long userId, final BigDecimal amount) {
+  @Transactional
+  public Optional<String> additionalFactorReason(
+      final Long userId, final StepUpAction action, final BigDecimal amount) {
     final TransactionPinSettings settings = settings();
+    final boolean countsToday = settings.countsTowardsDailyTotal(action, amount);
+    final BigDecimal authorizedToday =
+        countsToday
+            ? credentialRepository
+                .findByAppUserIdForUpdate(userId)
+                .map(credential -> credential.dailyAmountOn(now().toLocalDate()))
+                .orElse(BigDecimal.ZERO)
+            : BigDecimal.ZERO;
     if (settings.amountNeedsAdditionalFactor(amount)) {
       return Optional.of("amount.threshold");
+    }
+    if (countsToday && settings.dailyTotalNeedsAdditionalFactor(authorizedToday.add(amount))) {
+      return Optional.of("amount.daily.threshold");
     }
     if (settings.postResetRestrictionHours() > 0) {
       final Optional<TransactionPinCredential> credential =
@@ -156,10 +175,32 @@ public class TransactionPinService {
   }
 
   /**
+   * Adds the real amount of an operation whose authorization was just consumed to the user's daily
+   * total. Runs in the caller's transaction: if the operation rolls back, so does the total.
+   */
+  @Transactional
+  public void recordAuthorizedAmount(
+      final Long userId, final StepUpAction action, final BigDecimal amount) {
+    if (!settings().countsTowardsDailyTotal(action, amount)) {
+      return;
+    }
+    credentialRepository
+        .findByAppUserIdForUpdate(userId)
+        .ifPresent(
+            credential -> {
+              credential.addDailyAmount(amount, now().toLocalDate());
+              credentialRepository.saveAndFlush(credential);
+            });
+  }
+
+  /**
    * Refuses to start a PIN challenge when the PIN cannot be used: not enrolled, locked, waiting for
    * a reset, disabled, or the server pepper is missing.
+   *
+   * <p>It runs inside the caller's transaction, which commits despite a refusal. Without the same
+   * {@code noRollbackFor} here that commit fails and the refusal reaches the client as a 500.
    */
-  @Transactional(readOnly = true)
+  @Transactional(readOnly = true, noRollbackFor = StepUpException.class)
   public void requireUsable(final Long userId) {
     final TransactionPinSettings settings = settings();
     if (!settings.enabled()) {
@@ -228,6 +269,10 @@ public class TransactionPinService {
             ? settings.protectedActions().stream().map(Enum::name).sorted().toList()
             : List.of(),
         settings.additionalFactorThreshold(),
+        settings.additionalFactorDailyThreshold(),
+        settings.additionalFactorDailyThreshold() == null
+            ? null
+            : credential.map(c -> c.dailyAmountOn(now.toLocalDate())).orElse(BigDecimal.ZERO),
         restrictedUntil,
         settings.challengeTtlSeconds(),
         settings.grantTtlSeconds(),
@@ -509,10 +554,57 @@ public class TransactionPinService {
   }
 
   // ---------------------------------------------------------------------------------------------
+  // Staff
+  // ---------------------------------------------------------------------------------------------
+
+  /**
+   * Changes the state of a user's PIN for a staff member. Every change voids the open challenges and
+   * unused grants. It works while the tenant has the PIN switched off, so a compromised PIN can be
+   * blocked at any time. The event carries the staff member, never their address.
+   *
+   * @throws TransactionPinException {@code not.enrolled} without a PIN, or {@code disabled} when a
+   *     reset is required of a disabled PIN (enable it first)
+   */
+  @Transactional
+  public TransactionPinAdminResultData administer(
+      final Long userId, final TransactionPinAdminCommand command, final Long staffId) {
+    final TransactionPinCredential credential =
+        credentialRepository
+            .findByAppUserIdForUpdate(userId)
+            .orElseThrow(TransactionPinException::notEnrolled);
+    final LocalDateTime now = now();
+    final TransactionPinCredential.State before = credential.getState();
+    final boolean changes =
+        switch (command) {
+          case REQUIRE_RESET -> {
+            if (before == TransactionPinCredential.State.DISABLED) {
+              throw TransactionPinException.pinDisabled();
+            }
+            yield before != TransactionPinCredential.State.RESET_REQUIRED;
+          }
+          case DISABLE -> before != TransactionPinCredential.State.DISABLED;
+          case ENABLE -> before == TransactionPinCredential.State.DISABLED;
+        };
+    if (!changes) {
+      return new TransactionPinAdminResultData(credential.status(now).name(), false);
+    }
+    if (command == TransactionPinAdminCommand.DISABLE) {
+      credential.markDisabled();
+    } else {
+      credential.markResetRequired();
+    }
+    credentialRepository.saveAndFlush(credential);
+    invalidateAuthorizations(userId);
+    publish(command.event(), userId, null, "staff." + staffId, now, null);
+    return new TransactionPinAdminResultData(credential.status(now).name(), true);
+  }
+
+  // ---------------------------------------------------------------------------------------------
   // Helpers
   // ---------------------------------------------------------------------------------------------
 
-  private TransactionPinSettings requireEnabledAndConfigured() {
+  /** The policy, or a refusal when the PIN cannot be set up or changed for this tenant. */
+  public TransactionPinSettings requireEnabledAndConfigured() {
     if (!isActiveForTenant()) {
       throw TransactionPinException.featureDisabled();
     }

@@ -40,6 +40,7 @@ import org.apache.fineract.portfolio.client.exception.ClientNotFoundException;
 import org.apache.fineract.selfservice.account.data.RemittanceConfirmRequest;
 import org.apache.fineract.selfservice.account.data.RemittancePayoutRequest;
 import org.apache.fineract.selfservice.account.data.RemittancePrepareRequest;
+import org.apache.fineract.selfservice.account.data.RemittanceRecipientRequest;
 import org.apache.fineract.selfservice.account.data.RemittanceResponse;
 import org.apache.fineract.selfservice.account.domain.SelfServiceRemittance;
 import org.apache.fineract.selfservice.account.domain.SelfServiceRemittanceRepository;
@@ -132,7 +133,7 @@ class RemittanceServiceTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"assign", "confirm", "unassign", "reject"})
+  @ValueSource(strings = {"find", "validateRecipient", "assign", "confirm", "unassign", "reject"})
   void payoutOperations_rejectDisabledGatewayBeforeHttpOrAudit(String operation) {
     RemittanceExternalService adapter = gatewayAdapter(false);
     MockRestServiceServer gateway = mockGateway(adapter);
@@ -144,6 +145,9 @@ class RemittanceServiceTest {
             GeneralPlatformDomainRuleException.class,
             () -> {
               switch (operation) {
+                case "find" -> service.findRemittance("RIA", "PIN1");
+                case "validateRecipient" ->
+                    service.validateRecipient("RIA", "PIN1", new RemittanceRecipientRequest());
                 case "assign" -> service.assignPayout("RIA", "PIN1", request);
                 case "confirm" -> service.confirmPayout("RIA", "PIN1", request);
                 case "unassign" -> service.unassignPayout("RIA", "PIN1", request);

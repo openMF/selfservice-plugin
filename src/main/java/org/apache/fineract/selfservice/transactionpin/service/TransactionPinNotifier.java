@@ -35,7 +35,16 @@ public class TransactionPinNotifier {
   public enum Change {
     ENROLLED("configuraste tu NIP de transacciones", "you set up your transaction PIN"),
     CHANGED("cambiaste tu NIP de transacciones", "you changed your transaction PIN"),
-    RECOVERED("restableciste tu NIP de transacciones", "you reset your transaction PIN");
+    RECOVERED("restableciste tu NIP de transacciones", "you reset your transaction PIN"),
+    RESET_REQUIRED_BY_STAFF(
+        "tu institución pidió que restablezcas tu NIP de transacciones",
+        "your institution requires you to reset your transaction PIN"),
+    DISABLED_BY_STAFF(
+        "tu institución deshabilitó tu NIP de transacciones",
+        "your institution disabled your transaction PIN"),
+    ENABLED_BY_STAFF(
+        "tu institución volvió a habilitar tu NIP de transacciones; restablécelo para usarlo",
+        "your institution enabled your transaction PIN again; reset it to use it");
 
     private final String spanish;
     private final String english;

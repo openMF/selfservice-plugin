@@ -41,9 +41,11 @@ public class TransactionPinDataValidator {
   public static final String CONFIRM_PIN = "confirmPin";
   public static final String CURRENT_PIN = "currentPin";
   public static final String NEW_PIN = "newPin";
+  public static final String PASSWORD = "password";
+  static final int MAX_PASSWORD_LENGTH = 256;
 
-  static final Set<String> ENROLL_PARAMETERS = Set.of(PIN, CONFIRM_PIN);
-  static final Set<String> CHANGE_PARAMETERS = Set.of(CURRENT_PIN, NEW_PIN, CONFIRM_PIN);
+  static final Set<String> ENROLL_PARAMETERS = Set.of(PIN, CONFIRM_PIN, PASSWORD);
+  static final Set<String> CHANGE_PARAMETERS = Set.of(CURRENT_PIN, NEW_PIN, CONFIRM_PIN, PASSWORD);
   static final Set<String> RESET_PARAMETERS = Set.of(NEW_PIN, CONFIRM_PIN);
   static final Set<String> VERIFY_PARAMETERS = Set.of(PIN);
   static final Set<String> CHALLENGE_PARAMETERS = Set.of("operationType", "payload", "details");
@@ -59,8 +61,15 @@ public class TransactionPinDataValidator {
 
   private final FromJsonHelper fromApiJsonHelper;
 
-  /** A new PIN and its confirmation. */
-  public record NewPinRequest(String pin, String confirmation) {
+  /**
+   * A new PIN and its confirmation, plus the account password when the request carries one
+   * (enrolment only; recovery has none).
+   */
+  public record NewPinRequest(String pin, String confirmation, String password) {
+    public NewPinRequest(final String pin, final String confirmation) {
+      this(pin, confirmation, null);
+    }
+
     @Override
     public String toString() {
       return "NewPinRequest[redacted]";
@@ -68,7 +77,8 @@ public class TransactionPinDataValidator {
   }
 
   /** The current PIN plus a new PIN and its confirmation. */
-  public record ChangePinRequest(String currentPin, String newPin, String confirmation) {
+  public record ChangePinRequest(
+      String currentPin, String newPin, String confirmation, String password) {
     @Override
     public String toString() {
       return "ChangePinRequest[redacted]";
@@ -194,8 +204,9 @@ public class TransactionPinDataValidator {
     final List<ApiParameterError> errors = new ArrayList<>();
     final String pin = required(element, PIN, errors);
     final String confirmation = required(element, CONFIRM_PIN, errors);
+    final String password = optionalPassword(element, errors);
     throwIfErrors(errors);
-    return new NewPinRequest(pin, confirmation);
+    return new NewPinRequest(pin, confirmation, password);
   }
 
   public ChangePinRequest validateChange(final String json) {
@@ -204,8 +215,9 @@ public class TransactionPinDataValidator {
     final String current = required(element, CURRENT_PIN, errors);
     final String pin = required(element, NEW_PIN, errors);
     final String confirmation = required(element, CONFIRM_PIN, errors);
+    final String password = optionalPassword(element, errors);
     throwIfErrors(errors);
-    return new ChangePinRequest(current, pin, confirmation);
+    return new ChangePinRequest(current, pin, confirmation, password);
   }
 
   public NewPinRequest validateReset(final String json) {
@@ -244,6 +256,23 @@ public class TransactionPinDataValidator {
       return null;
     }
     return value.trim();
+  }
+
+  /**
+   * The account password, passed on untouched (never trimmed: spaces can be part of it). Whether it
+   * is required depends on the tenant setting, which the service decides.
+   */
+  private String optionalPassword(final JsonElement element, final List<ApiParameterError> errors) {
+    final String value = fromApiJsonHelper.extractStringNamed(PASSWORD, element);
+    if (value != null && value.length() > MAX_PASSWORD_LENGTH) {
+      new DataValidatorBuilder(errors)
+          .resource(RESOURCE)
+          .reset()
+          .parameter(PASSWORD)
+          .failWithCode("exceeds.max.length", "The parameter 'password' is too long.");
+      return null;
+    }
+    return value;
   }
 
   private static void throwIfErrors(final List<ApiParameterError> errors) {
