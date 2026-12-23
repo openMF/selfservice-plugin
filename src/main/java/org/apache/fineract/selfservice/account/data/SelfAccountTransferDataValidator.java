@@ -145,8 +145,9 @@ public class SelfAccountTransferDataValidator {
     final DataValidatorBuilder baseDataValidator =
         new DataValidatorBuilder(dataValidationErrors).resource(ACCOUNT_TRANSFER_RESOURCE_NAME);
 
-    final Long fromOfficeId =
-        this.fromApiJsonHelper.extractLongNamed(fromOfficeIdParamName, element);
+    // Read as text so that a value that is not a whole number is a validation error, not a 500.
+    final String fromOfficeId =
+        this.fromApiJsonHelper.extractStringNamed(fromOfficeIdParamName, element);
     baseDataValidator
         .reset()
         .parameter(fromOfficeIdParamName)
@@ -154,8 +155,8 @@ public class SelfAccountTransferDataValidator {
         .notNull()
         .longGreaterThanZero();
 
-    final Long fromClientId =
-        this.fromApiJsonHelper.extractLongNamed(fromClientIdParamName, element);
+    final String fromClientId =
+        this.fromApiJsonHelper.extractStringNamed(fromClientIdParamName, element);
     baseDataValidator
         .reset()
         .parameter(fromClientIdParamName)
@@ -163,8 +164,8 @@ public class SelfAccountTransferDataValidator {
         .notNull()
         .longGreaterThanZero();
 
-    final Long fromAccountId =
-        this.fromApiJsonHelper.extractLongNamed(fromAccountIdParamName, element);
+    final String fromAccountId =
+        this.fromApiJsonHelper.extractStringNamed(fromAccountIdParamName, element);
     baseDataValidator
         .reset()
         .parameter(fromAccountIdParamName)
@@ -181,7 +182,8 @@ public class SelfAccountTransferDataValidator {
         .notNull()
         .isOneOfTheseValues(Integer.valueOf(1), Integer.valueOf(2));
 
-    final Long toOfficeId = this.fromApiJsonHelper.extractLongNamed(toOfficeIdParamName, element);
+    final String toOfficeId =
+        this.fromApiJsonHelper.extractStringNamed(toOfficeIdParamName, element);
     baseDataValidator
         .reset()
         .parameter(toOfficeIdParamName)
@@ -189,7 +191,8 @@ public class SelfAccountTransferDataValidator {
         .notNull()
         .longGreaterThanZero();
 
-    final Long toClientId = this.fromApiJsonHelper.extractLongNamed(toClientIdParamName, element);
+    final String toClientId =
+        this.fromApiJsonHelper.extractStringNamed(toClientIdParamName, element);
     baseDataValidator
         .reset()
         .parameter(toClientIdParamName)
@@ -197,7 +200,8 @@ public class SelfAccountTransferDataValidator {
         .notNull()
         .longGreaterThanZero();
 
-    final Long toAccountId = this.fromApiJsonHelper.extractLongNamed(toAccountIdParamName, element);
+    final String toAccountId =
+        this.fromApiJsonHelper.extractStringNamed(toAccountIdParamName, element);
     baseDataValidator
         .reset()
         .parameter(toAccountIdParamName)
@@ -250,9 +254,17 @@ public class SelfAccountTransferDataValidator {
     throwExceptionIfValidationWarningsExist(dataValidationErrors);
 
     SelfAccountTemplateData fromAccount =
-        new SelfAccountTemplateData(fromAccountId, fromAccountType, fromClientId, fromOfficeId);
+        new SelfAccountTemplateData(
+            Long.valueOf(fromAccountId),
+            fromAccountType,
+            Long.valueOf(fromClientId),
+            Long.valueOf(fromOfficeId));
     SelfAccountTemplateData toAccount =
-        new SelfAccountTemplateData(toAccountId, toAccountType, toClientId, toOfficeId);
+        new SelfAccountTemplateData(
+            Long.valueOf(toAccountId),
+            toAccountType,
+            Long.valueOf(toClientId),
+            Long.valueOf(toOfficeId));
 
     validateUserAccounts(fromAccount, toAccount, baseDataValidator, type);
     throwExceptionIfValidationWarningsExist(dataValidationErrors);
