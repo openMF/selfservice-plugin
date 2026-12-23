@@ -155,10 +155,10 @@ public class SelfServiceFaqService {
    * Usage of {@code channel} in the last {@code days} days (UTC), top {@code limit} of each list.
    */
   @Transactional(readOnly = true)
-  public FaqStatsData stats(final String channel, final int days, final int limit) {
+  public FaqStatsData stats(final String channel, final int days, final int limit, final String locale) {
     final LocalDateTime from = LocalDateTime.now(ZoneOffset.UTC).minusDays(days);
     final Map<Integer, FaqItemData> published =
-        items(channel, null).stream()
+        items(channel, FaqCatalog.language(locale)).stream()
             .collect(Collectors.toMap(FaqItemData::getNumber, Function.identity(), (a, b) -> a));
     final List<QuestionUsage> questions = new ArrayList<>();
     for (final FaqEventRepository.QuestionCounts c :
