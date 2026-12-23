@@ -55,6 +55,14 @@ class ActivitySettingsTest {
   }
 
   @Test
+  void invalidBooleanValuesKeepTheDefault() {
+    assertTrue(ActivitySettings.fromProperties(Map.of("enabled", "tru")).enabled());
+    assertTrue(ActivitySettings.fromProperties(Map.of("enabled", "unexpected")).enabled());
+    assertFalse(ActivitySettings.fromProperties(Map.of("enabled", " false ")).enabled());
+    assertTrue(ActivitySettings.fromProperties(Map.of("enabled", " yes ")).enabled());
+  }
+
+  @Test
   void enabledOnlyTurnsOffWithSomethingOtherThanTrue_butABlankKeepsTheDefault() {
     assertTrue(ActivitySettings.fromProperties(Map.of("enabled", "TRUE")).enabled());
     assertTrue(ActivitySettings.fromProperties(Map.of("enabled", " ")).enabled());

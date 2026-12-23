@@ -37,7 +37,11 @@ public record ActivitySettings(boolean enabled, int retentionDays, int maxPageSi
     if (raw == null || raw.isBlank()) {
       return fallback;
     }
-    return "true".equalsIgnoreCase(raw.trim());
+    return switch (raw.trim().toLowerCase(java.util.Locale.ROOT)) {
+      case "true", "yes" -> true;
+      case "false", "no" -> false;
+      default -> fallback;
+    };
   }
 
   private static int parseInt(final String raw, final int fallback, final int min, final int max) {
