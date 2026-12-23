@@ -74,7 +74,8 @@ public class DeviceFingerprintUtil {
     }
     String xff = request.getHeader("X-Forwarded-For");
     if (StringUtils.isNotBlank(xff)) {
-      String first = xff.split(",")[0].trim();
+      int separator = xff.indexOf(',');
+      String first = (separator < 0 ? xff : xff.substring(0, separator)).trim();
       if (StringUtils.isNotBlank(first)) {
         return first;
       }

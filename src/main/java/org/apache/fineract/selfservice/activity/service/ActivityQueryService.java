@@ -16,6 +16,7 @@ import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.apache.fineract.selfservice.activity.data.ActivityData;
 import org.apache.fineract.selfservice.activity.data.ActivityPageData;
+import org.apache.fineract.selfservice.activity.domain.ActivityOutcome;
 import org.apache.fineract.selfservice.activity.domain.ActivityType;
 import org.apache.fineract.selfservice.activity.domain.SelfServiceActivity;
 import org.apache.fineract.selfservice.activity.domain.SelfServiceActivityRepository;
@@ -50,17 +51,33 @@ public class ActivityQueryService {
       final Collection<ActivityType> types,
       final Integer offset,
       final Integer limit) {
+    return feed(userId, types, offset, limit, null);
+  }
+
+  /** Returns the user's activity, optionally restricted to a single outcome. */
+  @Transactional(readOnly = true)
+  public ActivityPageData feed(
+      final Long userId,
+      final Collection<ActivityType> types,
+      final Integer offset,
+      final Integer limit,
+      final ActivityOutcome outcome) {
     final int max = settingsProvider.current().maxPageSize();
     final int pageSize = limit == null ? Math.min(DEFAULT_LIMIT, max) : clamp(limit, 1, max);
     final long start = offset == null ? 0L : Math.max(0L, offset);
     final Collection<ActivityType> wanted =
         types == null || types.isEmpty() ? EnumSet.allOf(ActivityType.class) : types;
 
-    final long total = repository.countFeed(userId, wanted);
-    final List<ActivityData> items =
-        repository.findFeed(userId, wanted, new OffsetPageRequest(start, pageSize)).stream()
-            .map(ActivityQueryService::toData)
-            .toList();
+    final OffsetPageRequest page = new OffsetPageRequest(start, pageSize);
+    final long total =
+        outcome == null
+            ? repository.countFeed(userId, wanted)
+            : repository.countFeedByOutcome(userId, wanted, outcome);
+    final List<SelfServiceActivity> rows =
+        outcome == null
+            ? repository.findFeed(userId, wanted, page)
+            : repository.findFeedByOutcome(userId, wanted, outcome, page);
+    final List<ActivityData> items = rows.stream().map(ActivityQueryService::toData).toList();
     return new ActivityPageData(total, items);
   }
 

@@ -90,9 +90,15 @@ class SelfOfficesApiResourceTest {
         readPlatformService,
         serializer,
         apiRequestParameterHelper,
-        sqlValidator,
         selfServiceOfficeReadPlatformService,
-        environment);
+        new OfficeDiscovery(
+            officeSwaggerMapper,
+            readPlatformService,
+            serializer,
+            apiRequestParameterHelper,
+            sqlValidator,
+            selfServiceOfficeReadPlatformService,
+            environment));
   }
 
   private SelfOfficesApiResource officeResourceWithRealSerializer() {
@@ -451,7 +457,7 @@ class SelfOfficesApiResourceTest {
   @Test
   void retrieveNearestOffices_limitAboveConfiguredMaximum_isRejected() {
     mockAuthenticatedUserWithPermission();
-    environment.setProperty(SelfOfficesApiResource.NEAREST_MAX_LIMIT_PROPERTY, "8");
+    environment.setProperty(OfficeDiscovery.NEAREST_MAX_LIMIT_PROPERTY, "8");
 
     assertThrows(
         PlatformApiDataValidationException.class, () -> nearest("19.4", "-99.1", "9", null));
@@ -461,7 +467,7 @@ class SelfOfficesApiResourceTest {
   @Test
   void retrieveNearestOffices_limitWithinConfiguredMaximum_isAccepted() {
     mockAuthenticatedUserWithPermission();
-    environment.setProperty(SelfOfficesApiResource.NEAREST_MAX_LIMIT_PROPERTY, "8");
+    environment.setProperty(OfficeDiscovery.NEAREST_MAX_LIMIT_PROPERTY, "8");
     when(selfServiceOfficeReadPlatformService.retrieveNearestOffices(any())).thenReturn(List.of());
 
     assertEquals("[]", nearest("19.4", "-99.1", "8", null));
