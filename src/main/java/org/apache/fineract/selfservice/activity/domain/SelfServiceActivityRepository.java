@@ -30,6 +30,23 @@ public interface SelfServiceActivityRepository extends JpaRepository<SelfService
           + " :types")
   long countFeed(@Param("userId") Long userId, @Param("types") Collection<ActivityType> types);
 
+  @Query(
+      "SELECT a FROM SelfServiceActivity a WHERE a.appUserId = :userId AND a.type IN :types"
+          + " AND a.outcome = :outcome ORDER BY a.createdAt DESC, a.id DESC")
+  List<SelfServiceActivity> findFeedByOutcome(
+      @Param("userId") Long userId,
+      @Param("types") Collection<ActivityType> types,
+      @Param("outcome") ActivityOutcome outcome,
+      org.springframework.data.domain.Pageable pageable);
+
+  @Query(
+      "SELECT COUNT(a) FROM SelfServiceActivity a WHERE a.appUserId = :userId"
+          + " AND a.type IN :types AND a.outcome = :outcome")
+  long countFeedByOutcome(
+      @Param("userId") Long userId,
+      @Param("types") Collection<ActivityType> types,
+      @Param("outcome") ActivityOutcome outcome);
+
   /** Used to throttle noisy event types (one failed login per minute, see ActivityLogService). */
   @Query(
       "SELECT COUNT(a) FROM SelfServiceActivity a WHERE a.appUserId = :userId AND a.type = :type"

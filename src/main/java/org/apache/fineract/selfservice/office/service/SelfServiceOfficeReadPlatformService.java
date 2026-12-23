@@ -10,6 +10,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import org.apache.fineract.organisation.office.exception.OfficeNotFoundException;
+import org.apache.fineract.selfservice.office.data.BranchData;
 import org.apache.fineract.selfservice.office.data.NearestOfficeData;
 import org.apache.fineract.selfservice.office.data.NearestOfficeSearch;
 import org.apache.fineract.selfservice.office.data.OfficeDetailsData;
@@ -23,6 +24,19 @@ import org.apache.fineract.selfservice.office.data.SelfOfficeWorkingHoursData;
  * user's organizational hierarchy.
  */
 public interface SelfServiceOfficeReadPlatformService {
+  /** Profiles for office IDs already authorized by the core office lookup. */
+  Map<Long, BranchData.Profile> profiles(List<Long> permittedIds);
+
+  boolean serviceExists(String code);
+
+  java.util.Set<Long> offering(List<Long> permittedIds, String code);
+
+  /** Active catalog entries, optionally narrowed to a single service code. */
+  List<BranchData.Service> catalog(String code);
+
+  List<BranchData.Stop> mobileStops(Long officeId);
+
+  List<NearestOfficeData> retrieveNearestOffices(NearestOfficeSearch search, String code);
 
   /**
    * Retrieves the full profile of the given office.

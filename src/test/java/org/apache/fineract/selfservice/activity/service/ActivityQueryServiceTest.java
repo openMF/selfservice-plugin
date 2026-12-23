@@ -121,6 +121,29 @@ class ActivityQueryServiceTest {
   }
 
   @Test
+  void outcomeFiltersBothTheCountAndThePageForTheSameUser() {
+    when(repository.countFeedByOutcome(eq(7L), any(), eq(ActivityOutcome.FAILURE))).thenReturn(3L);
+    when(repository.findFeedByOutcome(eq(7L), any(), eq(ActivityOutcome.FAILURE), any()))
+        .thenReturn(List.of());
+
+    final ActivityPageData page =
+        service.feed(7L, EnumSet.of(ActivityType.LOGIN), 5, 10, ActivityOutcome.FAILURE);
+
+    assertEquals(3L, page.totalFilteredRecords());
+    final ArgumentCaptor<Pageable> pageable = ArgumentCaptor.forClass(Pageable.class);
+    verify(repository)
+        .findFeedByOutcome(
+            eq(7L),
+            eq(EnumSet.of(ActivityType.LOGIN)),
+            eq(ActivityOutcome.FAILURE),
+            pageable.capture());
+    assertEquals(5L, pageable.getValue().getOffset());
+    verify(repository)
+        .countFeedByOutcome(
+            eq(7L), eq(EnumSet.of(ActivityType.LOGIN)), eq(ActivityOutcome.FAILURE));
+  }
+
+  @Test
   void onlyTheGivenUsersRowsAreEverRequested() {
     service.feed(7L, null, 0, 10);
 

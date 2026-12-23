@@ -19,6 +19,14 @@ Customers can view the logins and sensitive actions of their own account to spot
 GET /v1/self/activity?limit=20&offset=0&type=LOGIN,TRANSFER_CONFIRMED
 ```
 
+To show only failed actions, add the optional `outcome` parameter. Supported values
+are `SUCCESS` and `FAILURE` (case insensitive). An unsupported value returns HTTP 400.
+The total and page items both reflect the filter.
+
+```http
+GET /v1/self/activity?type=LOGIN_FAILED&outcome=FAILURE
+```
+
 ## Response Format
 
 ```json

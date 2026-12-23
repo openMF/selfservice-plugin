@@ -18,3 +18,7 @@ settings:
   timeout: 0
   followRedirects: true
   maxRedirects: 5
+docs: |
+  Filter by serviceCode to find operating offices offering a catalog service.
+  With includeAllOffices=true&serviceCode=REMITTANCE, the service filter uses the expanded office list.
+  Disabled offices, inactive assignments and inactive catalog entries are excluded.

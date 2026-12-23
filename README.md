@@ -220,6 +220,15 @@ Pre-built snapshots are published to JFrog Artifactory:
 
 👉 [Download latest JAR](https://mifos.jfrog.io/ui/native/libs-snapshot-local/community/mifos/selfservice-plugin/1.16.0-SNAPSHOT/)
 
+## Branch discovery rollout
+
+Before relying on Savings branch closures or service deactivations, upgrade all
+instances serving self-service office searches and drain older instances.
+Older readers can still show disabled offices or inactive service assignments
+even when the tenant data is unchanged. During rollback, route office searches
+only to compatible instances or temporarily disable those routes until compatible
+readers are available again.
+
 ## API Reference
 
 All endpoints live under `/v1/self/`. Here's a summary of the available resources:
