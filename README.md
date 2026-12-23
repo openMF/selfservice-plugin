@@ -236,6 +236,7 @@ All endpoints live under `/v1/self/`. Here's a summary of the available resource
 | Base Path | Resource | Methods |
 |---|---|---|
 | `/v1/self/registration` | Self-Registration & Enrollment | `POST` |
+| `/v1/self/registration/company-types` | Company types for entity self-enrollment (public) | `GET` |
 | `/v1/self/authentication` | Login (HTTP Basic) | `POST` |
 | `/v1/self/password` | Forgot Password / Reset | `POST` |
 | `/v1/self/user` | Current User Profile (password change; step-up protected when enabled) | `PUT` |

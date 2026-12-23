@@ -94,8 +94,7 @@ class ExistingClientOnboardingServiceTest {
 
   private static ExistingClientRecord person(String email, String mobile) {
     return new ExistingClientRecord(
-        7L, "000000042", 1, 300, "Juan Perez", "Juan", null, "Perez", null, email, mobile, BIRTH,
-        null);
+        7L, "000000042", 1, 300, "Juan Perez", "Juan", null, "Perez", null, email, mobile, BIRTH);
   }
 
   private static ExistingClientLookup lookup() {
@@ -148,7 +147,7 @@ class ExistingClientOnboardingServiceTest {
 
     ExistingClientRecord inactive =
         new ExistingClientRecord(
-            7L, "1", 1, 600, "x", "x", null, "y", null, "a@b.mx", null, BIRTH, null);
+            7L, "1", 1, 600, "x", "x", null, "y", null, "a@b.mx", null, BIRTH);
     when(lookupRepository.findClient(eq(EXTERNAL_ID), any())).thenReturn(Optional.of(inactive));
     assertThatThrownBy(
             () ->
