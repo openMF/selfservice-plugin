@@ -1,0 +1,52 @@
+---
+title: Branches and services
+description: Find an operating branch, check required documents and locate the next mobile office stop.
+---
+
+Use a customer login with office read access. All paths below start at `/v1/self`.
+By default, office results use the customer's office hierarchy. The existing `includeAllOffices=true` option on the office list also excludes disabled offices.
+
+## Plan a visit
+
+1. Call `GET /services` for active services and choose a code.
+2. Call `GET /services/REMITTANCE` to read customer instructions and requirements.
+3. Call `GET /services/REMITTANCE/offices?latitude=19.43&longitude=-99.13&radiusKm=10`
+   for matching branches, nearest first. Omit the location parameters to list all matching offices.
+4. Call `GET /offices/12/services` for the local service name and working hours.
+
+Each requirement includes its type, name, description, mandatory flag and accepted document
+names. Requirements appear in display order. Office services keep `serviceId` and `serviceExternalId` for existing clients.
+The legacy fields `serviceName` and `serviceWorkingHours` mirror `name` and `workingHours`.
+Standalone services return an empty `requirements` array. An empty array means no requirements are recorded.
+
+## Office availability
+
+`GET /offices?serviceCode=REMITTANCE` filters the office list by catalog code.
+Use `GET /offices?includeAllOffices=true&serviceCode=REMITTANCE` to search all offices
+permitted by the expanded office list. Only active assignments to active services qualify.
+Disabled branches are omitted from both searches.
+
+For a saved office use `GET /offices/12`, `GET /offices/12/details` or
+`GET /offices/external-id/BR-12`. These include `officeType` and `status`. Disabled offices
+can include a customer-facing `statusReason` and a planned reopening date in
+`plannedReenableOn`. An active office may be outside working hours.
+
+## Mobile offices
+
+`GET /offices/12/mobile-stops` lists active stops in local time, starting with an ongoing
+stop or the next scheduled visit. A completed stop rolls over to next week.
+
+`GET /offices/nearest?latitude=19.43&longitude=-99.13&services=REMITTANCE`
+accepts catalog codes, existing service names and external IDs. All supplied services must match.
+Mobile offices use the coordinates of `nextStop` for distance and the visit interval for
+`openNow`. A mobile office without a scheduled stop or without coordinates for its next
+stop is omitted from distance results. Ranked requests accept `radiusKm` and `limit`
+with the same limits as nearest-office search. Both ranked endpoints default to five results or the configured maximum if lower. The maximum is set by `fineract.selfservice.offices.nearest.max-limit` and defaults to five. Omit coordinates, radius and limit on service discovery to list all matching offices.
+
+The `city` and `state` filters on nearest-office search match the registered office address, including for mobile offices. Stop addresses are free text. Distance and `openNow` still use the selected stop.
+
+## Older installations
+
+Without the Savings operational schema, offices default to active fixed branches. Existing
+office services remain available. Catalog and stop lists are empty when their tables are
+absent. During a partial upgrade, linked assignments stay hidden until both their availability and their catalog entry can be checked. Unknown or inactive catalog codes return HTTP 404 on direct catalog lookup.

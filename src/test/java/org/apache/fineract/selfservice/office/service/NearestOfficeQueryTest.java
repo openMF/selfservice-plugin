@@ -131,4 +131,36 @@ class NearestOfficeQueryTest {
             search(null, List.of(), "100%", null, null, null), HIERARCHY, true);
     assertEquals("%100!%%", query.args().get(1));
   }
+
+  @Test
+  void catalogSearchScopesMobileCandidatesBeforeDistanceRanking() {
+    var schema = new BranchDirectory.Schema(true, true, true, true, true);
+    var query =
+        NearestOfficeQuery.build(
+            search(2.0, List.of("cash"), null, null, null, null), HIERARCHY, true, schema, "REM");
+    assertEquals(query.args().size(), placeholders(query.sql()));
+    assertEquals(List.of(HIERARCHY, "REM", "cash", "cash", "cash"), query.args().subList(0, 5));
+    assertTrue(query.sql().contains("COALESCE(op.status,'ACTIVE')='ACTIVE'"));
+    assertTrue(
+        query
+            .sql()
+            .contains(
+                "AND (op.office_type='MOBILE' OR (1=1 AND CASE WHEN g.office_id IS NOT NULL"
+                    + " THEN g.latitude ELSE a.latitude END BETWEEN ? AND ?"
+                    + " AND CASE WHEN g.office_id IS NOT NULL THEN g.longitude ELSE a.longitude END"
+                    + " BETWEEN ? AND ?))"));
+    assertTrue(query.sql().contains("s.is_active=true"));
+    assertTrue(query.sql().contains("c.is_active=true"));
+    assertTrue(query.sql().contains("c.deleted_on IS NULL"));
+  }
+
+  @Test
+  void standaloneSearchDoesNotReferenceSavingsColumns() {
+    var query =
+        NearestOfficeQuery.build(
+            search(null, List.of("cash"), null, null, null, null), HIERARCHY, false);
+    assertFalse(query.sql().contains("catalog_service_id"));
+    assertFalse(query.sql().contains("s.is_active"));
+    assertFalse(query.sql().contains("m_office_operational_profile"));
+  }
 }

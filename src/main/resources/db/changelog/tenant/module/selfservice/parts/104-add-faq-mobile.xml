@@ -1,0 +1,311 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+
+ Copyright since 2026 Mifos Initiative
+
+ <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
+ of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+-->
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+
+    <!--
+        Frequently asked questions of the mobile app (GET /v1/self/faq?channel=MOBILE), stored as
+        message templates like the notifications: SELF_SERVICE_<CHANNEL>_FAQ_QUESTION_<n> and
+        SELF_SERVICE_<CHANNEL>_FAQ_RESPONSE_<n>. The unsuffixed pair is Spanish (es-MX, the product
+        default); "_EN" is English.
+
+        Starting catalog only. Each tenant reviews and edits its texts with the Fineract template
+        API (PUT /templates/{id}) whenever limits, fees, regulation or features change, adds
+        questions with the next number, and retires one by emptying its text. Every insert is
+        guarded by its name, so a later run never overwrites what a tenant changed.
+
+        REVIEW PER TENANT before publishing: answers 2 (DiMo / QR), 3 (line registration) and
+        5 (SOFIPO, Prosofipo coverage) state regulatory or product facts that are not true for every
+        institution or every app version.
+
+        Answers are plain text; "&#10;" is a line break and "• " starts a list item.
+    -->
+
+    <changeSet author="fineract" id="ss-0104-1">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM m_template WHERE name = 'SELF_SERVICE_MOBILE_FAQ_QUESTION_1'
+            </sqlCheck>
+        </preConditions>
+        <insert tableName="m_template">
+            <column name="entity" valueNumeric="0"/>
+            <column name="type" valueNumeric="1"/>
+            <column name="name" value="SELF_SERVICE_MOBILE_FAQ_QUESTION_1"/>
+            <column name="text" value="¿Cómo descargo y empiezo a usar Banca Móvil?"/>
+        </insert>
+    </changeSet>
+
+    <changeSet author="fineract" id="ss-0104-2">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM m_template WHERE name = 'SELF_SERVICE_MOBILE_FAQ_RESPONSE_1'
+            </sqlCheck>
+        </preConditions>
+        <insert tableName="m_template">
+            <column name="entity" valueNumeric="0"/>
+            <column name="type" valueNumeric="1"/>
+            <column name="name" value="SELF_SERVICE_MOBILE_FAQ_RESPONSE_1"/>
+            <column name="text" value="Descárgala gratis en Google Play o App Store. Ingresa con tu usuario y contraseña de Banca Móvil (o regístrate si aún no tienes). Vincula tu número celular para mayor seguridad y para recibir transferencias con DiMo. Si tienes dudas, el proceso te guía paso a paso. ¡Estamos de tu lado desde el primer clic!"/>
+        </insert>
+    </changeSet>
+
+    <changeSet author="fineract" id="ss-0104-3">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM m_template WHERE name = 'SELF_SERVICE_MOBILE_FAQ_QUESTION_2'
+            </sqlCheck>
+        </preConditions>
+        <insert tableName="m_template">
+            <column name="entity" valueNumeric="0"/>
+            <column name="type" valueNumeric="1"/>
+            <column name="name" value="SELF_SERVICE_MOBILE_FAQ_QUESTION_2"/>
+            <column name="text" value="¿Puedo enviar o recibir dinero solo con el número de celular o con código QR?"/>
+        </insert>
+    </changeSet>
+
+    <changeSet author="fineract" id="ss-0104-4">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM m_template WHERE name = 'SELF_SERVICE_MOBILE_FAQ_RESPONSE_2'
+            </sqlCheck>
+        </preConditions>
+        <insert tableName="m_template">
+            <column name="entity" valueNumeric="0"/>
+            <column name="type" valueNumeric="1"/>
+            <column name="name" value="SELF_SERVICE_MOBILE_FAQ_RESPONSE_2"/>
+            <column name="text" value="Sí. Cumplimos con las nuevas reglas de Banxico (desde diciembre 2026). Puedes transferir usando:&#10;• Número celular de 10 dígitos (DiMo – el destinatario debe tenerlo vinculado)&#10;• Código QR&#10;• Número de tarjeta o CLABE&#10;El proceso es simple, con confirmación clara de los datos antes de enviar. Así de fácil y seguro."/>
+        </insert>
+    </changeSet>
+
+    <changeSet author="fineract" id="ss-0104-5">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM m_template WHERE name = 'SELF_SERVICE_MOBILE_FAQ_QUESTION_3'
+            </sqlCheck>
+        </preConditions>
+        <insert tableName="m_template">
+            <column name="entity" valueNumeric="0"/>
+            <column name="type" valueNumeric="1"/>
+            <column name="name" value="SELF_SERVICE_MOBILE_FAQ_QUESTION_3"/>
+            <column name="text" value="¿Qué pasa si no vinculo mi celular o no registro mi línea con CURP?"/>
+        </insert>
+    </changeSet>
+
+    <changeSet author="fineract" id="ss-0104-6">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM m_template WHERE name = 'SELF_SERVICE_MOBILE_FAQ_RESPONSE_3'
+            </sqlCheck>
+        </preConditions>
+        <insert tableName="m_template">
+            <column name="entity" valueNumeric="0"/>
+            <column name="type" valueNumeric="1"/>
+            <column name="name" value="SELF_SERVICE_MOBILE_FAQ_RESPONSE_3"/>
+            <column name="text" value="Podrás seguir consultando saldos y haciendo operaciones básicas por WiFi. Sin embargo, algunas funciones de seguridad (códigos SMS, activación en nuevo teléfono y ciertas transferencias) pueden verse limitadas. Te recomendamos completar el registro para que todo funcione sin contratiempos. Si necesitas ayuda, contáctanos."/>
+        </insert>
+    </changeSet>
+
+    <changeSet author="fineract" id="ss-0104-7">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM m_template WHERE name = 'SELF_SERVICE_MOBILE_FAQ_QUESTION_4'
+            </sqlCheck>
+        </preConditions>
+        <insert tableName="m_template">
+            <column name="entity" valueNumeric="0"/>
+            <column name="type" valueNumeric="1"/>
+            <column name="name" value="SELF_SERVICE_MOBILE_FAQ_QUESTION_4"/>
+            <column name="text" value="¿Es seguro usar la app? ¿Qué hago si olvido mi contraseña o veo un movimiento extraño?"/>
+        </insert>
+    </changeSet>
+
+    <changeSet author="fineract" id="ss-0104-8">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM m_template WHERE name = 'SELF_SERVICE_MOBILE_FAQ_RESPONSE_4'
+            </sqlCheck>
+        </preConditions>
+        <insert tableName="m_template">
+            <column name="entity" valueNumeric="0"/>
+            <column name="type" valueNumeric="1"/>
+            <column name="name" value="SELF_SERVICE_MOBILE_FAQ_RESPONSE_4"/>
+            <column name="text" value="Sí. Usamos encriptación, biometría y verificación en dos pasos. Si olvidas tu contraseña o te bloquean el usuario, recupéralo directamente en la app o llama a nuestro centro de atención. Ante cualquier movimiento no reconocido, repórtalo de inmediato desde la app o al teléfono de soporte. Tu dinero y tu tranquilidad son prioridad."/>
+        </insert>
+    </changeSet>
+
+    <changeSet author="fineract" id="ss-0104-9">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM m_template WHERE name = 'SELF_SERVICE_MOBILE_FAQ_QUESTION_5'
+            </sqlCheck>
+        </preConditions>
+        <insert tableName="m_template">
+            <column name="entity" valueNumeric="0"/>
+            <column name="type" valueNumeric="1"/>
+            <column name="name" value="SELF_SERVICE_MOBILE_FAQ_QUESTION_5"/>
+            <column name="text" value="¿Qué puedo hacer en la app y cómo está protegido mi dinero?"/>
+        </insert>
+    </changeSet>
+
+    <changeSet author="fineract" id="ss-0104-10">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM m_template WHERE name = 'SELF_SERVICE_MOBILE_FAQ_RESPONSE_5'
+            </sqlCheck>
+        </preConditions>
+        <insert tableName="m_template">
+            <column name="entity" valueNumeric="0"/>
+            <column name="type" valueNumeric="1"/>
+            <column name="name" value="SELF_SERVICE_MOBILE_FAQ_RESPONSE_5"/>
+            <column name="text" value="Consultar saldos y movimientos, transferencias SPEI, pagos de servicios y más operaciones cotidianas. Como SOFIPO autorizada por la CNBV, tus depósitos están protegidos por el Fondo de Protección (Prosofipo) hasta 25,000 UDIS por persona. Trabajamos bajo supervisión de las autoridades mexicanas para que operes con confianza."/>
+        </insert>
+    </changeSet>
+
+    <changeSet author="fineract" id="ss-0104-11">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM m_template WHERE name = 'SELF_SERVICE_MOBILE_FAQ_QUESTION_1_EN'
+            </sqlCheck>
+        </preConditions>
+        <insert tableName="m_template">
+            <column name="entity" valueNumeric="0"/>
+            <column name="type" valueNumeric="1"/>
+            <column name="name" value="SELF_SERVICE_MOBILE_FAQ_QUESTION_1_EN"/>
+            <column name="text" value="How do I download and start using Mobile Banking?"/>
+        </insert>
+    </changeSet>
+
+    <changeSet author="fineract" id="ss-0104-12">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM m_template WHERE name = 'SELF_SERVICE_MOBILE_FAQ_RESPONSE_1_EN'
+            </sqlCheck>
+        </preConditions>
+        <insert tableName="m_template">
+            <column name="entity" valueNumeric="0"/>
+            <column name="type" valueNumeric="1"/>
+            <column name="name" value="SELF_SERVICE_MOBILE_FAQ_RESPONSE_1_EN"/>
+            <column name="text" value="Download it for free from Google Play or the App Store. Sign in with your Mobile Banking username and password (or sign up if you don't have one yet). Link your mobile number for extra security and to receive transfers with DiMo. If you have questions, the app guides you step by step. We're on your side from the very first tap!"/>
+        </insert>
+    </changeSet>
+
+    <changeSet author="fineract" id="ss-0104-13">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM m_template WHERE name = 'SELF_SERVICE_MOBILE_FAQ_QUESTION_2_EN'
+            </sqlCheck>
+        </preConditions>
+        <insert tableName="m_template">
+            <column name="entity" valueNumeric="0"/>
+            <column name="type" valueNumeric="1"/>
+            <column name="name" value="SELF_SERVICE_MOBILE_FAQ_QUESTION_2_EN"/>
+            <column name="text" value="Can I send or receive money with just a mobile number or a QR code?"/>
+        </insert>
+    </changeSet>
+
+    <changeSet author="fineract" id="ss-0104-14">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM m_template WHERE name = 'SELF_SERVICE_MOBILE_FAQ_RESPONSE_2_EN'
+            </sqlCheck>
+        </preConditions>
+        <insert tableName="m_template">
+            <column name="entity" valueNumeric="0"/>
+            <column name="type" valueNumeric="1"/>
+            <column name="name" value="SELF_SERVICE_MOBILE_FAQ_RESPONSE_2_EN"/>
+            <column name="text" value="Yes. We follow Banxico's new rules (since December 2026). You can transfer using:&#10;• A 10-digit mobile number (DiMo – the recipient must have it linked)&#10;• A QR code&#10;• A card number or CLABE&#10;The process is simple, and you clearly confirm the details before sending. Easy and secure."/>
+        </insert>
+    </changeSet>
+
+    <changeSet author="fineract" id="ss-0104-15">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM m_template WHERE name = 'SELF_SERVICE_MOBILE_FAQ_QUESTION_3_EN'
+            </sqlCheck>
+        </preConditions>
+        <insert tableName="m_template">
+            <column name="entity" valueNumeric="0"/>
+            <column name="type" valueNumeric="1"/>
+            <column name="name" value="SELF_SERVICE_MOBILE_FAQ_QUESTION_3_EN"/>
+            <column name="text" value="What happens if I don't link my mobile number or register my line with my CURP?"/>
+        </insert>
+    </changeSet>
+
+    <changeSet author="fineract" id="ss-0104-16">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM m_template WHERE name = 'SELF_SERVICE_MOBILE_FAQ_RESPONSE_3_EN'
+            </sqlCheck>
+        </preConditions>
+        <insert tableName="m_template">
+            <column name="entity" valueNumeric="0"/>
+            <column name="type" valueNumeric="1"/>
+            <column name="name" value="SELF_SERVICE_MOBILE_FAQ_RESPONSE_3_EN"/>
+            <column name="text" value="You can still check balances and do basic operations over Wi-Fi. However, some security features (SMS codes, activation on a new phone and certain transfers) may be limited. We recommend completing the registration so everything works smoothly. If you need help, contact us."/>
+        </insert>
+    </changeSet>
+
+    <changeSet author="fineract" id="ss-0104-17">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM m_template WHERE name = 'SELF_SERVICE_MOBILE_FAQ_QUESTION_4_EN'
+            </sqlCheck>
+        </preConditions>
+        <insert tableName="m_template">
+            <column name="entity" valueNumeric="0"/>
+            <column name="type" valueNumeric="1"/>
+            <column name="name" value="SELF_SERVICE_MOBILE_FAQ_QUESTION_4_EN"/>
+            <column name="text" value="Is the app safe? What do I do if I forget my password or see a strange transaction?"/>
+        </insert>
+    </changeSet>
+
+    <changeSet author="fineract" id="ss-0104-18">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM m_template WHERE name = 'SELF_SERVICE_MOBILE_FAQ_RESPONSE_4_EN'
+            </sqlCheck>
+        </preConditions>
+        <insert tableName="m_template">
+            <column name="entity" valueNumeric="0"/>
+            <column name="type" valueNumeric="1"/>
+            <column name="name" value="SELF_SERVICE_MOBILE_FAQ_RESPONSE_4_EN"/>
+            <column name="text" value="Yes. We use encryption, biometrics and two-step verification. If you forget your password or your user is locked, recover it directly in the app or call our service center. If you see any transaction you don't recognize, report it right away from the app or to the support phone line. Your money and your peace of mind come first."/>
+        </insert>
+    </changeSet>
+
+    <changeSet author="fineract" id="ss-0104-19">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM m_template WHERE name = 'SELF_SERVICE_MOBILE_FAQ_QUESTION_5_EN'
+            </sqlCheck>
+        </preConditions>
+        <insert tableName="m_template">
+            <column name="entity" valueNumeric="0"/>
+            <column name="type" valueNumeric="1"/>
+            <column name="name" value="SELF_SERVICE_MOBILE_FAQ_QUESTION_5_EN"/>
+            <column name="text" value="What can I do in the app and how is my money protected?"/>
+        </insert>
+    </changeSet>
+
+    <changeSet author="fineract" id="ss-0104-20">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM m_template WHERE name = 'SELF_SERVICE_MOBILE_FAQ_RESPONSE_5_EN'
+            </sqlCheck>
+        </preConditions>
+        <insert tableName="m_template">
+            <column name="entity" valueNumeric="0"/>
+            <column name="type" valueNumeric="1"/>
+            <column name="name" value="SELF_SERVICE_MOBILE_FAQ_RESPONSE_5_EN"/>
+            <column name="text" value="Check balances and transactions, make SPEI transfers, pay for services and other everyday operations. As a SOFIPO authorized by the CNBV, your deposits are protected by the Protection Fund (Prosofipo) up to 25,000 UDIS per person. We operate under the supervision of the Mexican authorities so you can bank with confidence."/>
+        </insert>
+    </changeSet>
+</databaseChangeLog>

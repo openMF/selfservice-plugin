@@ -38,6 +38,15 @@ record NearestOfficeQuery(String sql, List<Object> args) {
    */
   static NearestOfficeQuery build(
       NearestOfficeSearch search, String hierarchy, boolean addressTableAvailable) {
+    return build(search, hierarchy, addressTableAvailable, BranchDirectory.Schema.LEGACY, null);
+  }
+
+  static NearestOfficeQuery build(
+      NearestOfficeSearch search,
+      String hierarchy,
+      boolean addressTableAvailable,
+      BranchDirectory.Schema schema,
+      String code) {
     final StringBuilder sql =
         new StringBuilder(
             "SELECT o.id, o.name, o.external_id, o.parent_id, p.name AS parent_name,"
@@ -47,10 +56,13 @@ record NearestOfficeQuery(String sql, List<Object> args) {
         addressTableAvailable
             ? ", a.latitude AS address_latitude, a.longitude AS address_longitude"
             : ", NULL AS address_latitude, NULL AS address_longitude");
+    if (schema.hasOperationalProfiles()) sql.append(", op.office_type");
     sql.append(
         " FROM m_office o"
             + " LEFT JOIN m_office p ON p.id = o.parent_id"
             + " LEFT JOIN m_selfservice_office_geolocation g ON g.office_id = o.id");
+    if (schema.hasOperationalProfiles())
+      sql.append(" LEFT JOIN m_office_operational_profile op ON op.office_id=o.id");
     if (addressTableAvailable) {
       sql.append(
           " LEFT JOIN m_office_address oa ON oa.office_id = o.id AND oa.id = (SELECT MAX(x.id)"
@@ -64,12 +76,15 @@ record NearestOfficeQuery(String sql, List<Object> args) {
     final List<Object> args = new ArrayList<>();
     sql.append(" WHERE o.hierarchy LIKE ?");
     args.add(hierarchy);
+    if (schema.hasOperationalProfiles())
+      sql.append(" AND COALESCE(op.status,'ACTIVE')='ACTIVE' AND (op.office_type='MOBILE' OR (1=1");
     sql.append(
         addressTableAvailable
             ? " AND (g.office_id IS NOT NULL"
                 + " OR (a.latitude IS NOT NULL AND a.longitude IS NOT NULL))"
             : " AND g.office_id IS NOT NULL");
 
+    if (schema.hasOperationalProfiles()) sql.append("))");
     if (search.name() != null) {
       sql.append(" AND LOWER(o.name) LIKE ? ESCAPE '").append(LIKE_ESCAPE).append('\'');
       args.add("%" + escapeLike(search.name().toLowerCase(Locale.ROOT)) + "%");
@@ -86,14 +101,35 @@ record NearestOfficeQuery(String sql, List<Object> args) {
       sql.append(" AND LOWER(sp.code_value) = ?");
       args.add(search.state().toLowerCase(Locale.ROOT));
     }
+    if (code != null) {
+      if (!schema.canReadLinkedServices()) sql.append(" AND 1=0");
+      else {
+        sql.append(
+            " AND EXISTS (SELECT 1 FROM m_selfservice_office_service s"
+                + schema.joinCatalog()
+                + " WHERE s.office_id=o.id"
+                + schema.available()
+                + " AND LOWER(c.code)=LOWER(?))");
+        args.add(code);
+      }
+    }
     for (String service : search.services()) {
       sql.append(
-          " AND EXISTS (SELECT 1 FROM m_selfservice_office_service s WHERE s.office_id = o.id"
-              + " AND (LOWER(s.service_external_id) = ? OR LOWER(s.service_name) = ?))");
+          " AND EXISTS (SELECT 1 FROM m_selfservice_office_service s"
+              + schema.joinCatalog()
+              + " WHERE s.office_id = o.id"
+              + schema.available()
+              + " AND (LOWER(s.service_external_id) = ? OR LOWER(s.service_name) = ?"
+              + (schema.canReadLinkedServices() ? " OR LOWER(c.code)=?" : "")
+              + "))");
+      if (schema.canReadLinkedServices()) args.add(service);
       args.add(service);
       args.add(service);
     }
 
+    // Registered coordinates cannot rule out a mobile stop. Apply its exact radius in Java.
+    if (schema.hasOperationalProfiles() && search.radiusKm() != null)
+      sql.append(" AND (op.office_type='MOBILE' OR (1=1");
     if (search.radiusKm() != null) {
       final GeoDistance.BoundingBox box =
           GeoDistance.around(search.latitude(), search.longitude(), search.radiusKm() * 1000);
@@ -109,6 +145,7 @@ record NearestOfficeQuery(String sql, List<Object> args) {
       }
     }
 
+    if (schema.hasOperationalProfiles() && search.radiusKm() != null) sql.append("))");
     sql.append(" ORDER BY o.id");
     return new NearestOfficeQuery(sql.toString(), List.copyOf(args));
   }

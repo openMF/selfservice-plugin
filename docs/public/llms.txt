@@ -62,6 +62,7 @@ A Spring Boot plugin (JAR) that extends Apache Fineract to provide customer-faci
 - Share Accounts: /user-guide/api-overview/share-accounts
 - Transfers & Beneficiaries: /user-guide/api-overview/transfers-beneficiaries
 - Products Catalog: /user-guide/api-overview/products-catalog
+- Branches and services: /user-guide/api-overview/branches-and-services
 - Reports & Surveys: /user-guide/api-overview/reports-surveys
 - Activity History: /user-guide/api-overview/activity-history
 
