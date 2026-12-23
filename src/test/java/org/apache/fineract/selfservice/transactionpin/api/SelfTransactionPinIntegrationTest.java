@@ -465,7 +465,7 @@ class SelfTransactionPinIntegrationTest extends SelfServiceIntegrationTestBase {
 
     Map<String, Object> product = new HashMap<>();
     product.put("name", "TransactionPin-Product-" + suffix);
-    product.put("shortName", suffix.substring(0, 4));
+    product.put("shortName", nextProductShortName());
     product.put("description", "MX-808 zero-fee savings product");
     product.put("currencyCode", "USD");
     product.put("digitsAfterDecimal", "4");
