@@ -169,7 +169,7 @@ public class SelfFaqApiResource {
     if (StringUtils.isBlank(header)) {
       return null;
     }
-    return header.split(",")[0].split(";")[0].trim();
+    return header.split(",", -1)[0].split(";", -1)[0].trim();
   }
 
   private static FaqEventType parseType(final String raw, final List<ApiParameterError> errors) {
