@@ -54,6 +54,7 @@ export default defineConfig({
                 { label: 'Basic Settings', slug: 'user-guide/configuration/basic-settings' },
                 { label: 'Notifications (Email / SMS)', slug: 'user-guide/configuration/notifications' },
                 { label: 'Step-up OTP Authentication', slug: 'user-guide/configuration/stepup-otp' },
+                { label: 'Help section (FAQ)', slug: 'user-guide/configuration/faq' },
                 { label: 'Transaction PIN', slug: 'user-guide/configuration/transaction-pin' },
                 { label: 'Transaction PIN Threat Model', slug: 'user-guide/configuration/transaction-pin-threat-model' },
               ],

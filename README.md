@@ -238,6 +238,7 @@ All endpoints live under `/v1/self/`. Here's a summary of the available resource
 | `/v1/self/accounttransfers` | Fund Transfers (Own + TPT) | `GET`, `POST` |
 | `/v1/self/stepup` | Step-up (OTP) authentication for sensitive operations | `GET`, `POST` |
 | `/v1/self/activity` | Activity history of the logged-in user (logins, transfers, beneficiary / profile / password changes, step-up) | `GET` |
+| `/v1/self/faq` | Help section: frequently asked questions per channel (`MOBILE`, `WEB`) from `m_template`, and anonymous usage events | `GET`, `POST` |
 | `/v1/self/beneficiaries/tpt` | Third-Party Transfer Beneficiaries | `GET`, `POST`, `PUT`, `DELETE` |
 | `/v1/self/loanproducts` | Loan Products Catalog | `GET` |
 | `/v1/self/savingsproducts` | Savings Products Catalog | `GET` |
@@ -428,6 +429,38 @@ It answers `{ "removed": true|false }` and works even when the tenant has switch
 The history gets `AUTHENTICATOR_ENROLLED`, `AUTHENTICATOR_REMOVED`, `AUTHENTICATOR_RESET`, `AUTHENTICATOR_LOCKED`, `RECOVERY_CODES_REGENERATED` and `RECOVERY_CODE_USED`, so a user can spot an account takeover. Spring `TotpEvent`s carry the same facts, never a code, a secret or a hash.
 
 Not in this version: security e-mails to the user when the authenticator is paired or removed, and a "required" mode that forces every client to pair one.
+
+## Help section (FAQ)
+
+The frequently asked questions of the apps live in each tenant's `m_template` table, like the notification texts, so every institution keeps its own answers up to date (limits, fees, regulation, new features) without a release.
+
+| Template name | Content |
+|---|---|
+| `SELF_SERVICE_<CHANNEL>_FAQ_QUESTION_<n>` | question number `n` of the channel (`MOBILE`, `WEB`, ...) |
+| `SELF_SERVICE_<CHANNEL>_FAQ_RESPONSE_<n>` | its answer: plain text, line breaks allowed, `• ` starts a list item |
+| `..._QUESTION_<n>_EN`, `..._RESPONSE_<n>_EN` | optional English variant (any two-letter language works the same way) |
+
+Liquibase `104` seeds five Spanish and English questions for `MOBILE`, each guarded by its name: later runs never overwrite a tenant's edits. **Review them per tenant before publishing**: answers 2, 3 and 5 state regulatory or product facts (DiMo / QR, line registration, SOFIPO and Prosofipo coverage) that are not true for every institution. Edit a text with the Fineract template API (`PUT /templates/{id}`), add a question with the next number, retire one by emptying its text.
+
+```
+GET /v1/self/faq?channel=MOBILE&locale=es        (self-service session)
+→ { "channel": "MOBILE", "language": "ES", "items": [ { "key": "MOBILE_1", "number": 1, "question": "...", "answer": "..." } ] }
+```
+
+Only complete pairs are returned, ordered by number; a language variant is used when it exists, Spanish otherwise. Clients must render answers as **text**, never as HTML.
+
+### Usage statistics
+
+The app reports what people do so the catalog grows from real needs:
+
+```
+POST /v1/self/faq/events   { "channel": "MOBILE", "type": "VIEW|SEARCH|HELPFUL|NOT_HELPFUL", "key": "MOBILE_1", "query": "...", "resultCount": 0, "locale": "es" }   → 204
+GET  /v1/selfservice/faq/stats?channel=MOBILE&days=30&limit=10      (permission READ_SELFSERVICE_FAQ_STATS)
+```
+
+- Events are **anonymous** (`m_selfservice_faq_event`): no user, no IP. Search text is normalized (lower case, no accents or punctuation, at most 80 characters) and every run of 3+ digits and every e-mail address is masked, so pasted account, card or phone numbers are never stored.
+- `key` must be a published question; `query` is required for `SEARCH`. Unknown questions, empty phrases and more than 60 events per user in 10 minutes are silently not counted (the answer is still `204`).
+- The statistics list the most opened questions (with their «Was this helpful?» answers), the most searched phrases and the searches that found nothing: the candidates for new questions. Events older than 400 days are deleted.
 
 ## Activity history
 
