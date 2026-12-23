@@ -124,6 +124,28 @@ VALUES (%s, %s, %s, %s);
 
     assertThat(roleId).as("Self Service User role must exist").isNotNull();
 
+    createCustomer(selfServiceUsername, officeId, roleId, clientId);
+    clientBody.put("officeId", nearestA);
+    clientBody.put("externalId", "childcli_" + uniqueSuffix);
+    clientBody.put("lastname", "child_" + uniqueSuffix);
+    int childClient =
+        staffRequest()
+            .body(clientBody)
+            .post(SelfServiceTestUtils.CONTEXT_PATH + "/api/v1/clients")
+            .then()
+            .statusCode(200)
+            .extract()
+            .path("clientId");
+    createCustomer("child_" + uniqueSuffix, nearestA, roleId, childClient);
+  }
+
+  private static RequestSpecification childRequest() {
+    return given(
+        SelfServiceTestUtils.requestSpecWithAuth(
+            getFineractPort(), "child_" + nearestSuffix, "password"));
+  }
+
+  private static void createCustomer(String username, int home, int roleId, int clientId) {
     executeSqlInPostgres(
         """
         WITH new_self_user AS (
@@ -133,7 +155,7 @@ VALUES (%s, %s, %s, %s);
                 password_never_expires, is_self_service_user, password_reset_required
             )
             VALUES (
-                1, %s, (SELECT password FROM m_appuser WHERE username = 'mifos' LIMIT 1), %s,
+                %s, %s, (SELECT password FROM m_appuser WHERE username = 'mifos' LIMIT 1), %s,
                 'OffTest', 'User', false, true, true, true, true, false, true, true, false
             )
             RETURNING id
@@ -144,7 +166,7 @@ VALUES (%s, %s, %s, %s);
         INSERT INTO m_selfservice_user_client_mapping(appuser_id, client_id)
         SELECT id, %s FROM new_self_user;
         """,
-        selfServiceUsername, selfServiceUsername + "@fineract.org", roleId, clientId);
+        home, username, username + "@fineract.org", roleId, clientId);
   }
 
   private static RequestSpecification staffRequest() {
@@ -801,5 +823,472 @@ VALUES (%s, %s, %s, %s);
         .get(SELF_OFFICES_PATH + "/nearest")
         .then()
         .statusCode(401);
+  }
+
+  @Test
+  void discoveryRequiresCustomerAuthentication() {
+    String services = SelfServiceTestUtils.CONTEXT_PATH + "/api/v1/self/services";
+    for (String path :
+        List.of(
+            services,
+            services + "/REMITTANCE",
+            services + "/REMITTANCE/offices",
+            SELF_OFFICES_PATH + "/1/mobile-stops")) {
+      given(SelfServiceTestUtils.requestSpec(getFineractPort())).get(path).then().statusCode(403);
+      staffRequest().get(path).then().statusCode(401);
+    }
+  }
+
+  @Test
+  void disabledBranchesRemainAvailableByIdOnly() {
+    int id = createOffice("Closed " + nearestSuffix, "closed-" + nearestSuffix);
+    executeSqlInPostgres(
+        """
+        INSERT INTO m_office_operational_profile(office_id,status,status_reason,status_note,planned_reenable_on,created_by,updated_by)
+        VALUES (%s,'DISABLED','Renovation','private','2030-04-02','it','it');
+        INSERT INTO m_selfservice_office_geolocation(office_id,latitude,longitude) VALUES (%s,-45,170);
+        """,
+        id, id);
+    var ids =
+        customerRequest()
+            .queryParam("fields", "id")
+            .get(SELF_OFFICES_PATH)
+            .then()
+            .statusCode(200)
+            .extract()
+            .jsonPath()
+            .getList("id", Integer.class);
+    assertThat(ids).contains(officeId).doesNotContain(id);
+    assertThat(nearestIds(Map.of("radiusKm", 1))).doesNotContain(id);
+    for (String suffix : List.of("", "/details")) {
+      var result =
+          customerRequest()
+              .get(SELF_OFFICES_PATH + "/" + id + suffix)
+              .then()
+              .statusCode(200)
+              .extract()
+              .jsonPath();
+      assertThat(result.getString("status")).isEqualTo("DISABLED");
+      assertThat(result.getString("statusReason")).isEqualTo("Renovation");
+      assertThat(result.getString("plannedReenableOn")).isEqualTo("2030-04-02");
+      assertThat(result.getMap("$")).doesNotContainKeys("statusNote", "createdBy");
+    }
+  }
+
+  private static final String CATALOG = SelfServiceTestUtils.CONTEXT_PATH + "/api/v1/self/services";
+
+  private record Fixture(String code, int id) {
+    String service() {
+      return CATALOG + "/" + code;
+    }
+
+    String branch() {
+      return SELF_OFFICES_PATH + "/" + id;
+    }
+  }
+
+  private static Fixture mobileFixture() {
+    String code =
+        "REM_" + UUID.randomUUID().toString().substring(0, 8).toUpperCase(java.util.Locale.ROOT);
+    int id = createOffice("Mobile " + code, "mobile-" + code);
+
+    executeSqlInPostgres(
+        """
+        INSERT INTO m_office_operational_profile(office_id,office_type,created_by,updated_by) VALUES (%s,'MOBILE','it','it');
+        INSERT INTO m_selfservice_office_geolocation(office_id,latitude,longitude) VALUES (%s,10,10);
+        INSERT INTO m_office_mobile_stop(office_id,stop_name,weekday,arrival_time,departure_time,latitude,longitude,is_active,created_by,updated_by)
+        VALUES (%s,'Market',4,'09:00','12:00',22,33,true,'it','it'),(%s,'Old',3,'08:00','09:00',22,33,false,'it','it');
+        INSERT INTO m_service_catalog(code,name,customer_instructions,created_by,updated_by)
+        VALUES (%s,'Remittance','Bring ID','it','it');
+        INSERT INTO m_service_requirement(service_id,requirement_type,name,is_mandatory,display_order,created_by,updated_by)
+        SELECT id,'DOCUMENT','Official ID',true,1,'it','it' FROM m_service_catalog WHERE code=%s;
+        INSERT INTO m_selfservice_office_service(office_id,service_name,catalog_service_id)
+        SELECT %s,'Local remittance',id FROM m_service_catalog WHERE code=%s;
+        INSERT INTO m_selfservice_office_service(office_id,service_name) VALUES (%s,'Legacy');
+        """,
+        id, id, id, id, code, code, id, code, id);
+    return new Fixture(code, id);
+  }
+
+  @Test
+  void catalogIncludesRequirementsAndLegacyServices() {
+    var f = mobileFixture();
+    String code = f.code();
+    String branch = f.branch();
+    String service = f.service();
+    assertThat(
+            customerRequest()
+                .get(CATALOG)
+                .then()
+                .statusCode(200)
+                .extract()
+                .jsonPath()
+                .getList("code", String.class))
+        .contains(code);
+    var item = customerRequest().get(service).then().statusCode(200).extract().jsonPath();
+    assertThat(item.getString("requirements[0].name")).isEqualTo("Official ID");
+    assertThat(item.getBoolean("requirements[0].mandatory")).isTrue();
+    var services =
+        customerRequest().get(branch + "/services").then().statusCode(200).extract().jsonPath();
+    assertThat(services.getString("[0].code")).isEqualTo(code);
+    assertThat(services.getBoolean("[0].requirements[0].mandatory")).isTrue();
+    assertThat(services.getString("[1].serviceName")).isEqualTo("Legacy");
+    assertThat(services.getList("[1].requirements")).isEmpty();
+  }
+
+  @Test
+  void mobileDiscoveryUsesStopCoordinatesAndCatalogCode() {
+    var f = mobileFixture();
+    String code = f.code();
+    String branch = f.branch();
+    String service = f.service();
+    int id = f.id();
+    assertThat(
+            customerRequest()
+                .get(branch + "/mobile-stops")
+                .then()
+                .statusCode(200)
+                .extract()
+                .jsonPath()
+                .getList("name", String.class))
+        .containsExactly("Market");
+    assertThat(
+            customerRequest()
+                .queryParam("serviceCode", code)
+                .get(SELF_OFFICES_PATH)
+                .then()
+                .statusCode(200)
+                .extract()
+                .jsonPath()
+                .getList("id", Integer.class))
+        .containsExactly(id);
+    assertThat(
+            customerRequest()
+                .get(service + "/offices")
+                .then()
+                .statusCode(200)
+                .extract()
+                .jsonPath()
+                .getList("id", Integer.class))
+        .containsExactly(id);
+    for (String path :
+        List.of(service + "/offices", SELF_OFFICES_PATH + "/nearest?services=" + code)) {
+      var results =
+          customerRequest()
+              .queryParams(Map.of("latitude", 22, "longitude", 33, "radiusKm", 1))
+              .get(path)
+              .then()
+              .statusCode(200)
+              .extract()
+              .jsonPath();
+      assertThat(results.getList("id", Integer.class)).containsExactly(id);
+      assertThat(results.getString("[0].nextStop.weekday")).isEqualTo("THURSDAY");
+      assertThat(results.getInt("[0].distanceMeters")).isZero();
+    }
+  }
+
+  @Test
+  void inactiveAssignmentsAndCatalogServicesAreHidden() {
+    var f = mobileFixture();
+    String code = f.code();
+    String branch = f.branch();
+    String service = f.service();
+    int id = f.id();
+    executeSqlInPostgres(
+        "UPDATE m_selfservice_office_service SET is_active=false WHERE office_id=%s AND"
+            + " catalog_service_id IS NOT NULL;",
+        id);
+    assertThat(
+            customerRequest()
+                .get(service + "/offices")
+                .then()
+                .statusCode(200)
+                .extract()
+                .jsonPath()
+                .getList("$"))
+        .isEmpty();
+    executeSqlInPostgres(
+        "UPDATE m_selfservice_office_service SET is_active=true WHERE office_id=%s; UPDATE"
+            + " m_service_catalog SET is_active=false WHERE code=%s;",
+        id, code);
+    assertThat(
+            customerRequest()
+                .get(branch + "/services")
+                .then()
+                .statusCode(200)
+                .extract()
+                .jsonPath()
+                .getList("name", String.class))
+        .containsExactly("Legacy");
+    customerRequest().get(service).then().statusCode(404);
+  }
+
+  @Test
+  void disabledSiblingIsExcludedEvenWhenCoreReturnsAllBranches() {
+    int id = createOffice("Sibling " + nearestSuffix, "sibling-" + nearestSuffix);
+    executeSqlInPostgres(
+        """
+        INSERT INTO m_office_operational_profile(office_id,status,status_reason,planned_reenable_on,created_by,updated_by)
+        VALUES (%s,'DISABLED','Repair','2030-04-01','it','it');
+        """,
+        id);
+    for (String fields : List.of("id", "id,name,status")) {
+      var result =
+          childRequest()
+              .queryParam("includeAllOffices", true)
+              .queryParam("fields", fields)
+              .get(SELF_OFFICES_PATH)
+              .then()
+              .statusCode(200)
+              .extract()
+              .jsonPath();
+      assertThat(result.getList("id", Integer.class))
+          .contains(nearestA, nearestB)
+          .doesNotContain(id);
+    }
+    var direct =
+        childRequest()
+            .queryParam("fields", "status,plannedReenableOn")
+            .get(SELF_OFFICES_PATH + "/" + id)
+            .then()
+            .statusCode(200)
+            .extract()
+            .jsonPath();
+    assertThat(direct.getMap("$")).containsOnlyKeys("status", "plannedReenableOn");
+    assertThat(direct.getString("status")).isEqualTo("DISABLED");
+    assertThat(direct.getString("plannedReenableOn")).isEqualTo("2030-04-01");
+    childRequest().get(SELF_OFFICES_PATH + "/" + id + "/details").then().statusCode(404);
+    var parents =
+        customerRequest()
+            .get(SELF_OFFICES_PATH + "/template")
+            .then()
+            .statusCode(200)
+            .extract()
+            .jsonPath()
+            .getList("allowedParents.id", Integer.class);
+    assertThat(parents).contains(nearestA).doesNotContain(id);
+  }
+
+  @Test
+  void serviceFilterRespectsCoreOfficeScopeAndExcludesDisabledSiblings() {
+    var f = mobileFixture();
+    int disabled = createOffice("Closed " + f.code(), "closed-" + f.code());
+    executeSqlInPostgres(
+        """
+        INSERT INTO m_office_operational_profile(office_id,status,status_reason,planned_reenable_on,created_by,updated_by)
+        VALUES (%s,'DISABLED','Repair','2030-04-01','it','it');
+        INSERT INTO m_selfservice_office_service(office_id,service_name,catalog_service_id)
+        SELECT %s,'Local remittance',id FROM m_service_catalog WHERE code=%s;
+        """,
+        disabled, disabled, f.code());
+    for (boolean all : List.of(false, true)) {
+      var ids =
+          childRequest()
+              .queryParam("serviceCode", f.code())
+              .queryParam("includeAllOffices", all)
+              .queryParam("fields", "id")
+              .get(SELF_OFFICES_PATH)
+              .then()
+              .statusCode(200)
+              .extract()
+              .jsonPath()
+              .getList("id", Integer.class);
+      if (all) assertThat(ids).containsExactly(f.id());
+      else assertThat(ids).isEmpty();
+    }
+    var result =
+        childRequest()
+            .queryParam("serviceCode", f.code())
+            .queryParam("includeAllOffices", true)
+            .get(SELF_OFFICES_PATH)
+            .then()
+            .statusCode(200)
+            .extract()
+            .jsonPath();
+    assertThat(result.getList("id", Integer.class)).containsExactly(f.id());
+    assertThat(result.getString("[0].officeType")).isEqualTo("MOBILE");
+  }
+
+  @Test
+  void externalIdReturnsClosureDetailsAndHonorsFieldSelection() {
+    String external = "repair-" + nearestSuffix;
+    int id = createOffice("Repair " + nearestSuffix, external);
+    executeSqlInPostgres(
+        """
+        INSERT INTO m_office_operational_profile(office_id,status,status_reason,status_note,planned_reenable_on,created_by,updated_by)
+        VALUES (%s,'DISABLED','Repair','private','2030-04-01','it','it');
+        """,
+        id);
+    var path = SELF_OFFICES_PATH + "/external-id/" + external;
+    var result = customerRequest().get(path).then().statusCode(200).extract().jsonPath();
+    assertThat(result.getString("officeType")).isEqualTo("FIXED");
+    assertThat(result.getString("status")).isEqualTo("DISABLED");
+    assertThat(result.getString("statusReason")).isEqualTo("Repair");
+    assertThat(result.getString("plannedReenableOn")).isEqualTo("2030-04-01");
+    assertThat(result.getMap("$")).doesNotContainKeys("statusNote", "createdBy");
+    var partial =
+        customerRequest()
+            .queryParam("fields", "id,status")
+            .get(path)
+            .then()
+            .statusCode(200)
+            .extract()
+            .jsonPath();
+    assertThat(partial.getMap("$")).containsOnlyKeys("id", "status");
+    assertThat(partial.getString("status")).isEqualTo("DISABLED");
+  }
+
+  @Test
+  void serviceSearchRanksMultipleOfficesBeforeApplyingTheLimit() {
+    var f = mobileFixture();
+    var expected = new java.util.ArrayList<Integer>();
+    for (int i = 6; i >= 1; i--) {
+      int id = createOffice("Rank " + i + " " + f.code(), "rank-" + i + "-" + f.code());
+      expected.addFirst(id);
+      executeSqlInPostgres(
+          """
+          INSERT INTO m_selfservice_office_geolocation(office_id,latitude,longitude) VALUES (%s,%s,33);
+          INSERT INTO m_selfservice_office_service(office_id,service_name,catalog_service_id)
+          SELECT %s,'Remittance',id FROM m_service_catalog WHERE code=%s;
+          """,
+          id, 22 + i * 0.01, id, f.code());
+    }
+    expected.addFirst(f.id());
+    var path = f.service() + "/offices";
+    assertThat(
+            customerRequest()
+                .get(path)
+                .then()
+                .statusCode(200)
+                .extract()
+                .jsonPath()
+                .getList("id", Integer.class))
+        .containsExactlyInAnyOrderElementsOf(expected);
+    assertThat(
+            customerRequest()
+                .queryParams(Map.of("latitude", 22, "longitude", 33))
+                .get(path)
+                .then()
+                .statusCode(200)
+                .extract()
+                .jsonPath()
+                .getList("id", Integer.class))
+        .containsExactlyElementsOf(expected.subList(0, 5));
+    assertThat(
+            customerRequest()
+                .queryParams(Map.of("latitude", 22, "longitude", 33, "radiusKm", 2.5))
+                .get(path)
+                .then()
+                .statusCode(200)
+                .extract()
+                .jsonPath()
+                .getList("id", Integer.class))
+        .containsExactlyElementsOf(expected.subList(0, 3));
+  }
+
+  @Test
+  void mobileWithoutUsableStopNeverFallsBackToItsPin() {
+    var f = mobileFixture();
+    executeSqlInPostgres(
+        "UPDATE m_office_mobile_stop SET latitude=NULL,longitude=NULL WHERE office_id=%s;", f.id());
+    var search = Map.of("latitude", 10, "longitude", 10, "services", f.code());
+    assertThat(
+            customerRequest()
+                .queryParams(search)
+                .get(SELF_OFFICES_PATH + "/nearest")
+                .then()
+                .statusCode(200)
+                .extract()
+                .jsonPath()
+                .getList("$"))
+        .isEmpty();
+    executeSqlInPostgres(
+        "UPDATE m_office_mobile_stop SET is_active=false WHERE office_id=%s;", f.id());
+    assertThat(
+            customerRequest()
+                .queryParams(search)
+                .get(SELF_OFFICES_PATH + "/nearest")
+                .then()
+                .statusCode(200)
+                .extract()
+                .jsonPath()
+                .getList("$"))
+        .isEmpty();
+    assertThat(
+            customerRequest()
+                .get(f.branch() + "/mobile-stops")
+                .then()
+                .statusCode(200)
+                .extract()
+                .jsonPath()
+                .getList("$"))
+        .isEmpty();
+  }
+
+  @Test
+  void mobileCityFilterUsesRegisteredAddressAndDistanceUsesStop() {
+    var f = mobileFixture();
+    staffRequest()
+        .body(
+            Map.of(
+                "street",
+                "Registered Road",
+                "city",
+                "Registered",
+                "stateProvinceId",
+                findCodeValue("Test State", nearestSuffix),
+                "countryId",
+                findCodeValue("Test Country", nearestSuffix),
+                "addressTypeId",
+                findCodeValue("Test Address Type", nearestSuffix),
+                "latitude",
+                10,
+                "longitude",
+                10,
+                "locale",
+                "en"))
+        .post(SelfServiceTestUtils.CONTEXT_PATH + "/api/v2/offices/" + f.id() + "/addresses")
+        .then()
+        .statusCode(200);
+    executeSqlInPostgres(
+        "UPDATE m_office_mobile_stop SET address='Visiting' WHERE office_id=%s;", f.id());
+    var query = Map.of("latitude", 22, "longitude", 33, "radiusKm", 1, "services", f.code());
+    assertThat(
+            customerRequest()
+                .queryParams(query)
+                .queryParam("city", "Registered")
+                .get(SELF_OFFICES_PATH + "/nearest")
+                .then()
+                .statusCode(200)
+                .extract()
+                .jsonPath()
+                .getList("id", Integer.class))
+        .containsExactly(f.id());
+    assertThat(
+            customerRequest()
+                .queryParams(query)
+                .queryParam("city", "Visiting")
+                .get(SELF_OFFICES_PATH + "/nearest")
+                .then()
+                .statusCode(200)
+                .extract()
+                .jsonPath()
+                .getList("$"))
+        .isEmpty();
+  }
+
+  @Test
+  void unknownAndMalformedCodes() {
+    customerRequest().get(CATALOG + "/UNKNOWN_" + nearestSuffix).then().statusCode(404);
+    customerRequest()
+        .get(CATALOG + "/UNKNOWN_" + nearestSuffix + "/offices")
+        .then()
+        .statusCode(404);
+    customerRequest().queryParam("serviceCode", " ").get(SELF_OFFICES_PATH).then().statusCode(400);
+    customerRequest()
+        .queryParam("serviceCode", "X".repeat(101))
+        .get(SELF_OFFICES_PATH)
+        .then()
+        .statusCode(400);
   }
 }
