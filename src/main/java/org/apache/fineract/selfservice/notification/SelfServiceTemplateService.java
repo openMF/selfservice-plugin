@@ -1,9 +1,12 @@
 package org.apache.fineract.selfservice.notification;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.fineract.template.domain.Template;
@@ -20,6 +23,8 @@ import org.springframework.transaction.annotation.Transactional;
 public class SelfServiceTemplateService {
 
   // Inject the core Fineract repository instead of a custom one
+  private static final Pattern PLACEHOLDER = Pattern.compile("\\$?\\{([^{}]+)\\}");
+
   private final TemplateRepository templateRepository;
 
   /**
@@ -64,7 +69,7 @@ public class SelfServiceTemplateService {
   static List<String> candidateTemplateNames(String baseName, Map<String, Object> params) {
     Object locale = params != null ? params.get("locale") : null;
     if (locale != null) {
-      String language = locale.toString().trim().split("[_-]")[0];
+      String language = locale.toString().trim().split("[_-]", -1)[0];
       if (!language.isEmpty()) {
         return List.of(baseName + "_" + language.toUpperCase(Locale.ROOT), baseName);
       }
@@ -78,33 +83,32 @@ public class SelfServiceTemplateService {
       return "";
     }
 
-    String result = templateText;
-
+    if (params == null) {
+      params = Map.of();
+    }
+    Map<String, Object> values = new HashMap<>();
     if (mappers != null && mappers.iterator().hasNext()) {
-      // Use the correct getter name from Fineract core: getMapperkey()
       for (TemplateMapper mapper : mappers) {
         String key = mapper.getMapperkey();
-        Object value = params.get(key);
-        result = replacePlaceholder(result, key, value != null ? value.toString() : "");
+        values.put(key, params.get(key));
       }
     } else {
-      // Fallback: replace all known params directly if no mappers are defined
-      for (Map.Entry<String, Object> entry : params.entrySet()) {
-        result =
-            replacePlaceholder(
-                result,
-                entry.getKey(),
-                entry.getValue() != null ? entry.getValue().toString() : "");
-      }
+      values.putAll(params);
     }
 
-    return result;
-  }
-
-  private String replacePlaceholder(String text, String key, String value) {
-    text = text.replace("${" + key + "}", value);
-    text = text.replace("{" + key + "}", value);
-    return text;
+    // Replace only placeholders in the original template. Values may themselves contain braces.
+    Matcher matcher = PLACEHOLDER.matcher(templateText);
+    StringBuilder result = new StringBuilder();
+    while (matcher.find()) {
+      String key = matcher.group(1);
+      if (values.containsKey(key)) {
+        Object value = values.get(key);
+        matcher.appendReplacement(
+            result, Matcher.quoteReplacement(value == null ? "" : value.toString()));
+      }
+    }
+    matcher.appendTail(result);
+    return result.toString();
   }
 
   private String getDefaultMessage(SelfServiceNotificationEvent.Type type, String channel) {
