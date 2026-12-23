@@ -41,6 +41,13 @@ public interface TransactionAuthorizationGrantRepository
       @Param("consumed") TransactionAuthorizationGrant.Status consumed,
       @Param("now") LocalDateTime now);
 
+  /** Retention purge: the grants of every challenge created before {@code cutoff}. */
+  @Modifying(clearAutomatically = true, flushAutomatically = true)
+  @Query(
+      "DELETE FROM TransactionAuthorizationGrant g WHERE g.challengeId IN (SELECT c.id FROM"
+          + " TransactionAuthorizationChallenge c WHERE c.createdAt < :cutoff)")
+  int deleteOfChallengesCreatedBefore(@Param("cutoff") LocalDateTime cutoff);
+
   /** Voids every unused grant of a user (PIN changed or recovered). */
   @Modifying(clearAutomatically = true, flushAutomatically = true)
   @Query(

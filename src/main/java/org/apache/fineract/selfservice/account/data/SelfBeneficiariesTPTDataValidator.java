@@ -163,6 +163,15 @@ public class SelfBeneficiariesTPTDataValidator {
         .ignoreIfNull()
         .notExceedingLengthOf(50);
 
+    // The account number is all that identifies a same-bank account: the office name is optional.
+    if ("SAME_BANK".equals(paymentType)) {
+      baseDataValidator
+          .reset()
+          .parameter(ACCOUNT_NUMBER_PARAM_NAME)
+          .value(accountNo)
+          .notBlank();
+    }
+
     final Integer accountType =
         this.fromApiJsonHelper.extractIntegerNamed(
             ACCOUNT_TYPE_PARAM_NAME,

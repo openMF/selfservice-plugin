@@ -163,6 +163,14 @@ public final class ActivityDetails {
         || "null".equalsIgnoreCase(value)) {
       return null;
     }
-    return value.length() > MAX_TEXT ? value.substring(0, MAX_TEXT) : value;
+    if (value.length() <= MAX_TEXT) {
+      return value;
+    }
+    int end = MAX_TEXT;
+    if (Character.isHighSurrogate(value.charAt(end - 1))
+        && Character.isLowSurrogate(value.charAt(end))) {
+      end--;
+    }
+    return value.substring(0, end);
   }
 }

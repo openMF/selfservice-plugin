@@ -107,19 +107,16 @@ public class NotificationCooldownCache {
    *     cooldown already exists
    */
   public synchronized boolean tryAcquire(String key) {
+    Instant now = clock.instant();
+    Instant existing = entries.get(key);
+    if (existing != null && existing.isAfter(now)) {
+      return false;
+    }
     pruneExpiredEntries();
     if (entries.size() >= maximumSize) {
       removeOneEntry();
     }
-    Instant expiresAt = clock.instant().plus(ttl);
-    Instant existing = entries.putIfAbsent(key, expiresAt);
-    if (existing == null) {
-      return true;
-    }
-    if (existing.isAfter(clock.instant())) {
-      return false;
-    }
-    entries.put(key, expiresAt);
+    entries.put(key, now.plus(ttl));
     return true;
   }
 

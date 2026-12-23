@@ -18,6 +18,7 @@ import java.util.Optional;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.apache.fineract.infrastructure.core.util.TransactionDateUtil;
+import org.apache.fineract.selfservice.account.service.HeldTransferAmountReader;
 import org.apache.fineract.selfservice.stepup.domain.StepUpAction;
 import org.apache.fineract.selfservice.stepup.exception.StepUpException;
 import org.apache.fineract.selfservice.stepup.service.StepUpChallengeService;
@@ -70,6 +71,7 @@ public class TransactionAuthorizationService {
   private final TransactionAuthorizationGrantRepository grantRepository;
   private final TransactionPinService pinService;
   private final StepUpChallengeService stepUpChallengeService;
+  private final HeldTransferAmountReader heldTransferAmountReader;
   private final StepUpCrypto crypto;
   private final TransactionDateUtil transactionDateUtil;
   private final ApplicationEventPublisher eventPublisher;
@@ -111,7 +113,7 @@ public class TransactionAuthorizationService {
             sessionHash,
             operation,
             StepUpPayloadHasher.hash(operation, payloadValues),
-            amountOf(operation, payloadValues),
+            amountOf(operation, payloadValues, userId),
             settings.maxAttempts(),
             now,
             now.plusSeconds(settings.challengeTtlSeconds()),
@@ -225,7 +227,8 @@ public class TransactionAuthorizationService {
     }
 
     final Optional<String> additionalFactor =
-        pinService.additionalFactorReason(userId, challenge.getAmount());
+        pinService.additionalFactorReason(
+            userId, challenge.getOperation(), challenge.getAmount());
     if (additionalFactor.isPresent()) {
       challenge.markAwaitingAdditionalFactor(
           additionalFactor.get(), now, now.plusSeconds(settings.challengeTtlSeconds()));
@@ -297,7 +300,8 @@ public class TransactionAuthorizationService {
     final Optional<TransactionAuthorizationGrant> found = grantRepository.findByGrantHash(grantHash);
 
     if (found.isPresent() && found.get().isUsableFor(userId, sessionHash, operation, payloadHash, now)) {
-      final Optional<String> reason = pinService.additionalFactorReason(userId, amount);
+      final Optional<String> reason =
+          pinService.additionalFactorReason(userId, operation, amount);
       if (reason.isPresent() && !found.get().isAdditionalFactorVerified()) {
         // The real amount (or a recent recovery) needs a factor this grant never got; not consumed.
         publish(
@@ -325,6 +329,7 @@ public class TransactionAuthorizationService {
                 TransactionAuthorizationGrant.Status.CONSUMED,
                 now);
     if (consumed == 1) {
+      pinService.recordAuthorizedAmount(userId, operation, amount);
       publish(
           TransactionPinEvent.Type.AUTHORIZATION_CONSUMED,
           userId,
@@ -449,8 +454,12 @@ public class TransactionAuthorizationService {
     return TransactionPinException.authorizationInvalid();
   }
 
-  private static BigDecimal amountOf(
-      final StepUpAction operation, final Map<String, String> payloadValues) {
+  /** The amount the client declared or, for a second signature, that of the held transfer. */
+  private BigDecimal amountOf(
+      final StepUpAction operation, final Map<String, String> payloadValues, final Long userId) {
+    if (operation == StepUpAction.APPROVE_SECOND_SIGNATURE) {
+      return heldTransferAmount(payloadValues, userId);
+    }
     final String raw = payloadValues == null ? null : payloadValues.get(operation.amountField());
     if (raw == null || raw.isBlank()) {
       return null;
@@ -458,6 +467,19 @@ public class TransactionAuthorizationService {
     try {
       return new BigDecimal(raw.trim());
     } catch (NumberFormatException e) {
+      return null;
+    }
+  }
+
+  /** Reads the id as the payload digest does, so "5.0" is approval 5 here too. */
+  private BigDecimal heldTransferAmount(
+      final Map<String, String> payloadValues, final Long userId) {
+    try {
+      return heldTransferAmountReader
+          .amountFor(
+              new BigDecimal(payloadValues.get("approvalId").trim()).longValueExact(), userId)
+          .orElse(null);
+    } catch (ArithmeticException | NumberFormatException e) {
       return null;
     }
   }

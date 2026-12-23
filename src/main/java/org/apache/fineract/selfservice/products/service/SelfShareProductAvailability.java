@@ -22,6 +22,9 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 public class SelfShareProductAvailability {
 
+  private static final String ACTIVE_ON_BUSINESS_DATE =
+      "(start_date IS NULL OR start_date <= ?) AND (end_date IS NULL OR end_date >= ?)";
+
   private final JdbcTemplate jdbcTemplate;
 
   public Set<Long> retrieveActiveShareProductIds() {
@@ -29,9 +32,7 @@ public class SelfShareProductAvailability {
 
     return jdbcTemplate
         .queryForList(
-            "SELECT id FROM m_share_product "
-                + "WHERE (start_date IS NULL OR start_date <= ?) "
-                + "AND (end_date IS NULL OR end_date >= ?)",
+            "SELECT id FROM m_share_product WHERE " + ACTIVE_ON_BUSINESS_DATE,
             Long.class,
             businessDate,
             businessDate)
@@ -40,6 +41,19 @@ public class SelfShareProductAvailability {
   }
 
   public boolean isActive(final Long productId) {
-    return productId != null && retrieveActiveShareProductIds().contains(productId);
+    if (productId == null) {
+      return false;
+    }
+
+    final Date businessDate = Date.valueOf(DateUtils.getBusinessLocalDate());
+    return Boolean.TRUE.equals(
+        jdbcTemplate.queryForObject(
+            "SELECT EXISTS (SELECT 1 FROM m_share_product WHERE id = ? AND "
+                + ACTIVE_ON_BUSINESS_DATE
+                + ")",
+            Boolean.class,
+            productId,
+            businessDate,
+            businessDate));
   }
 }
