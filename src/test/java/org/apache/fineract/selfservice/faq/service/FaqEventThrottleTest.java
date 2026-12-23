@@ -6,9 +6,14 @@
  */
 package org.apache.fineract.selfservice.faq.service;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.ArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.Test;
 
@@ -28,5 +33,30 @@ class FaqEventThrottleTest {
     // A new window starts after windowMs.
     now.addAndGet(100);
     assertTrue(throttle.tryAcquire("default", 7L));
+  }
+
+  @Test
+  void concurrentRequestsObserveTheirOwnAcquisitionCount() throws Exception {
+    final FaqEventThrottle throttle = new FaqEventThrottle(() -> 1_000L, 60, 100);
+    final CountDownLatch start = new CountDownLatch(1);
+    try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+      final var requests = new ArrayList<Future<Boolean>>();
+      for (int i = 0; i < 300; i++) {
+        requests.add(
+            executor.submit(
+                () -> {
+                  start.await();
+                  return throttle.tryAcquire("default", 7L);
+                }));
+      }
+      start.countDown();
+      int accepted = 0;
+      for (final Future<Boolean> request : requests) {
+        if (request.get()) {
+          accepted++;
+        }
+      }
+      assertEquals(60, accepted);
+    }
   }
 }
