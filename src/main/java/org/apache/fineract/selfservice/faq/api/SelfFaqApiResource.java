@@ -164,12 +164,23 @@ public class SelfFaqApiResource {
     return channel;
   }
 
-  /** First language tag of an Accept-Language header ("es-MX,es;q=0.9" → "es-MX"). */
+  /** Highest-priority language tag in Accept-Language, ignoring wildcards and zero weights. */
   static String firstLanguage(final String header) {
     if (StringUtils.isBlank(header)) {
       return null;
     }
-    return header.split(",", -1)[0].split(";", -1)[0].trim();
+    try {
+      return Locale.LanguageRange.parse(header).stream()
+          .filter(range -> range.getWeight() > 0 && !range.getRange().contains("*"))
+          .map(range -> Locale.forLanguageTag(range.getRange()))
+          .filter(locale -> locale.getLanguage().length() == 2)
+          .map(Locale::toLanguageTag)
+          .findFirst()
+          .orElse(null);
+    } catch (IllegalArgumentException malformed) {
+      // An invalid header should not prevent the FAQ from using its default language.
+      return null;
+    }
   }
 
   private static FaqEventType parseType(final String raw, final List<ApiParameterError> errors) {
