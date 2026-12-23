@@ -27,6 +27,7 @@ import org.apache.fineract.infrastructure.core.domain.FineractPlatformTenant;
 import org.apache.fineract.infrastructure.core.service.DateUtils;
 import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
 import org.apache.fineract.organisation.office.exception.OfficeNotFoundException;
+import org.apache.fineract.selfservice.office.data.BranchData;
 import org.apache.fineract.selfservice.office.data.NearestOfficeData;
 import org.apache.fineract.selfservice.office.data.NearestOfficeSearch;
 import org.apache.fineract.selfservice.office.data.OfficeDetailsData;
@@ -51,6 +52,42 @@ import org.springframework.transaction.annotation.Transactional;
 public class SelfServiceOfficeReadPlatformServiceImpl
     implements SelfServiceOfficeReadPlatformService {
 
+  private final BranchDirectory directory;
+
+  @Override
+  public Map<Long, BranchData.Profile> profiles(List<Long> permittedIds) {
+    context.authenticatedSelfServiceUser();
+    return directory.profiles(permittedIds);
+  }
+
+  @Override
+  public boolean serviceExists(String code) {
+    context.authenticatedSelfServiceUser();
+    return directory.serviceExists(code);
+  }
+
+  @Override
+  public Set<Long> offering(List<Long> permittedIds, String code) {
+    context.authenticatedSelfServiceUser();
+    return directory.offering(permittedIds, code);
+  }
+
+  @Override
+  public List<BranchData.Service> catalog(String code) {
+    context.authenticatedSelfServiceUser();
+    return directory.schema().hasCatalog()
+        ? List.copyOf(directory.catalog(code).values())
+        : List.of();
+  }
+
+  @Override
+  public List<BranchData.Stop> mobileStops(Long officeId) {
+    validateOfficeExistsInHierarchy(officeId);
+    return directory
+        .stops(directory.schema(), getHierarchySearchString(), officeId, tenantNow.get())
+        .getOrDefault(officeId, List.of());
+  }
+
   private final JdbcTemplate jdbcTemplate;
   private final PlatformSelfServiceSecurityContext context;
   private final Supplier<LocalDateTime> tenantNow;
@@ -66,6 +103,7 @@ public class SelfServiceOfficeReadPlatformServiceImpl
       final PlatformSelfServiceSecurityContext context,
       final Supplier<LocalDateTime> tenantNow) {
     this.jdbcTemplate = jdbcTemplate;
+    directory = new BranchDirectory(jdbcTemplate);
     this.context = context;
     this.tenantNow = tenantNow;
   }
@@ -266,6 +304,11 @@ public class SelfServiceOfficeReadPlatformServiceImpl
   }
 
   private Collection<OfficeServiceData> readServices(Long officeId, String hierarchy) {
+    var schema = directory.schema();
+    if (schema.hasAssignmentActiveFlag() || schema.hasCatalogLink())
+      return directory
+          .assignments(schema, hierarchy, List.of(officeId))
+          .getOrDefault(officeId, List.of());
     return this.jdbcTemplate.query(
         "SELECT s.id, s.service_name, s.service_external_id, s.working_hours"
             + " FROM m_selfservice_office_service s"
@@ -433,19 +476,36 @@ public class SelfServiceOfficeReadPlatformServiceImpl
   /** {@inheritDoc} */
   @Override
   public List<NearestOfficeData> retrieveNearestOffices(final NearestOfficeSearch search) {
+    return retrieveNearestOffices(search, null);
+  }
+
+  @Override
+  public List<NearestOfficeData> retrieveNearestOffices(NearestOfficeSearch search, String code) {
     final String hierarchy = getHierarchySearchString();
     final boolean addressTableAvailable = isOfficeAddressTableAvailable();
     if (!addressTableAvailable && (search.city() != null || search.state() != null)) {
       return List.of();
     }
 
+    var schema = directory.schema();
+    final LocalDateTime now = tenantNow.get();
     final NearestOfficeQuery query =
-        NearestOfficeQuery.build(search, hierarchy, addressTableAvailable);
+        NearestOfficeQuery.build(search, hierarchy, addressTableAvailable, schema, code);
     final Double radiusMeters = search.radiusKm() == null ? null : search.radiusKm() * 1000;
+    var candidates =
+        jdbcTemplate.query(
+            query.sql(),
+            (rs, rowNum) -> mapCandidate(rs, schema.hasOperationalProfiles()),
+            query.args().toArray());
+    var mobileIds =
+        candidates.stream()
+            .filter(c -> c.source() == OfficeGeolocationData.Source.MOBILE_STOP)
+            .map(Candidate::id)
+            .toList();
+    var stops = directory.nextStops(schema, hierarchy, mobileIds, now);
     final List<RankedOffice> ranked =
-        jdbcTemplate
-            .query(query.sql(), (rs, rowNum) -> mapCandidate(rs), query.args().toArray())
-            .stream()
+        candidates.stream()
+            .map(c -> c.locate(stops))
             .filter(candidate -> candidate != null)
             .map(
                 candidate ->
@@ -465,7 +525,7 @@ public class SelfServiceOfficeReadPlatformServiceImpl
     // Opening hours must filter before the limit; otherwise only the results need a schedule.
     final boolean scheduleTableAvailable =
         isTableAvailable(WORKING_HOURS_TABLE, tenantsWithWorkingHours);
-    final LocalDateTime now = tenantNow.get();
+
     final List<RankedOffice> results;
     final Map<Long, List<SelfOfficeWorkingHoursData.Day>> schedules;
     if (search.openNow()) {
@@ -475,7 +535,11 @@ public class SelfServiceOfficeReadPlatformServiceImpl
               .filter(
                   office ->
                       Boolean.TRUE.equals(
-                          OfficeOpeningHours.isOpen(schedules.get(office.candidate().id()), now)))
+                          isOpen(
+                              office.candidate(),
+                              stops,
+                              schedules.get(office.candidate().id()),
+                              now)))
               .limit(search.limit())
               .toList();
     } else {
@@ -506,7 +570,7 @@ public class SelfServiceOfficeReadPlatformServiceImpl
               candidate.parentId(),
               candidate.parentName(),
               Math.round(office.distanceMeters()),
-              OfficeOpeningHours.isOpen(days, now),
+              isOpen(candidate, stops, days, now),
               search.includes(NearestOfficeSearch.Section.ADDRESS)
                   ? addresses.getOrDefault(candidate.id(), SelfOfficeAddressData.EMPTY)
                   : null,
@@ -519,19 +583,29 @@ public class SelfServiceOfficeReadPlatformServiceImpl
                   : null,
               search.includes(NearestOfficeSearch.Section.SERVICES)
                   ? services.getOrDefault(candidate.id(), List.of())
-                  : null));
+                  : null,
+              stops.containsKey(candidate.id()) ? stops.get(candidate.id()).getFirst() : null));
     }
     return offices;
   }
 
-  /** Maps a candidate row, preferring the office pin over the address coordinates. */
-  private static Candidate mapCandidate(ResultSet rs) throws SQLException {
+  /** Mobile visits use their own hours. Fixed offices may have no configured schedule. */
+  private static Boolean isOpen(
+      Candidate candidate,
+      Map<Long, List<BranchData.Stop>> stops,
+      List<SelfOfficeWorkingHoursData.Day> days,
+      LocalDateTime now) {
+    if (stops.containsKey(candidate.id())) return stops.get(candidate.id()).getFirst().ongoing(now);
+    return OfficeOpeningHours.isOpen(days, now);
+  }
+
+  private static Candidate mapCandidate(ResultSet rs, boolean profiles) throws SQLException {
+    boolean mobile = profiles && "MOBILE".equals(rs.getString("office_type"));
     final boolean pinned = rs.getObject("pin_office_id") != null;
-    final BigDecimal latitude = rs.getBigDecimal(pinned ? "pin_latitude" : "address_latitude");
-    final BigDecimal longitude = rs.getBigDecimal(pinned ? "pin_longitude" : "address_longitude");
-    if (latitude == null || longitude == null) {
-      return null;
-    }
+    final BigDecimal latitude =
+        mobile ? null : rs.getBigDecimal(pinned ? "pin_latitude" : "address_latitude");
+    final BigDecimal longitude =
+        mobile ? null : rs.getBigDecimal(pinned ? "pin_longitude" : "address_longitude");
     return new Candidate(
         rs.getLong("id"),
         rs.getString("name"),
@@ -540,9 +614,11 @@ public class SelfServiceOfficeReadPlatformServiceImpl
         rs.getString("parent_name"),
         latitude,
         longitude,
-        pinned
-            ? OfficeGeolocationData.Source.OFFICE_GEOLOCATION
-            : OfficeGeolocationData.Source.OFFICE_ADDRESS);
+        mobile
+            ? OfficeGeolocationData.Source.MOBILE_STOP
+            : pinned
+                ? OfficeGeolocationData.Source.OFFICE_GEOLOCATION
+                : OfficeGeolocationData.Source.OFFICE_ADDRESS);
   }
 
   private Map<Long, List<SelfOfficeWorkingHoursData.Day>> readSchedules(
@@ -573,6 +649,9 @@ public class SelfServiceOfficeReadPlatformServiceImpl
     if (officeIds.isEmpty()) {
       return services;
     }
+    var schema = directory.schema();
+    if (schema.hasAssignmentActiveFlag() || schema.hasCatalogLink())
+      return directory.assignments(schema, hierarchy, officeIds);
     final OfficeServiceRowMapper mapper = new OfficeServiceRowMapper();
     jdbcTemplate.query(
         "SELECT s.office_id, s.id, s.service_name, s.service_external_id, s.working_hours"
@@ -606,7 +685,7 @@ public class SelfServiceOfficeReadPlatformServiceImpl
     return offices.stream().map(office -> office.candidate().id()).toList();
   }
 
-  /** An office with coordinates that passed the SQL filters. */
+  /** An office that passed the SQL filters. Mobile coordinates come from the next stop. */
   private record Candidate(
       long id,
       String name,
@@ -615,7 +694,19 @@ public class SelfServiceOfficeReadPlatformServiceImpl
       String parentName,
       BigDecimal latitude,
       BigDecimal longitude,
-      OfficeGeolocationData.Source source) {}
+      OfficeGeolocationData.Source source) {
+    Candidate locate(Map<Long, List<BranchData.Stop>> stops) {
+      if (source != OfficeGeolocationData.Source.MOBILE_STOP) {
+        return latitude == null || longitude == null ? null : this;
+      }
+      var visits = stops.get(id);
+      if (visits == null) return null;
+      var stop = visits.getFirst();
+      if (stop.latitude() == null || stop.longitude() == null) return null;
+      return new Candidate(
+          id, name, externalId, parentId, parentName, stop.latitude(), stop.longitude(), source);
+    }
+  }
 
   private record RankedOffice(Candidate candidate, double distanceMeters) {}
 

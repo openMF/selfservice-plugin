@@ -89,6 +89,11 @@ public abstract class SelfServiceIntegrationTestBase {
             .withEnv("FINERACT_MODULE_SELFSERVICE_ENABLED", "true")
             .withEnv("SPRING_MAIN_ALLOW_BEAN_DEFINITION_OVERRIDING", "true")
             .withEnv("FINERACT_MODULES_SELFSERVICE_RUNREPORTS_ALLOWLIST", "Client Details")
+            // The transaction PIN needs its pepper from the environment (test value only).
+            .withEnv(
+                "SELFSERVICE_TRANSACTION_PIN_PEPPER_V1", "it-transaction-pin-pepper-0123456789ab")
+            // Nightly in production; every few seconds here so a test can wait for it.
+            .withEnv("MIFOS_SELF_SERVICE_TRANSACTION_PIN_PURGE_CRON", "*/5 * * * * *")
             .withEnv("TZ", "UTC")
             .withEnv("JAVA_TOOL_OPTIONS", "-Xmx2G")
             .withEnv("FINERACT_SERVER_SSL_ENABLED", "true")

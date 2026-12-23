@@ -43,9 +43,17 @@ public interface SelfOfficeSwaggerMapper {
   @Mapping(target = "geolocation", ignore = true)
   @Mapping(target = "fullName", ignore = true)
   @Mapping(target = "parentName", ignore = true)
+  @Mapping(target = "officeType", ignore = true)
+  @Mapping(target = "status", ignore = true)
+  @Mapping(target = "statusReason", ignore = true)
+  @Mapping(target = "plannedReenableOn", ignore = true)
   SelfOfficesApiResourceSwagger.GetOfficesResponse toGetOfficesResponse(OfficeData officeData);
 
   /** Maps an {@link OfficeDetailsData} to the GET office details response model. */
+  @Mapping(target = "officeType", ignore = true)
+  @Mapping(target = "status", ignore = true)
+  @Mapping(target = "statusReason", ignore = true)
+  @Mapping(target = "plannedReenableOn", ignore = true)
   SelfOfficesApiResourceSwagger.GetOfficeDetailsResponse toGetOfficeDetailsResponse(
       OfficeDetailsData data);
 

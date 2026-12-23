@@ -168,6 +168,18 @@ public enum StepUpAction {
   }
 
   /**
+   * {@code true} for the actions that send money, whose amounts add up to the daily total. A
+   * beneficiary's transfer limit is an amount too, but setting it moves nothing.
+   */
+  public boolean movesMoney() {
+    return switch (this) {
+      case TPT_TRANSFER, OWN_TRANSFER, CONFIRM_TRANSFER, APPROVE_SECOND_SIGNATURE, SEND_REMITTANCE ->
+          true;
+      default -> false;
+    };
+  }
+
+  /**
    * {@code true} for the actions that manage the PIN itself; they can never be authorised by it.
    */
   public boolean managesTransactionPin() {

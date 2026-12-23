@@ -20,6 +20,7 @@ import static org.mockito.Mockito.when;
 import jakarta.ws.rs.core.MultivaluedHashMap;
 import jakarta.ws.rs.core.UriInfo;
 import java.lang.reflect.Field;
+import java.sql.Date;
 import java.time.LocalDate;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -59,6 +60,7 @@ class SelfShareProductsApiResourceTest {
 
   private SelfShareProductsApiResource resource;
 
+  private static final LocalDate BUSINESS_DATE = LocalDate.of(2026, 11, 6);
   private static final Long PRODUCT_ID = 1L;
 
   @BeforeEach
@@ -68,7 +70,7 @@ class SelfShareProductsApiResourceTest {
     ThreadLocalContextUtil.setTenant(tenant);
 
     HashMap<BusinessDateType, LocalDate> businessDates = new HashMap<>();
-    businessDates.put(BusinessDateType.BUSINESS_DATE, LocalDate.of(2026, 11, 6));
+    businessDates.put(BusinessDateType.BUSINESS_DATE, BUSINESS_DATE);
     businessDates.put(BusinessDateType.COB_DATE, LocalDate.of(2026, 11, 5));
     ThreadLocalContextUtil.setBusinessDates(businessDates);
 
@@ -85,19 +87,17 @@ class SelfShareProductsApiResourceTest {
     Mockito.lenient()
         .when(apiRequestParameterHelper.process(any()))
         .thenReturn(mock(ApiRequestJsonSerializationSettings.class));
-
-    Mockito.lenient()
-        .when(jdbcTemplate.queryForList(any(), Mockito.eq(Long.class), any(Object[].class)))
-        .thenReturn(List.of(PRODUCT_ID));
   }
 
   @AfterEach
   void tearDown() {
-    ThreadLocalContextUtil.clearTenant();
+    ThreadLocalContextUtil.reset();
   }
 
   @Test
   void retrieveAllProducts_authenticated_callsReadService() {
+    when(jdbcTemplate.queryForList(any(), Mockito.eq(Long.class), any(Object[].class)))
+        .thenReturn(List.of());
     Page<ProductData> page = mock(Page.class);
     when(page.getPageItems()).thenReturn(List.of());
     when(shareProductReadPlatformService.retrieveAllProducts(null, null)).thenReturn(page);
@@ -125,6 +125,7 @@ class SelfShareProductsApiResourceTest {
 
   @Test
   void retrieveProduct_authenticated_callsReadService() {
+    stubAvailability(true);
     ProductData product = mock(ProductData.class);
     when(shareProductReadPlatformService.retrieveOne(PRODUCT_ID, false)).thenReturn(product);
     when(toApiJsonSerializer.serialize(any(), any(ProductData.class))).thenReturn("{}");
@@ -134,6 +135,7 @@ class SelfShareProductsApiResourceTest {
     assertNotNull(result);
     verify(securityContext).authenticatedSelfServiceUser();
     verify(shareProductReadPlatformService).retrieveOne(PRODUCT_ID, false);
+    verifySingleProductLookup();
   }
 
   @Test
@@ -179,13 +181,42 @@ class SelfShareProductsApiResourceTest {
 
   @Test
   void retrieveProduct_inactiveProduct_throwsNotFoundException() {
-    when(jdbcTemplate.queryForList(any(), Mockito.eq(Long.class), any(Object[].class)))
-        .thenReturn(List.of());
+    stubAvailability(false);
 
     org.junit.jupiter.api.Assertions.assertThrows(
         jakarta.ws.rs.NotFoundException.class, () -> resource.retrieveProduct(PRODUCT_ID, uriInfo));
 
+    verifySingleProductLookup();
     Mockito.verify(shareProductReadPlatformService, Mockito.never()).retrieveOne(PRODUCT_ID, false);
+  }
+
+  @Test
+  void nullProductIdSkipsDatabaseLookup() {
+    assertThrows(
+        jakarta.ws.rs.NotFoundException.class, () -> resource.retrieveProduct(null, uriInfo));
+    verifyNoInteractions(jdbcTemplate, shareProductReadPlatformService);
+  }
+
+  private void verifySingleProductLookup() {
+    Date date = Date.valueOf(BUSINESS_DATE);
+    verify(jdbcTemplate, Mockito.only())
+        .queryForObject(
+            Mockito.anyString(),
+            Mockito.eq(Boolean.class),
+            Mockito.eq(PRODUCT_ID),
+            Mockito.eq(date),
+            Mockito.eq(date));
+  }
+
+  private void stubAvailability(boolean active) {
+    Date date = Date.valueOf(BUSINESS_DATE);
+    when(jdbcTemplate.queryForObject(
+            Mockito.anyString(),
+            Mockito.eq(Boolean.class),
+            Mockito.eq(PRODUCT_ID),
+            Mockito.eq(date),
+            Mockito.eq(date)))
+        .thenReturn(active);
   }
 
   @Test
