@@ -141,6 +141,11 @@ public class SelfServiceSecurityConfiguration {
                     .permitAll()
                     .requestMatchers(HttpMethod.GET, "/v1/self/registration/identifiers")
                     .permitAll()
+                    // Company types for entity self-enrollment
+                    .requestMatchers(HttpMethod.GET, "/api/v1/self/registration/company-types")
+                    .permitAll()
+                    .requestMatchers(HttpMethod.GET, "/v1/self/registration/company-types")
+                    .permitAll()
                     // External System Client Identity
                     .requestMatchers(HttpMethod.POST, "/api/v1/self/identity/retrieve")
                     .permitAll()
