@@ -72,11 +72,20 @@ public class SelfServiceOnboardingStep {
   @Column(name = "updated_at", nullable = false)
   private LocalDateTime updatedAt;
 
+  public void markPending(LocalDateTime now) {
+    this.status = OnboardingStepStatus.PENDING;
+    this.startedAt = null;
+    this.completedAt = null;
+    this.failureReason = null;
+    this.updatedAt = now;
+  }
+
   public void markInProgress(LocalDateTime now) {
     this.status = OnboardingStepStatus.IN_PROGRESS;
     if (this.startedAt == null) {
       this.startedAt = now;
     }
+    this.completedAt = null;
     this.updatedAt = now;
     this.failureReason = null;
   }
@@ -93,12 +102,14 @@ public class SelfServiceOnboardingStep {
 
   public void markFailed(LocalDateTime now, String reason) {
     this.status = OnboardingStepStatus.FAILED;
+    this.completedAt = null;
     this.updatedAt = now;
     this.failureReason = reason;
   }
 
   public void markSkipped(LocalDateTime now) {
     this.status = OnboardingStepStatus.SKIPPED;
+    this.failureReason = null;
     this.completedAt = now;
     this.updatedAt = now;
   }

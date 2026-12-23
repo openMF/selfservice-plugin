@@ -59,7 +59,7 @@ class SelfServiceOnboardingStepServiceTest {
           stepDefRepository, stepRepository, transactionDateUtil, userClientMappingRepository);
 
   private final SelfServiceOnboardingStepDef stepDef =
-      SelfServiceOnboardingStepDef.builder().stepCode(STEP_CODE).stepOrder(6).build();
+      SelfServiceOnboardingStepDef.builder().stepCode(STEP_CODE).stepOrder(6).active(true).build();
   private final SelfServiceOnboardingStep step =
       SelfServiceOnboardingStep.builder()
           .appUserId(APP_USER_ID)
@@ -130,6 +130,33 @@ class SelfServiceOnboardingStepServiceTest {
         () -> service.completeStepsUpToByClientId(1L, "NOPE"));
 
     verify(stepRepository, never()).saveAll(any());
+  }
+
+  @Test
+  void completingUpToDoesNotChangeInactiveSteps() {
+    SelfServiceOnboardingStepDef target =
+        SelfServiceOnboardingStepDef.builder()
+            .stepCode(STEP_CODE)
+            .stepOrder(2)
+            .active(true)
+            .build();
+    SelfServiceOnboardingStep inactive =
+        SelfServiceOnboardingStep.builder()
+            .stepDef(SelfServiceOnboardingStepDef.builder().stepOrder(1).active(false).build())
+            .status(OnboardingStepStatus.PENDING)
+            .build();
+    SelfServiceOnboardingStep active =
+        SelfServiceOnboardingStep.builder()
+            .stepDef(target)
+            .status(OnboardingStepStatus.PENDING)
+            .build();
+    when(stepDefRepository.findByStepCode(STEP_CODE)).thenReturn(Optional.of(target));
+    when(stepRepository.findByAppUserIdOrdered(APP_USER_ID)).thenReturn(List.of(inactive, active));
+
+    service.completeStepsUpTo(APP_USER_ID, STEP_CODE);
+
+    assertEquals(OnboardingStepStatus.PENDING, inactive.getStatus());
+    assertEquals(OnboardingStepStatus.COMPLETED, active.getStatus());
   }
 
   @Test
