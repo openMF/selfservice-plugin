@@ -31,6 +31,7 @@ import jakarta.ws.rs.core.UriInfo;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashSet;
+import java.util.Locale;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -467,7 +468,10 @@ public class SelfOfficesApiResource {
     if (fields == null || fields.isBlank()) return OBJECT_MAPPER.writeValueAsString(profile);
 
     final Set<String> requestedFields =
-        new HashSet<>(Arrays.stream(fields.split(",")).map(String::strip).toList());
+        new HashSet<>(Arrays.stream(fields.split(","))
+            .map(String::strip)
+            .map(field -> field.toLowerCase(Locale.ROOT))
+            .toList());
     for (String section : List.of("address", "geolocation", "schedule", "services")) {
       if (!requestedFields.contains(section)) {
         profile.remove(section);

@@ -137,7 +137,7 @@ class SelfOfficesApiResourceTest {
     when(selfServiceOfficeReadPlatformService.retrieveOfficeDetails(OFFICE_ID)).thenReturn(data);
 
     JsonNode profile =
-        new ObjectMapper().readTree(resource.retrieveOfficeDetails(OFFICE_ID, "address, schedule"));
+        new ObjectMapper().readTree(resource.retrieveOfficeDetails(OFFICE_ID, "Address, SCHEDULE"));
 
     assertTrue(profile.has("id"));
     assertTrue(profile.has("address"));
