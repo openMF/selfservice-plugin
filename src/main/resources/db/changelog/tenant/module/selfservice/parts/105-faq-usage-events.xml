@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+
+ Copyright since 2026 Mifos Initiative
+
+ <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
+ of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+-->
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.24.xsd">
+
+    <!--
+        Anonymous usage of the help section (POST /v1/self/faq/events), to see which questions are
+        opened most and what people search without finding it, and extend the catalog.
+        No user id, no IP: only the channel, the question number or the normalized search phrase
+        (digit runs and e-mails masked), how many questions matched, the language and the UTC time.
+        Rows older than 400 days are deleted by the plugin.
+    -->
+
+    <changeSet id="ss-0105-1" author="fineract">
+        <preConditions onFail="MARK_RAN">
+            <not>
+                <tableExists tableName="m_selfservice_faq_event"/>
+            </not>
+        </preConditions>
+        <comment>Anonymous help usage events (views, searches, «Was this helpful?»).</comment>
+        <createTable tableName="m_selfservice_faq_event">
+            <column name="id" type="BIGINT" autoIncrement="true">
+                <constraints primaryKey="true" nullable="false"/>
+            </column>
+            <column name="channel" type="VARCHAR(20)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="event_type" type="VARCHAR(20)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="faq_number" type="INT"/>
+            <column name="query_text" type="VARCHAR(80)"/>
+            <column name="result_count" type="INT"/>
+            <column name="language_code" type="VARCHAR(2)"/>
+            <column name="created_at" type="DATETIME">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+    </changeSet>
+
+    <changeSet id="ss-0105-2" author="fineract">
+        <preConditions onFail="MARK_RAN">
+            <tableExists tableName="m_selfservice_faq_event"/>
+            <not>
+                <indexExists tableName="m_selfservice_faq_event" indexName="idx_ss_faq_event_channel_time"/>
+            </not>
+        </preConditions>
+        <createIndex tableName="m_selfservice_faq_event" indexName="idx_ss_faq_event_channel_time">
+            <column name="channel"/>
+            <column name="created_at"/>
+        </createIndex>
+    </changeSet>
+
+    <!-- Back-office permission to read the statistics (GET /v1/selfservice/faq/stats). Not granted
+         to the 'Self Service User' role; roles with ALL_FUNCTIONS / ALL_FUNCTIONS_READ already
+         have it. -->
+    <changeSet id="ss-0105-3" author="fineract">
+        <preConditions onFail="MARK_RAN">
+            <tableExists tableName="m_permission"/>
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM m_permission WHERE code = 'READ_SELFSERVICE_FAQ_STATS'
+            </sqlCheck>
+        </preConditions>
+        <insert tableName="m_permission">
+            <column name="grouping" value="selfservice"/>
+            <column name="code" value="READ_SELFSERVICE_FAQ_STATS"/>
+            <column name="entity_name" value="SELFSERVICE_FAQ_STATS"/>
+            <column name="action_name" value="READ"/>
+            <column name="can_maker_checker" valueBoolean="false"/>
+        </insert>
+    </changeSet>
+
+</databaseChangeLog>
