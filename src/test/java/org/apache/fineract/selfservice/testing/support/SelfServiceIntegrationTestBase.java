@@ -9,6 +9,7 @@ package org.apache.fineract.selfservice.testing.support;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.testcontainers.containers.Container;
@@ -29,6 +30,8 @@ public abstract class SelfServiceIntegrationTestBase {
   protected static final String STEP_UP_HMAC_SECRET = "it-stepup-hmac-secret-it-stepup-hmac-1234";
 
   private static final Logger LOG = LoggerFactory.getLogger(SelfServiceIntegrationTestBase.class);
+
+  private static final AtomicInteger PRODUCT_COUNTER = new AtomicInteger();
 
   private static final Network network = Network.newNetwork();
 
@@ -316,5 +319,13 @@ public abstract class SelfServiceIntegrationTestBase {
     } catch (Exception e) {
       throw new RuntimeException("Failed to execute SQL in Postgres test container", e);
     }
+  }
+
+  /**
+   * Fineract allows four characters for a savings product short name and requires it to be unique.
+   * All integration test classes share one database, so a cut-off random value can collide.
+   */
+  protected static String nextProductShortName() {
+    return String.format("%04d", PRODUCT_COUNTER.incrementAndGet());
   }
 }

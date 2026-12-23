@@ -614,7 +614,7 @@ class SelfStepUpIntegrationTest extends SelfServiceIntegrationTestBase {
 
     Map<String, Object> product = new HashMap<>();
     product.put("name", "StepUp-Product-" + suffix);
-    product.put("shortName", suffix.substring(0, 4));
+    product.put("shortName", nextProductShortName());
     product.put("description", "MX-488 zero-fee savings product");
     product.put("currencyCode", "USD");
     product.put("digitsAfterDecimal", "4");

@@ -62,7 +62,7 @@ public class SelfPocketApiIntegrationTest extends SelfServiceIntegrationTestBase
   private Integer createSavingsProduct(String uniqueSuffix) {
     Map<String, Object> body = new HashMap<>();
     body.put("name", "SS-Product-" + uniqueSuffix);
-    body.put("shortName", uniqueSuffix.substring(0, 4));
+    body.put("shortName", nextProductShortName());
     body.put("description", "Integration test savings product");
     body.put("currencyCode", "USD");
     body.put("digitsAfterDecimal", "4");

@@ -457,7 +457,7 @@ class SelfAccountTransferTPTIntegrationTest extends SelfServiceIntegrationTestBa
   private Integer createZeroFeeSavingsProduct(String suffix) {
     Map<String, Object> body = new HashMap<>();
     body.put("name", "TPT-Product-" + suffix);
-    body.put("shortName", suffix.substring(0, 4));
+    body.put("shortName", nextProductShortName());
     body.put("description", "MX-234 zero-fee savings product");
     body.put("currencyCode", "USD");
     body.put("digitsAfterDecimal", "4");

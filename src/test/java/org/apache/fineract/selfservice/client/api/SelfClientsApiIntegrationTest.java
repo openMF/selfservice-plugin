@@ -70,7 +70,7 @@ class SelfClientsApiIntegrationTest extends SelfServiceIntegrationTestBase {
     // 2. Create Savings Product
     Map<String, Object> productBody = new HashMap<>();
     productBody.put("name", "Savings " + clientName);
-    productBody.put("shortName", clientName.substring(0, 4));
+    productBody.put("shortName", nextProductShortName());
     productBody.put("description", "Desc");
     productBody.put("currencyCode", "USD");
     productBody.put("digitsAfterDecimal", 2);
