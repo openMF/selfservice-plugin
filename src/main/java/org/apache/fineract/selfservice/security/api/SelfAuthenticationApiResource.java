@@ -65,6 +65,7 @@ import org.apache.fineract.selfservice.security.service.SelfServiceDeviceFingerp
 import org.apache.fineract.selfservice.security.service.SelfServiceOfficeAddressReadService;
 import org.apache.fineract.selfservice.security.util.DeviceFingerprintUtil;
 import org.apache.fineract.selfservice.security.util.DeviceFingerprintUtil.DeviceSignals;
+import org.apache.fineract.selfservice.security.util.ForwardedHeader;
 import org.apache.fineract.selfservice.useradministration.data.AppSelfServiceUserData;
 import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUser;
 import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUserClientMapping;
@@ -561,7 +562,7 @@ public class SelfAuthenticationApiResource {
     }
     String xForwardedFor = httpRequest.getHeader("X-Forwarded-For");
     if (StringUtils.isNotBlank(xForwardedFor)) {
-      String firstToken = xForwardedFor.split(",")[0].trim();
+      String firstToken = ForwardedHeader.firstAddress(xForwardedFor);
       if (StringUtils.isNotBlank(firstToken)) {
         return firstToken;
       }

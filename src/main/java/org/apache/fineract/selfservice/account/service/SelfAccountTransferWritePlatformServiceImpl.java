@@ -88,6 +88,7 @@ import org.apache.fineract.selfservice.registration.domain.SelfServiceRegistrati
 import org.apache.fineract.selfservice.registration.domain.SelfServiceRegistrationRepository;
 import org.apache.fineract.selfservice.registration.domain.SelfServiceRequestType;
 import org.apache.fineract.selfservice.security.service.PlatformSelfServiceSecurityContext;
+import org.apache.fineract.selfservice.security.util.ForwardedHeader;
 import org.apache.fineract.selfservice.stepup.domain.StepUpAction;
 import org.apache.fineract.selfservice.stepup.exception.StepUpException;
 import org.apache.fineract.selfservice.stepup.service.StepUpGuard;
@@ -2424,7 +2425,7 @@ public class SelfAccountTransferWritePlatformServiceImpl
     if (httpRequest == null) return null;
     String xForwardedFor = httpRequest.getHeader("X-Forwarded-For");
     if (StringUtils.isNotBlank(xForwardedFor)) {
-      String firstToken = xForwardedFor.split(",")[0].trim();
+      String firstToken = ForwardedHeader.firstAddress(xForwardedFor);
       if (StringUtils.isNotBlank(firstToken)) return firstToken;
     }
     return httpRequest.getRemoteAddr();
