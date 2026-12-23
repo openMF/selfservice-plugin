@@ -171,7 +171,7 @@ class SelfServiceFaqServiceTest {
                 new FaqEventRepository.QuestionCounts(4, 2, 0, 0)));
     when(events.searches(eq("MOBILE"), any(LocalDateTime.class), anyInt(), anyBoolean()))
         .thenReturn(List.of(new FaqStatsData.SearchUsage("credito", 4, 4)));
-    final FaqStatsData stats = service.stats("MOBILE", 30, 10);
+    final FaqStatsData stats = service.stats("MOBILE", 30, 10, null);
     assertEquals(30, stats.getDays());
     assertEquals("¿Cómo descargo la app?", stats.getQuestions().get(0).getQuestion());
     assertEquals(12, stats.getQuestions().get(0).getViews());
@@ -179,4 +179,21 @@ class SelfServiceFaqServiceTest {
     assertEquals("MOBILE_4", stats.getQuestions().get(1).getKey());
     assertEquals("credito", stats.getUnanswered().get(0).getQuery());
   }
+  @Test
+  void statsResolveLocalizedOnlyQuestionsInTheRequestedLanguage() {
+    final List<Template> localized =
+        List.of(
+            template("SELF_SERVICE_MOBILE_FAQ_QUESTION_2_EN", "Where is my statement?"),
+            template("SELF_SERVICE_MOBILE_FAQ_RESPONSE_2_EN", "Open the account menu."));
+    when(templates.findByEntityAndType(TemplateEntity.CLIENT, TemplateType.SMS))
+        .thenReturn(localized);
+    when(events.questionCounts(eq("MOBILE"), any(LocalDateTime.class), eq(10)))
+        .thenReturn(List.of(new FaqEventRepository.QuestionCounts(2, 1, 0, 0)));
+
+    assertEquals(
+        "Where is my statement?",
+        service.stats("MOBILE", 30, 10, "en-US").getQuestions().getFirst().getQuestion());
+    assertNull(service.stats("MOBILE", 30, 10, "es").getQuestions().getFirst().getQuestion());
+  }
+
 }

@@ -62,12 +62,13 @@ public class SelfServiceFaqAdminApiResource {
   public String stats(
       @Parameter(description = "Channel, e.g. MOBILE") @QueryParam("channel") final String channel,
       @Parameter(description = "Days back") @QueryParam("days") final String days,
-      @Parameter(description = "Rows per list") @QueryParam("limit") final String limit) {
+      @Parameter(description = "Rows per list") @QueryParam("limit") final String limit,
+      @Parameter(description = "Question language, e.g. en-US") @QueryParam("language") final String language) {
     context.authenticatedUser().validateHasReadPermission(RESOURCE_NAME_FOR_PERMISSIONS);
     final String parsedChannel = SelfFaqApiResource.parseChannel(channel);
     final int parsedDays = parseBounded("days", days, DEFAULT_DAYS, MAX_DAYS);
     final int parsedLimit = parseBounded("limit", limit, DEFAULT_LIMIT, MAX_LIMIT);
-    return GSON.toJson(faqService.stats(parsedChannel, parsedDays, parsedLimit));
+    return GSON.toJson(faqService.stats(parsedChannel, parsedDays, parsedLimit, language));
   }
 
   static int parseBounded(final String name, final String raw, final int fallback, final int max) {
