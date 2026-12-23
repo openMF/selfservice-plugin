@@ -12,17 +12,22 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import org.apache.fineract.infrastructure.core.data.ApiParameterError;
 import org.apache.fineract.infrastructure.core.domain.ExternalId;
+import org.apache.fineract.infrastructure.core.exception.GeneralPlatformDomainRuleException;
 import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidationException;
 import org.apache.fineract.infrastructure.core.util.TransactionDateUtil;
 import org.apache.fineract.portfolio.client.domain.Client;
+import org.apache.fineract.selfservice.account.data.SinpeSubscriptionEditRequest;
 import org.apache.fineract.selfservice.account.data.SinpeSubscriptionRequest;
+import org.apache.fineract.selfservice.account.domain.SelfServiceSinpeEnrollmentRepository;
 import org.apache.fineract.selfservice.registration.domain.SelfServiceRegistration;
 import org.apache.fineract.selfservice.registration.domain.SelfServiceRegistrationRepository;
 import org.apache.fineract.selfservice.registration.domain.SelfServiceRequestType;
@@ -32,6 +37,7 @@ import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceU
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.function.Executable;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
@@ -52,6 +58,7 @@ class SelfServiceSinpeEnrollmentWritePlatformServiceImplTest {
 
   @Mock private PlatformSelfServiceSecurityContext context;
   @Mock private SelfServiceRegistrationRepository registrationRepository;
+  @Mock private SelfServiceSinpeEnrollmentRepository sinpeRepository;
   @Mock private ApplicationEventPublisher applicationEventPublisher;
   @Mock private SinpeExternalApiClient sinpeExternalApiClient;
   @Mock private TransactionDateUtil transactionDateUtil;
@@ -161,6 +168,76 @@ class SelfServiceSinpeEnrollmentWritePlatformServiceImplTest {
 
     assertSingleError(ex, "otp", "validation.msg.sinpe.enrollment.otp.cannot.be.blank");
     verify(sinpeExternalApiClient, never()).deleteSubscription(any());
+  }
+
+  @Test
+  void requestEnrollment_userWithoutLinkedClient_isRejected() {
+    loginUserWithoutLinkedClient();
+    when(transactionDateUtil.getCurrentTenantLocalDateTime()).thenReturn(LocalDateTime.now());
+
+    assertNoLinkedClientError(() -> service.requestEnrollment(PHONE));
+  }
+
+  @Test
+  void confirmEnrollment_userWithoutLinkedClient_isRejected() {
+    loginUserWithoutLinkedClient();
+
+    assertNoLinkedClientError(() -> service.confirmEnrollment(PHONE, OTP));
+  }
+
+  @Test
+  void createSubscription_userWithoutLinkedClient_isRejected() {
+    loginUserWithoutLinkedClient();
+
+    assertNoLinkedClientError(() -> service.createSubscription(subscriptionRequest(null), OTP));
+  }
+
+  @Test
+  void editSubscription_userWithoutLinkedClient_isRejected() {
+    loginUserWithoutLinkedClient();
+    SinpeSubscriptionEditRequest request =
+        SinpeSubscriptionEditRequest.builder().phoneNumber(PHONE).build();
+
+    assertNoLinkedClientError(() -> service.editSubscription(request, OTP));
+  }
+
+  @Test
+  void requestDeleteSubscription_userWithoutLinkedClient_isRejected() {
+    loginUserWithoutLinkedClient();
+    when(transactionDateUtil.getCurrentTenantLocalDateTime()).thenReturn(LocalDateTime.now());
+
+    assertNoLinkedClientError(() -> service.requestDeleteSubscription(PHONE));
+  }
+
+  @Test
+  void deleteSubscription_userWithoutLinkedClient_isRejected() {
+    loginUserWithoutLinkedClient();
+
+    assertNoLinkedClientError(() -> service.deleteSubscription(PHONE, OTP));
+  }
+
+  @Test
+  void deleteSubscription_userWithNullClientMappings_isRejected() {
+    AppSelfServiceUser user = mock(AppSelfServiceUser.class);
+    when(user.getAppUserClientMappings()).thenReturn(null);
+    when(context.authenticatedSelfServiceUser()).thenReturn(user);
+
+    assertNoLinkedClientError(() -> service.deleteSubscription(PHONE, OTP));
+  }
+
+  private void loginUserWithoutLinkedClient() {
+    AppSelfServiceUser user = mock(AppSelfServiceUser.class);
+    when(user.getAppUserClientMappings()).thenReturn(Set.of());
+    when(context.authenticatedSelfServiceUser()).thenReturn(user);
+  }
+
+  private void assertNoLinkedClientError(Executable call) {
+    GeneralPlatformDomainRuleException ex =
+        assertThrows(GeneralPlatformDomainRuleException.class, call);
+
+    assertEquals("error.msg.sinpe.no.client.mapping", ex.getGlobalisationMessageCode());
+    verify(registrationRepository, never()).saveAndFlush(any());
+    verifyNoInteractions(sinpeExternalApiClient);
   }
 
   private static void assertSingleError(

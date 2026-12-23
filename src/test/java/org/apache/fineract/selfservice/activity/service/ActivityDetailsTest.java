@@ -195,4 +195,28 @@ class ActivityDetailsTest {
       ActivityDetails.allowedKeys(type); // must not throw
     }
   }
+
+  @Test
+  void aNameTruncatedAtASurrogatePairRemainsValidUnicode() {
+    String name = "x".repeat(99) + "\uD83D\uDE00" + "tail";
+    String actual =
+        json(ActivityDetails.toJson(
+                ActivityType.BENEFICIARY_ADDED, Map.of("beneficiaryName", name)))
+            .get("name")
+            .getAsString();
+
+    assertEquals("x".repeat(99), actual);
+  }
+
+  @Test
+  void aCompleteSurrogatePairAtTheLimitIsPreserved() {
+    String name = "x".repeat(98) + "\uD83D\uDE00" + "tail";
+    String actual =
+        json(ActivityDetails.toJson(
+                ActivityType.BENEFICIARY_ADDED, Map.of("beneficiaryName", name)))
+            .get("name")
+            .getAsString();
+
+    assertEquals("x".repeat(98) + "\uD83D\uDE00", actual);
+  }
 }

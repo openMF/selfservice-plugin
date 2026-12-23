@@ -9,6 +9,7 @@ package org.apache.fineract.selfservice.testing.support;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.testcontainers.containers.Container;
@@ -29,6 +30,8 @@ public abstract class SelfServiceIntegrationTestBase {
   protected static final String STEP_UP_HMAC_SECRET = "it-stepup-hmac-secret-it-stepup-hmac-1234";
 
   private static final Logger LOG = LoggerFactory.getLogger(SelfServiceIntegrationTestBase.class);
+
+  private static final AtomicInteger PRODUCT_COUNTER = new AtomicInteger();
 
   private static final Network network = Network.newNetwork();
 
@@ -89,6 +92,11 @@ public abstract class SelfServiceIntegrationTestBase {
             .withEnv("FINERACT_MODULE_SELFSERVICE_ENABLED", "true")
             .withEnv("SPRING_MAIN_ALLOW_BEAN_DEFINITION_OVERRIDING", "true")
             .withEnv("FINERACT_MODULES_SELFSERVICE_RUNREPORTS_ALLOWLIST", "Client Details")
+            // The transaction PIN needs its pepper from the environment (test value only).
+            .withEnv(
+                "SELFSERVICE_TRANSACTION_PIN_PEPPER_V1", "it-transaction-pin-pepper-0123456789ab")
+            // Nightly in production; every few seconds here so a test can wait for it.
+            .withEnv("MIFOS_SELF_SERVICE_TRANSACTION_PIN_PURGE_CRON", "*/5 * * * * *")
             .withEnv("TZ", "UTC")
             .withEnv("JAVA_TOOL_OPTIONS", "-Xmx2G")
             .withEnv("FINERACT_SERVER_SSL_ENABLED", "true")
@@ -311,5 +319,13 @@ public abstract class SelfServiceIntegrationTestBase {
     } catch (Exception e) {
       throw new RuntimeException("Failed to execute SQL in Postgres test container", e);
     }
+  }
+
+  /**
+   * Fineract allows four characters for a savings product short name and requires it to be unique.
+   * All integration test classes share one database, so a cut-off random value can collide.
+   */
+  protected static String nextProductShortName() {
+    return String.format("%04d", PRODUCT_COUNTER.incrementAndGet());
   }
 }

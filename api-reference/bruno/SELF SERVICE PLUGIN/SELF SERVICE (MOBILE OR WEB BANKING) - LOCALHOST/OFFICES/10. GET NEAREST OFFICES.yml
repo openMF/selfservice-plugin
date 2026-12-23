@@ -21,14 +21,14 @@ settings:
 
 docs: |
   Returns the offices nearest to latitude/longitude, closest first, with distanceMeters.
-  Offices without a pin or address coordinates are skipped.
+  Disabled offices are skipped. Mobile offices use nextStop coordinates and visit times.
 
   Optional filters:
   - limit: 1 to the configured maximum (default 5)
   - radiusKm: only offices within this distance
-  - services: service external IDs or names, comma-separated or repeated; all must match
+  - services: catalog codes, service external IDs or names, comma-separated or repeated; all must match
   - openNow=true: only offices open now in the tenant's time zone
-  - name (partial), externalId (exact), city, state
+  - name (partial), externalId (exact), city, state (registered office address, even for mobile offices)
   - fields: address, geolocation, schedule, services (all by default)
 
   openNow is null in the response when an office has no weekly schedule.

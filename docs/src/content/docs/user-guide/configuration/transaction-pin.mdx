@@ -14,6 +14,9 @@ operation. The grant is sent in `X-Transaction-Authorization` when the operation
 recover) and as the **additional factor** of a risky operation. Both need a verified channel (SMS,
 e-mail or authenticator app). The PIN is never one of those factors.
 
+App developers: see [Transaction PIN for App Developers](/developer-guide/transaction-pin-integration).
+Reviewers and operators: see the [threat model](/user-guide/configuration/transaction-pin-threat-model).
+
 It is **off by default**. It works only while step-up is on (`SELF_SERVICE_STEP_UP.enabled=true`).
 
 ## 1. Server secret (pepper) — required before switching it on
@@ -49,7 +52,12 @@ Seeded by Liquibase (`096-transaction-pin.xml`):
 | `grantTtlSeconds` | `60` | Life of the single-use grant (15–300) |
 | `historySize` | `3` | Previous PINs that cannot be reused (0–10) |
 | `additionalFactorThreshold` | *(empty)* | Amount from which an SMS / e-mail / authenticator grant is also required |
+| `additionalFactorDailyThreshold` | *(empty)* | Total per user and day from which that grant is also required, the operation being authorized included |
 | `postResetRestrictionHours` | `24` | After a recovery, every protected operation also requires the additional factor (0 = off) |
+| `requirePasswordReauthentication` | `true` | Enrolling and changing the PIN also need the account password (`false` switches it off) |
+| `passwordMaxAttempts` | `5` | Wrong passwords in a row before that check locks (3–10) |
+| `passwordLockoutSeconds` | `900` | How long the password check stays locked (60–86400) |
+| `retentionDays` | `30` | Days that challenges and their grants are kept before the nightly purge (1–365) |
 
 ## 3. API
 
@@ -58,8 +66,8 @@ Seeded by Liquibase (`096-transaction-pin.xml`):
 | Method | Path | Notes |
 |---|---|---|
 | GET | `/status` | Status (`NOT_ENROLLED`, `ACTIVE`, `TEMPORARILY_LOCKED`, `RESET_REQUIRED`, `DISABLED`) and the policy the client needs |
-| POST | `/enroll` | `{pin, confirmPin}` + `X-Step-Up-Token` of a `MANAGE_TRANSACTION_PIN` step-up challenge (SMS/EMAIL/TOTP) |
-| POST | `/change` | `{currentPin, newPin, confirmPin}` + `X-Step-Up-Token` of `MANAGE_TRANSACTION_PIN` |
+| POST | `/enroll` | `{pin, confirmPin, password}` + `X-Step-Up-Token` of a `MANAGE_TRANSACTION_PIN` step-up challenge (SMS/EMAIL/TOTP) |
+| POST | `/change` | `{currentPin, newPin, confirmPin, password}` + `X-Step-Up-Token` of `MANAGE_TRANSACTION_PIN` |
 | POST | `/reset/confirm` | `{newPin, confirmPin}` + `X-Step-Up-Token` of a `RESET_TRANSACTION_PIN` step-up challenge |
 
 Recovery is started with a `RESET_TRANSACTION_PIN` step-up challenge (`POST /v1/self/stepup/challenges`),
@@ -105,28 +113,69 @@ authorization binding. The status is one of `PENDING`, `AWAITING_ADDITIONAL_FACT
 challenge that is not yours (or unknown) answers `authorization.invalid`. The answer never contains the
 authorization token.
 
+**Daily total.** With `additionalFactorDailyThreshold` set, the amounts a user authorizes with the PIN
+add up per tenant day (transfers, including between own accounts, transfer confirmations, remittances
+and second signatures; not beneficiary limits). Once the total, with the operation being authorized,
+reaches the threshold, that operation and every later one that day also need the additional factor
+(`amount.daily.threshold`). Nothing is refused because of the total: it is not a spending limit.
+`GET /v1/self/transaction-pin/status` returns `additionalFactorDailyThreshold` and
+`dailyAmountAuthorized`. Know that:
+
+- amounts are added as plain numbers, whatever their currency, like `additionalFactorThreshold`;
+- only operations the PIN protects count, and counting starts when the threshold is set;
+- a held transfer counts for the initiator when confirmed and for the approver when approved;
+- an operation that fails after its authorization was committed (an approved transfer, a remittance)
+  still counts.
+
+**Second signature.** The challenge of `APPROVE_SECOND_SIGNATURE` only carries `approvalId`; the server
+looks up the amount of the held transfer, so both amount thresholds apply without a client change.
+
 There is deliberately **no endpoint that validates a PIN on its own**. Every answer carries
 `Cache-Control: no-store`.
 
 **Executing the operation:** send the token in `X-Transaction-Authorization`. The grant is consumed
 atomically (one request can use it), it is bound to the user, session, operation and parameters, and it
 dies when the PIN is changed or recovered. When the real amount reaches `additionalFactorThreshold`,
-or the PIN was recovered recently, a grant that did not go through the additional factor is refused
+the day's total reaches `additionalFactorDailyThreshold`, or the PIN was recovered recently, a grant that did not go through the additional factor is refused
 without being consumed. If a gateway or CORS policy lists allowed headers, add
 `X-Transaction-Authorization`.
+
+### Staff — `/v1/selfservice/users/{userId}/transaction-pin`
+
+`PUT` with `?command=`; needs `UPDATE_SELFSERVICEUSER` and a user of the staff member's office hierarchy.
+
+| Command | Effect |
+|---|---|
+| `requireReset` | `RESET_REQUIRED`: the PIN is unusable until the user recovers it with a one-time code |
+| `disable` | `DISABLED`: unusable, and the user cannot recover it |
+| `enable` | Lifts a disable and leaves `RESET_REQUIRED`: the old PIN never works again |
+
+The answer is `{status, changed}`; `changed` is `false` when there was nothing to do. A change voids the user's open
+challenges and unused grants, is notified to the user and is recorded with the staff member's id. The commands also
+work while the feature is off. Errors: `not.enrolled` (409), `disabled` (409, `requireReset` of a disabled PIN: enable
+it first) and 400 for an unknown command.
 
 ### Error codes
 
 `error.msg.selfservice.transaction.pin.*`: `not.enrolled` (409), `already.enrolled` (409),
 `reset.required` (409), `disabled` (409), `invalid` (403, `attemptsRemaining`), `locked` (429,
 `retryAfterSeconds` + `Retry-After`), `format` / `weak` (`reason`) / `confirmation.mismatch` / `reused` /
-`same.as.current` / `feature.disabled` (400), `misconfigured` (503).
+`same.as.current` / `feature.disabled` / `password.required` (400), `password.invalid` (403),
+`password.locked` (429, `retryAfterSeconds`), `misconfigured` (503).
 
 `error.msg.selfservice.transaction.authorization.*`: `required` (403), `invalid` (403), `expired` (403),
 `consumed` (409, replay), `operation.mismatch` (403, tampering), `additional.factor.required` (403,
-`reason`: `amount.threshold` | `recent.recovery`), `not.required` (400).
+`reason`: `amount.threshold` | `amount.daily.threshold` | `recent.recovery`), `not.required` (400).
 
 ## 4. Security properties
+
+- **Password re-authentication.** Enrolling and changing the PIN also need the account `password`
+  (unless `requirePasswordReauthentication=false`), so a stolen session with a verification code cannot
+  plant a PIN. It is checked by the login's own provider, before the one-time verification grant is
+  consumed (a typo never burns the user's code), is never stored, logged or put in an event, and wrong
+  passwords are counted per user in the database under a row lock and lock the check
+  (`passwordMaxAttempts`, `passwordLockoutSeconds`). Recovery (`reset/confirm`) does not ask for it:
+  the user forgot the PIN and the one-time code is the proof.
 
 - **Storage:** Argon2id (RFC 9106, v1.3), 16-byte random salt per hash, PHC string with parameters,
   pepper as the Argon2 secret `K` (outside the DB, versioned), associated data `X` = tenant + user (a
@@ -145,11 +194,16 @@ without being consumed. If a gateway or CORS policy lists allowed headers, add
 - **Management never by the PIN:** enrolment, change and recovery need an SMS / e-mail / authenticator
   step-up grant (`MANAGE_TRANSACTION_PIN`, `RESET_TRANSACTION_PIN`); the PIN cannot authorise its own
   management. Weak, mismatched or malformed PINs are refused **before** the grant is consumed.
-- **Administrators** have no endpoint to read, set or reset a customer's PIN.
+- **Administrators** can never read or set a customer's PIN. They can only make it unusable (see Staff above);
+  the user always chooses the next one.
 - **Notification:** `TRANSACTION_PIN_CHANGED` (e-mail, or SMS when there is no e-mail) after enrolment,
-  change and recovery; templates seeded in `097-...xml`.
+  change, recovery and every staff command; templates seeded in `097-...xml`.
 - **Events:** enrolment, change, recovery, challenge created / expired, authorization granted /
-  consumed / rejected, failed PIN, lock, unlock and additional factor required, none with a secret.
+  consumed / rejected, failed PIN, lock, unlock, additional factor required and staff commands, none with a secret.
+
+- **Retention:** a nightly job (04:00) deletes challenges older than `retentionDays` with their grants, on batch
+  instances only. Switch it with `mifos.self.service.transaction-pin.purge.enabled` and reschedule it with
+  `mifos.self.service.transaction-pin.purge.cron`.
 
 ## 5. Not covered yet
 
@@ -158,13 +212,7 @@ without being consumed. If a gateway or CORS policy lists allowed headers, add
   collection request and moves no money out of the account, so it is not protected.
 - Password change and authenticator management stay on step-up only: a PIN is a weaker factor than
   the one-time code for removing or replacing the second factor.
-- The daily cumulative amount threshold is not implemented (only the per-operation threshold). For
-  `APPROVE_SECOND_SIGNATURE` the amount is not part of the payload, so only the post-recovery
-  restriction can require the additional factor there.
-- Recent re-authentication with the password before enrolment is not required: the step-up grant over
-  a verified channel (bound to the session) is the additional verification.
-- Admin-initiated `RESET_REQUIRED` / `DISABLED` states are read but have no admin endpoint.
-- Old challenges and grants are not purged yet.
+- Amount thresholds per currency: both thresholds compare plain numbers.
 
 ## 6. Rollout
 

@@ -116,4 +116,48 @@ class TransactionPinDataValidatorTest {
             () -> validator.validateVerifyPin("{\"pin\":\"12345678901234567890\"}"));
     assertNull(ex.getErrors().get(0).getValue());
   }
+
+  @Test
+  void enrollAndChange_carryTheAccountPasswordUntouched() {
+    final TransactionPinDataValidator.NewPinRequest enroll =
+        validator.validateEnroll(
+            "{\"pin\":\"284719\",\"confirmPin\":\"284719\",\"password\":\" my pass \"}");
+    assertEquals(" my pass ", enroll.password());
+    assertFalse(enroll.toString().contains("my pass"));
+
+    final TransactionPinDataValidator.ChangePinRequest change =
+        validator.validateChange(
+            "{\"currentPin\":\"284719\",\"newPin\":\"173952\",\"confirmPin\":\"173952\","
+                + "\"password\":\"s3cret\"}");
+    assertEquals("s3cret", change.password());
+    assertFalse(change.toString().contains("s3cret"));
+  }
+
+  @Test
+  void thePasswordIsOptionalHere_theServiceDecidesWhetherItIsRequired() {
+    assertNull(
+        validator.validateEnroll("{\"pin\":\"284719\",\"confirmPin\":\"284719\"}").password());
+  }
+
+  @Test
+  void aTooLongPasswordIsRefusedWithoutEchoingIt_andRecoveryTakesNoPassword() {
+    final String longPassword = "p".repeat(300);
+    final PlatformApiDataValidationException ex =
+        assertThrows(
+            PlatformApiDataValidationException.class,
+            () ->
+                validator.validateEnroll(
+                    "{\"pin\":\"284719\",\"confirmPin\":\"284719\",\"password\":\""
+                        + longPassword
+                        + "\"}"));
+    for (final ApiParameterError error : ex.getErrors()) {
+      assertNull(error.getValue());
+      assertFalse(String.valueOf(error.getDefaultUserMessage()).contains("pppp"));
+    }
+    assertThrows(
+        org.apache.fineract.infrastructure.core.exception.UnsupportedParameterException.class,
+        () ->
+            validator.validateReset(
+                "{\"newPin\":\"284719\",\"confirmPin\":\"284719\",\"password\":\"x\"}"));
+  }
 }

@@ -25,12 +25,15 @@ import java.util.List;
 import java.util.Optional;
 import org.apache.fineract.infrastructure.core.api.JsonCommand;
 import org.apache.fineract.infrastructure.core.data.CommandProcessingResult;
+import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidationException;
 import org.apache.fineract.infrastructure.core.serialization.FromJsonHelper;
 import org.apache.fineract.organisation.office.domain.Office;
+import org.apache.fineract.portfolio.client.domain.Client;
 import org.apache.fineract.portfolio.loanaccount.domain.Loan;
 import org.apache.fineract.portfolio.loanaccount.domain.LoanRepository;
 import org.apache.fineract.portfolio.loanaccount.domain.LoanRepositoryWrapper;
 import org.apache.fineract.portfolio.loanaccount.domain.LoanStatus;
+import org.apache.fineract.portfolio.savings.domain.SavingsAccount;
 import org.apache.fineract.portfolio.savings.domain.SavingsAccountRepository;
 import org.apache.fineract.portfolio.savings.domain.SavingsAccountRepositoryWrapper;
 import org.apache.fineract.selfservice.account.data.SelfBeneficiariesTPTDataValidator;
@@ -42,6 +45,8 @@ import org.apache.fineract.selfservice.security.service.PlatformSelfServiceSecur
 import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUser;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.slf4j.LoggerFactory;
 
@@ -60,6 +65,8 @@ class SelfBeneficiariesTPTWritePlatformServiceImplTest {
       mock(SelfBeneficiariesTPTRepository.class);
   private final LoanRepositoryWrapper loanRepositoryWrapper = mock(LoanRepositoryWrapper.class);
   private final LoanRepository loanRepository = mock(LoanRepository.class);
+  private final SavingsAccountRepositoryWrapper savingsRepositoryWrapper =
+      mock(SavingsAccountRepositoryWrapper.class);
   private SelfBeneficiariesTPTWritePlatformServiceImpl service;
 
   @BeforeEach
@@ -73,7 +80,7 @@ class SelfBeneficiariesTPTWritePlatformServiceImplTest {
             repository,
             new SelfBeneficiariesTPTDataValidator(new FromJsonHelper()),
             loanRepositoryWrapper,
-            mock(SavingsAccountRepositoryWrapper.class),
+            savingsRepositoryWrapper,
             loanRepository,
             mock(SavingsAccountRepository.class));
   }
@@ -172,6 +179,101 @@ class SelfBeneficiariesTPTWritePlatformServiceImplTest {
     service.add(command(SAME_BANK_LOAN));
 
     assertEquals(11L, saved().getAccountId());
+  }
+
+  private static String sameBank(final int accountType, final String more) {
+    return "{\"locale\":\"en\",\"name\":\"Ana\",\"paymentType\":\"SAME_BANK\",\"currency\":\"CRC\","
+        + "\"transferLimit\":1000,\"accountType\":"
+        + accountType
+        + more
+        + "}";
+  }
+
+  private void savingsAccountAtNorthBranch() {
+    Office office = mock(Office.class);
+    when(office.getId()).thenReturn(4L);
+    when(office.getName()).thenReturn("North Branch");
+    Client client = mock(Client.class);
+    when(client.getId()).thenReturn(9L);
+    when(client.getOffice()).thenReturn(office);
+    SavingsAccount savings = mock(SavingsAccount.class);
+    when(savings.getId()).thenReturn(12L);
+    when(savings.getClient()).thenReturn(client);
+    when(savingsRepositoryWrapper.findNonClosedAccountByAccountNumber("000000012"))
+        .thenReturn(savings);
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "",
+        ",\"officeName\":null",
+        ",\"officeName\":\" \"",
+        ",\"officeName\":\"North Branch\""
+      })
+  void aSavingsBeneficiaryTakesTheOfficeFromTheAccount(final String office) {
+    savingsAccountAtNorthBranch();
+
+    service.add(command(sameBank(2, ",\"accountNumber\":\"000000012\"" + office)));
+
+    SelfBeneficiariesTPT beneficiary = saved();
+    assertEquals(12L, beneficiary.getAccountId());
+    assertEquals(9L, beneficiary.getClientId());
+    assertEquals(4L, beneficiary.getOfficeId());
+  }
+
+  @Test
+  void aSavingsBeneficiaryWithAnotherOfficeIsStillRejected() {
+    savingsAccountAtNorthBranch();
+
+    assertThrows(
+        InvalidAccountInformationException.class,
+        () ->
+            service.add(
+                command(
+                    sameBank(
+                        2,
+                        ",\"accountNumber\":\"000000012\",\"officeName\":\"Head Office\""))));
+    verify(repository, never()).saveAndFlush(any());
+  }
+
+  @Test
+  void anUnknownAccountWithoutAnOfficeIsRejected() {
+    assertThrows(
+        InvalidAccountInformationException.class,
+        () -> service.add(command(sameBank(2, ",\"accountNumber\":\"999999999\""))));
+    verify(repository, never()).saveAndFlush(any());
+  }
+
+  @Test
+  void aLoanBeneficiaryTakesTheOfficeFromTheLoan() {
+    loanFoundOnlyByExternalId(LoanStatus.ACTIVE);
+
+    service.add(command(sameBank(1, ",\"accountNumber\":\"EXT-123\"")));
+
+    SelfBeneficiariesTPT beneficiary = saved();
+    assertEquals(11L, beneficiary.getAccountId());
+    assertEquals(1L, beneficiary.getOfficeId());
+  }
+
+  @Test
+  void aLoanBeneficiaryWithAnotherOfficeIsStillRejected() {
+    loanFoundOnlyByExternalId(LoanStatus.ACTIVE);
+
+    assertThrows(
+        InvalidAccountInformationException.class,
+        () -> service.add(command(SAME_BANK_LOAN.replace("Head Office", "North Branch"))));
+    verify(repository, never()).saveAndFlush(any());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"", ",\"accountNumber\":null", ",\"accountNumber\":\" \""})
+  void aSameBankBeneficiaryWithoutAnAccountNumberIsRejected(final String accountNumber) {
+    assertThrows(
+        PlatformApiDataValidationException.class,
+        () -> service.add(command(sameBank(2, accountNumber))));
+    verify(savingsRepositoryWrapper, never()).findNonClosedAccountByAccountNumber(any());
+    verify(repository, never()).saveAndFlush(any());
   }
 
   private SelfBeneficiariesTPT existing(final boolean active) {

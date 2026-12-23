@@ -17,7 +17,8 @@ public final class OfficeGeolocationData {
 
   public enum Source {
     OFFICE_GEOLOCATION,
-    OFFICE_ADDRESS
+    OFFICE_ADDRESS,
+    MOBILE_STOP
   }
 
   public static final OfficeGeolocationData EMPTY = new OfficeGeolocationData(null, null, null);
