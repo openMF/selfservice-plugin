@@ -14,7 +14,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
+import java.util.Locale;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 
 class TotpTest {
 
@@ -35,6 +38,25 @@ class TotpTest {
     assertEquals("005924", Totp.code(RFC_SECRET, Totp.stepOf(1_234_567_890L)));
     assertEquals("279037", Totp.code(RFC_SECRET, Totp.stepOf(2_000_000_000L)));
     assertEquals("353130", Totp.code(RFC_SECRET, Totp.stepOf(20_000_000_000L)));
+  }
+
+  @Test
+  @ResourceLock(Resources.LOCALE)
+  void code_usesAsciiDigitsRegardlessOfDefaultLocale() {
+    final Locale original = Locale.getDefault();
+    final Locale display = Locale.getDefault(Locale.Category.DISPLAY);
+    final Locale format = Locale.getDefault(Locale.Category.FORMAT);
+    try {
+      Locale.setDefault(Locale.forLanguageTag("ar-EG"));
+      assertEquals("005924", Totp.code(RFC_SECRET, Totp.stepOf(1_234_567_890L)));
+      assertEquals(
+          Totp.stepOf(1_234_567_890L),
+          Totp.matchingStep(RFC_SECRET, "005924", Totp.stepOf(1_234_567_890L), 0));
+    } finally {
+      Locale.setDefault(original);
+      Locale.setDefault(Locale.Category.DISPLAY, display);
+      Locale.setDefault(Locale.Category.FORMAT, format);
+    }
   }
 
   @Test
