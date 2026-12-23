@@ -52,4 +52,33 @@ public class SelfServiceTransferAudit {
 
   @Column(name = "status", length = 100)
   private String status;
+
+  /**
+   * Called after dispatch. SINPE Móvil always sends CRC to the gateway. Its principal counts toward
+   * the daily total even if collecting the commission fails. Keep legacy FAILED rows excluded
+   * because their principal outcome cannot be inferred from the status alone.
+   */
+  public static SelfServiceTransferAudit forProcessedTransfer(
+      Long clientId,
+      String transferType,
+      String currencyCode,
+      BigDecimal transferAmount,
+      BigDecimal feeAmount,
+      OffsetDateTime processingDate,
+      boolean feeFailed) {
+    boolean sinpeMovil = "SINPE_MOVIL".equalsIgnoreCase(transferType);
+    String status = "COMPLETED";
+    if (feeFailed) {
+      status = sinpeMovil ? "COMPLETED_FEE_FAILED" : "FAILED";
+    }
+    return builder()
+        .clientId(clientId)
+        .transferType(sinpeMovil ? "SINPE_MOVIL" : transferType)
+        .currencyCode(sinpeMovil ? "CRC" : currencyCode)
+        .transferAmount(transferAmount)
+        .feeAmount(feeAmount)
+        .processingDate(processingDate)
+        .status(status)
+        .build();
+  }
 }

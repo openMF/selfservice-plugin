@@ -25,6 +25,7 @@ import java.util.Set;
 import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidationException;
 import org.apache.fineract.selfservice.activity.data.ActivityData;
 import org.apache.fineract.selfservice.activity.data.ActivityPageData;
+import org.apache.fineract.selfservice.activity.domain.ActivityOutcome;
 import org.apache.fineract.selfservice.activity.domain.ActivityType;
 import org.apache.fineract.selfservice.activity.service.ActivityQueryService;
 import org.apache.fineract.selfservice.security.service.PlatformSelfServiceSecurityContext;
@@ -53,23 +54,23 @@ class SelfActivityApiResourceTest {
     resource = new SelfActivityApiResource(context, queryService);
     when(context.authenticatedSelfServiceUser()).thenReturn(user);
     when(user.getId()).thenReturn(7L);
-    when(queryService.feed(any(), any(), any(), any()))
+    when(queryService.feed(any(), any(), any(), any(), any()))
         .thenReturn(new ActivityPageData(0, List.of()));
   }
 
   @Test
   void theFeedIsAlwaysThatOfTheAuthenticatedUser() {
-    resource.list(null, null, null);
+    resource.list(null, null, null, null);
 
-    verify(queryService).feed(eq(7L), any(), isNull(), isNull());
+    verify(queryService).feed(eq(7L), any(), isNull(), isNull(), isNull());
   }
 
   @Test
   void limitOffsetAndTypesAreParsedAndPassedOn() {
-    resource.list("10", "20", "login, transfer_confirmed");
+    resource.list("10", "20", "login, transfer_confirmed", null);
 
     final ArgumentCaptor<Set<ActivityType>> types = ArgumentCaptor.forClass(Set.class);
-    verify(queryService).feed(eq(7L), types.capture(), eq(20), eq(10));
+    verify(queryService).feed(eq(7L), types.capture(), eq(20), eq(10), isNull());
     assertEquals(EnumSet.of(ActivityType.LOGIN, ActivityType.TRANSFER_CONFIRMED), types.getValue());
   }
 
@@ -78,11 +79,11 @@ class SelfActivityApiResourceTest {
     final ActivityData item =
         new ActivityData(
             1L, "LOGIN", "SUCCESS", "2026-10-23T09:30:05", "203.0.x.x", Map.of("k", "v"));
-    when(queryService.feed(any(), any(), any(), any()))
+    when(queryService.feed(any(), any(), any(), any(), any()))
         .thenReturn(new ActivityPageData(41, List.of(item)));
 
     final JsonObject body =
-        JsonParser.parseString(resource.list(null, null, null)).getAsJsonObject();
+        JsonParser.parseString(resource.list(null, null, null, null)).getAsJsonObject();
 
     assertEquals(41, body.get("totalFilteredRecords").getAsLong());
     final JsonObject first = body.getAsJsonArray("pageItems").get(0).getAsJsonObject();
@@ -101,7 +102,7 @@ class SelfActivityApiResourceTest {
             .orElseThrow()
             .getParameters()) {
       assertTrue(
-          List.of("limit", "offset", "type")
+          List.of("limit", "offset", "type", "outcome")
               .contains(parameter.getAnnotation(jakarta.ws.rs.QueryParam.class).value()));
     }
   }
@@ -120,16 +121,24 @@ class SelfActivityApiResourceTest {
         }) {
       assertThrows(
           PlatformApiDataValidationException.class,
-          () -> resource.list(args[0], args[1], args[2]),
+          () -> resource.list(args[0], args[1], args[2], null),
           String.join("|", java.util.Arrays.stream(args).map(String::valueOf).toList()));
     }
-    verify(queryService, never()).feed(any(), any(), any(), any());
+    verify(queryService, never()).feed(any(), any(), any(), any(), any());
+  }
+
+  @Test
+  void outcomeIsParsedAndInvalidValuesAreRejected() {
+    resource.list(null, null, null, " failure ");
+    verify(queryService).feed(eq(7L), any(), isNull(), isNull(), eq(ActivityOutcome.FAILURE));
+    assertThrows(
+        PlatformApiDataValidationException.class, () -> resource.list(null, null, null, "unknown"));
   }
 
   @Test
   void blankParametersAreTreatedAsMissing() {
-    resource.list(" ", "", " ");
+    resource.list(" ", "", " ", " ");
 
-    verify(queryService).feed(eq(7L), any(), isNull(), isNull());
+    verify(queryService).feed(eq(7L), any(), isNull(), isNull(), isNull());
   }
 }

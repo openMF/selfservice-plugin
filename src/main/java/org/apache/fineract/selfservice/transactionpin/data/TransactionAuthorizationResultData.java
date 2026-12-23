@@ -14,8 +14,8 @@ package org.apache.fineract.selfservice.transactionpin.data;
  * @param authorizationToken opaque single-use token for {@code X-Transaction-Authorization}; only
  *     when authorized
  * @param expiresIn seconds the token (or the pending challenge) stays valid
- * @param additionalFactorReason {@code amount.threshold} or {@code recent.recovery}; only when
- *     pending
+ * @param additionalFactorReason {@code amount.threshold}, {@code amount.daily.threshold} or
+ *     {@code recent.recovery}; only when pending
  */
 public record TransactionAuthorizationResultData(
     String status, String authorizationToken, int expiresIn, String additionalFactorReason) {

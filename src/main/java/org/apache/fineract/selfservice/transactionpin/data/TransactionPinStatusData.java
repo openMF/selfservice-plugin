@@ -23,6 +23,10 @@ import java.util.List;
  * @param protectedActions step-up actions that need a PIN challenge
  * @param additionalFactorThreshold amount from which a second (SMS/e-mail/app) grant is also
  *     needed, {@code null} when never
+ * @param additionalFactorDailyThreshold total of the day from which that grant is also needed,
+ *     {@code null} when never
+ * @param dailyAmountAuthorized amount authorized with the PIN today, {@code null} when there is no
+ *     daily threshold
  * @param additionalFactorRequiredUntil end of the post-recovery restriction, {@code null} if none
  * @param challengeTtlSeconds life of a PIN challenge
  * @param grantTtlSeconds life of the authorisation from a correct PIN
@@ -38,6 +42,8 @@ public record TransactionPinStatusData(
     Long retryAfterSeconds,
     List<String> protectedActions,
     BigDecimal additionalFactorThreshold,
+    BigDecimal additionalFactorDailyThreshold,
+    BigDecimal dailyAmountAuthorized,
     String additionalFactorRequiredUntil,
     int challengeTtlSeconds,
     int grantTtlSeconds,

@@ -14,11 +14,25 @@ public final class OfficeServiceData {
   private final String serviceExternalId;
   private final String serviceWorkingHours;
 
-  private OfficeServiceData(
+  private final String code;
+  private final String name;
+  private final String description;
+  private final String customerInstructions;
+  private final String workingHours;
+  private final java.util.List<BranchData.Requirement> requirements;
+
+  public OfficeServiceData(
       final Long serviceId,
       final String serviceName,
       final String serviceExternalId,
-      final String serviceWorkingHours) {
+      final String serviceWorkingHours,
+      BranchData.Service service) {
+    name = serviceName;
+    workingHours = serviceWorkingHours;
+    code = service == null ? null : service.code();
+    description = service == null ? null : service.description();
+    customerInstructions = service == null ? null : service.customerInstructions();
+    requirements = service == null ? java.util.List.of() : service.requirements();
     this.serviceId = serviceId;
     this.serviceName = serviceName;
     this.serviceExternalId = serviceExternalId;
@@ -39,7 +53,8 @@ public final class OfficeServiceData {
       final String serviceName,
       final String serviceExternalId,
       final String serviceWorkingHours) {
-    return new OfficeServiceData(serviceId, serviceName, serviceExternalId, serviceWorkingHours);
+    return new OfficeServiceData(
+        serviceId, serviceName, serviceExternalId, serviceWorkingHours, null);
   }
 
   public Long getServiceId() {
@@ -56,5 +71,29 @@ public final class OfficeServiceData {
 
   public String getServiceWorkingHours() {
     return serviceWorkingHours;
+  }
+
+  public String getCode() {
+    return code;
+  }
+
+  public String getName() {
+    return name;
+  }
+
+  public String getDescription() {
+    return description;
+  }
+
+  public String getCustomerInstructions() {
+    return customerInstructions;
+  }
+
+  public String getWorkingHours() {
+    return workingHours;
+  }
+
+  public java.util.List<BranchData.Requirement> getRequirements() {
+    return requirements;
   }
 }

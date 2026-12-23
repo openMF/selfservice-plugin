@@ -18,6 +18,7 @@ import org.apache.fineract.infrastructure.core.data.ApiParameterError;
 import org.apache.fineract.infrastructure.core.data.CommandProcessingResult;
 import org.apache.fineract.infrastructure.core.data.CommandProcessingResultBuilder;
 import org.apache.fineract.infrastructure.core.domain.ExternalId;
+import org.apache.fineract.infrastructure.core.exception.GeneralPlatformDomainRuleException;
 import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidationException;
 import org.apache.fineract.infrastructure.core.util.TransactionDateUtil;
 import org.apache.fineract.portfolio.client.domain.Client;
@@ -192,7 +193,7 @@ public class SelfServiceSinpeEnrollmentWritePlatformServiceImpl
 
     log.info("requestEnrollment: generated OTP (len={}), expiry={}", otp.length(), expiry);
 
-    Client client = user.getAppUserClientMappings().iterator().next().getClient();
+    Client client = linkedClientOf(user);
     log.info(
         "requestEnrollment: resolved clientId={}, accountNumber={}, legalForm={}, isEntity={}",
         client.getId(),
@@ -276,7 +277,7 @@ public class SelfServiceSinpeEnrollmentWritePlatformServiceImpl
         StringUtils.isNotBlank(otp),
         otp != null ? otp.length() : 0);
 
-    Client client = user.getAppUserClientMappings().iterator().next().getClient();
+    Client client = linkedClientOf(user);
     Long clientId = client.getId();
     log.info(
         "confirmEnrollment: looking up registration for clientId={}, requestType=SINPE_ENROLLMENT",
@@ -509,7 +510,7 @@ public class SelfServiceSinpeEnrollmentWritePlatformServiceImpl
     String otp = String.format("%06d", new SecureRandom().nextInt(999999));
     LocalDateTime expiry = transactionDateUtil.getCurrentTenantLocalDateTime().plusMinutes(10);
 
-    Client client = user.getAppUserClientMappings().iterator().next().getClient();
+    Client client = linkedClientOf(user);
 
     final String firstName = resolveFirstName(client, user);
     final String middleName = resolveMiddleName(client);
@@ -619,6 +620,16 @@ public class SelfServiceSinpeEnrollmentWritePlatformServiceImpl
   // Private helpers
   // ----------------------------------------------------------------------
 
+  /** A user can be left with no linked client, so fail with a clear error instead of a 500. */
+  private static Client linkedClientOf(AppSelfServiceUser user) {
+    if (user.getAppUserClientMappings() == null || user.getAppUserClientMappings().isEmpty()) {
+      throw new GeneralPlatformDomainRuleException(
+          "error.msg.sinpe.no.client.mapping",
+          "Authenticated self-service user has no linked client");
+    }
+    return user.getAppUserClientMappings().iterator().next().getClient();
+  }
+
   /**
    * Sanitiza y sobreescribe los valores de CustomerId, IBAN y PhoneNumber para asegurar la
    * coincidencia exacta de la identidad del cliente contra el Core de Fineract.
@@ -630,7 +641,7 @@ public class SelfServiceSinpeEnrollmentWritePlatformServiceImpl
     }
 
     // 1. Obtener el cliente asociado al usuario autenticado
-    Client client = user.getAppUserClientMappings().iterator().next().getClient();
+    Client client = linkedClientOf(user);
     if (client == null) {
       throw new IllegalArgumentException("No Client mapped to the authenticated self-service user");
     }
@@ -679,7 +690,7 @@ public class SelfServiceSinpeEnrollmentWritePlatformServiceImpl
     }
 
     AppSelfServiceUser user = context.authenticatedSelfServiceUser();
-    Long clientId = user.getAppUserClientMappings().iterator().next().getClient().getId();
+    Long clientId = linkedClientOf(user).getId();
     log.info(
         "validateOtp: looking up registration clientId={}, requestType=SINPE_ENROLLMENT", clientId);
 
@@ -726,7 +737,7 @@ public class SelfServiceSinpeEnrollmentWritePlatformServiceImpl
     }
 
     AppSelfServiceUser user = context.authenticatedSelfServiceUser();
-    Long clientId = user.getAppUserClientMappings().iterator().next().getClient().getId();
+    Long clientId = linkedClientOf(user).getId();
 
     SelfServiceRegistration request =
         registrationRepository

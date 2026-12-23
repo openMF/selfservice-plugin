@@ -1,0 +1,45 @@
+---
+title: Help section (FAQ)
+description: Publish and maintain the frequently asked questions of the self-service apps per tenant, and see which topics people look for
+---
+
+# Help section (FAQ)
+
+The help section of the mobile app (and of any other channel) shows the questions that each tenant keeps in its `m_template` table, the same table as the notification texts. When a limit, a fee, a rule or a feature changes, the institution edits the answer; no new app release is needed.
+
+## Template names
+
+| Name | Content |
+|---|---|
+| `SELF_SERVICE_<CHANNEL>_FAQ_QUESTION_<n>` | question `n` of the channel, e.g. `SELF_SERVICE_MOBILE_FAQ_QUESTION_1` |
+| `SELF_SERVICE_<CHANNEL>_FAQ_RESPONSE_<n>` | its answer: plain text, line breaks allowed, a line starting with `• ` is shown as a list item |
+| `…_QUESTION_<n>_EN` / `…_RESPONSE_<n>_EN` | optional variant in another language (two letters) |
+
+Rules:
+
+- Only complete pairs are published, ordered by `n`.
+- The language variant is used when it exists and is not empty; otherwise the unsuffixed (Spanish) text.
+- To retire a question, empty its question or its answer.
+- Rows use `entity = 0` and `type = 1`, like the notification templates.
+
+## Starting catalog
+
+Liquibase `104-add-faq-mobile.xml` inserts five questions for `MOBILE` in Spanish and English. Each insert is guarded by its name, so running the migrations again never overwrites what a tenant changed.
+
+:::caution
+Review the seeded answers for each tenant before publishing. Answers 2 (DiMo and QR transfers), 3 (mobile line registration) and 5 (SOFIPO, Prosofipo coverage) state regulatory or product facts that are not true for every institution or every app version.
+:::
+
+## API
+
+| Request | Who | Purpose |
+|---|---|---|
+| `GET /v1/self/faq?channel=MOBILE&locale=es` | self-service session | questions of the channel (`channel` defaults to `MOBILE`; `locale` or `Accept-Language` picks the language) |
+| `POST /v1/self/faq/events` | self-service session | records `VIEW`, `SEARCH`, `HELPFUL` or `NOT_HELPFUL` (always `204` for a valid body) |
+| `GET /v1/selfservice/faq/stats?channel=MOBILE&days=30&limit=10` | staff with `READ_SELFSERVICE_FAQ_STATS` | most opened questions, most searched phrases, searches without results |
+
+Clients must render answers as text, never as HTML.
+
+## Privacy of the statistics
+
+The usage table `m_selfservice_faq_event` stores no user and no IP address. Search phrases are normalized (lower case, no accents or punctuation, at most 80 characters) and every run of three or more digits and every e-mail address is masked before they are stored. Each user can record at most 60 events every 10 minutes; events beyond that, events for unknown questions and empty searches are not counted. Rows older than 400 days are deleted.

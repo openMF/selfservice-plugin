@@ -1,0 +1,117 @@
+---
+title: Transaction PIN Threat Model
+description: What the transaction PIN protects against, how, and what remains for the institution to cover
+---
+
+# Transaction PIN Threat Model
+
+This page is for whoever decides on, reviews or operates the [transaction PIN](/user-guide/configuration/transaction-pin).
+For each threat it says what the plugin does and **what is left**, so the rest can be covered elsewhere.
+
+## What is protected
+
+The PIN stops somebody who can already use a customer's session from moving money or changing who receives it.
+It does not replace the login, the one-time codes or fraud monitoring.
+
+| Secret | Where it is |
+|---|---|
+| PIN | Only as an Argon2id hash in the tenant database |
+| Pepper | Only in the configuration of the Fineract servers, never in the database |
+| Authorization token | With the client for seconds; the database holds its SHA-256 |
+| One-time codes | See [Step-up OTP Authentication](/user-guide/configuration/stepup-otp) |
+
+The design assumes TLS on every connection, servers whose configuration outsiders cannot read, and a pepper that is
+kept apart from database backups.
+
+## Threats
+
+### Guessing the PIN (brute force)
+
+**What the plugin does.** Wrong PINs are counted per user in the database under a row lock, so parallel requests, new
+challenges, new sessions and restarts do not give extra attempts. After `maxAttempts` (5) the PIN locks for
+`lockoutSeconds` (30 minutes). Easy PINs and recent ones are refused. No endpoint only checks a PIN.
+
+**What is left.** With the defaults an attacker who holds a valid session can try at most about 240 PINs a day out of
+almost a million. A PIN chosen from a birthday or a phone number is easier to guess. Each lock is an event: repeated
+locks of one user deserve a look. An attacker with a session can also keep the PIN locked on purpose; ending the
+session stops it.
+
+### Reusing or altering an authorization (replay, tampering)
+
+**What the plugin does.** A token is consumed by a single conditional update, so only one request can use it. It is
+bound to the user, the session, the operation and a hash of the parameters, and the server hashes the **real** request
+again when it runs. It lives `grantTtlSeconds` (60). A new PIN or a staff command voids every unused one.
+
+**What is left.** The binding covers what is sent, not what the user saw. Malware that controls the phone can show one
+transfer and request another; the amount thresholds and transaction notifications limit that.
+
+### Stolen session
+
+**What the plugin does.** A session alone cannot run a protected operation, and cannot enrol, change or recover the
+PIN: each needs a one-time code, and enrolling and changing also need the account password. Tokens do not work in
+another session.
+
+**What is left.** Whatever is not in `protectedActions` stays available to the session, including reading balances.
+
+### SIM swap
+
+**What the plugin does.** The phone number alone gives nothing: recovering the PIN needs a logged-in session and the
+one-time code. The user is notified of every change, by e-mail when there is one. After a recovery, every protected
+operation needs a one-time code for `postResetRestrictionHours` (24).
+
+**What is left.** An attacker who has **both** the login and the phone number can recover the PIN by SMS and pass the
+later code by SMS as well: the 24 hours give the user time to react, they do not block the attacker. To close this,
+offer the authenticator app (`totpEnabled`) with `totpExclusive=true`, so users who pair it no longer get codes by SMS
+or e-mail. When a swap is reported, use the staff command `disable`: it also blocks recovery.
+
+### Insider
+
+**What the plugin does.** Staff cannot see or set a PIN. With `UPDATE_SELFSERVICEUSER`, and only for users of their own
+office hierarchy, they can require a reset, disable or enable it. None of these leaves a usable PIN: the user must
+recover it with their own one-time code. The user is notified and the event records the staff member. A hash copied to
+another user or tenant does not verify.
+
+**What is left.**
+
+- Somebody who can write to the tenant database or its external-service configuration can switch the feature off or
+  raise the thresholds. Restrict and audit that access.
+- Staff who can change a customer's phone or e-mail can receive the codes. Separate that permission from
+  `UPDATE_SELFSERVICEUSER` and review such changes.
+- Events are written to the application log, not to a table. Send that log to a store that administrators of the
+  servers cannot edit.
+
+### Leaked database
+
+**What the plugin does.** The hashes cannot be tested without the pepper, and stored token hashes cannot be turned back
+into tokens.
+
+**What is left.** Nothing specific to the PIN while the pepper is safe.
+
+### Compromised pepper
+
+**What the plugin does.** A pepper alone gives nothing without the hashes. Peppers are versioned, so a new one can be
+introduced without interrupting users.
+
+**What is left.** With the pepper **and** the database, PINs can be recovered: six digits are too few for any hash to
+resist an offline search. Treat it as an incident:
+
+1. Add a new pepper version and make it the current one on every server.
+2. Call `requireReset` for every user whose row still has the old `pepper_version`. Rotation alone is not enough: a
+   hash moves to the new pepper only when its owner next types the PIN, and the PIN itself is what leaked.
+3. Remove the old pepper once no row uses it.
+
+If the PINs may already be in use, switch `enabled` off only together with another protection for transfers: without
+the PIN, only the step-up rules of the tenant apply.
+
+## What operators should watch
+
+| Event | Why |
+|---|---|
+| `LOCKED`, `BLOCKED_WHILE_LOCKED` | Guessing, or a customer who needs help |
+| `PASSWORD_LOCKED` | Somebody with a session is trying to plant a PIN |
+| `RECOVERED` followed by a large operation | Possible SIM swap |
+| `AUTHORIZATION_REJECTED` | Replay or altered requests, or a client bug |
+| `RESET_REQUIRED_BY_STAFF`, `DISABLED_BY_STAFF`, `ENABLED_BY_STAFF` | Should match a support case |
+
+Challenges and grants stay in the database for `retentionDays` (30). If an investigation needs them longer, raise it
+(up to 365) before they are deleted.

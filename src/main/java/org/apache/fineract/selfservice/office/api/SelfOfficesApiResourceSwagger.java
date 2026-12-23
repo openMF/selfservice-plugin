@@ -10,6 +10,7 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.time.LocalDate;
 import java.util.Collection;
+import org.apache.fineract.selfservice.office.data.BranchData;
 import org.apache.fineract.selfservice.office.data.OfficeGeolocationData;
 import org.apache.fineract.selfservice.office.data.SelfOfficeWorkingHoursData;
 
@@ -20,6 +21,10 @@ final class SelfOfficesApiResourceSwagger {
 
   @Schema(description = "GetOfficesResponse")
   public static final class GetOfficesResponse {
+    public String officeType;
+    public String status;
+    public String statusReason;
+    public String plannedReenableOn;
 
     @Schema(example = "1")
     public Long id;
@@ -148,6 +153,10 @@ final class SelfOfficesApiResourceSwagger {
 
   @Schema(description = "GetOfficeDetailsResponse")
   public static final class GetOfficeDetailsResponse {
+    public String officeType;
+    public String status;
+    public String statusReason;
+    public String plannedReenableOn;
 
     @Schema(example = "1")
     public Long id;
@@ -173,6 +182,7 @@ final class SelfOfficesApiResourceSwagger {
 
   @Schema(description = "GetNearestOfficesResponse")
   public static final class GetNearestOfficesResponse {
+    public BranchData.Stop nextStop;
 
     @Schema(example = "2")
     public Long id;
@@ -195,7 +205,9 @@ final class SelfOfficesApiResourceSwagger {
     @Schema(
         example = "true",
         nullable = true,
-        description = "Whether the office is open now; null when it has no weekly schedule")
+        description =
+            "Whether the office is open now. Null for fixed offices without a weekly schedule."
+                + " Mobile offices use the stop visit times.")
     public Boolean openNow;
 
     @Schema(description = "Included unless fields leaves out address")
@@ -213,17 +225,27 @@ final class SelfOfficesApiResourceSwagger {
 
   @Schema(description = "GetOfficeServicesResponse")
   public static final class GetOfficeServicesResponse {
+    public String code;
+    public String name;
+    public String description;
+    public String customerInstructions;
+    public String workingHours;
+    public Collection<BranchData.Requirement> requirements;
 
     @Schema(example = "1")
     public Long serviceId;
 
-    @Schema(example = "Account Opening")
+    @Schema(
+        description = "Legacy alias of name retained for existing mobile and web clients",
+        example = "Account Opening")
     public String serviceName;
 
     @Schema(example = "SVC-001")
     public String serviceExternalId;
 
-    @Schema(example = "Mon-Fri 09:00-17:00")
+    @Schema(
+        description = "Legacy alias of workingHours retained for existing mobile and web clients",
+        example = "Mon-Fri 09:00-17:00")
     public String serviceWorkingHours;
   }
 
