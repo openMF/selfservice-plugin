@@ -157,8 +157,9 @@ public class SelfSavingsAccountApiResource {
                     "Month must be between 1 and 12 and year between 1 and 9999",
                     month < 1 || month > 12 ? "month" : "year")));
       }
-      String fromDate = String.format("%d-%02d-01", year, month);
-      String toDate = String.format("%d-%02d-%02d", year, month, getLastDayOfMonth(year, month));
+      java.time.YearMonth period = java.time.YearMonth.of(year, month);
+      String fromDate = period.atDay(1).toString();
+      String toDate = period.atEndOfMonth().toString();
       dateRange = fromDate + "," + toDate;
     }
 
@@ -321,11 +322,6 @@ public class SelfSavingsAccountApiResource {
     }
     var type = transaction.getTransactionType();
     return type.isDividendPayout() || type.isOverdraftInterest();
-  }
-
-  private int getLastDayOfMonth(int year, int month) {
-    java.time.YearMonth yearMonth = java.time.YearMonth.of(year, month);
-    return yearMonth.lengthOfMonth();
   }
 
   @GET
