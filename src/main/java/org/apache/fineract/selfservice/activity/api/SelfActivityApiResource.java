@@ -26,6 +26,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.apache.fineract.infrastructure.core.data.ApiParameterError;
 import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidationException;
 import org.apache.fineract.selfservice.activity.data.ActivityPageData;
+import org.apache.fineract.selfservice.activity.domain.ActivityOutcome;
 import org.apache.fineract.selfservice.activity.domain.ActivityType;
 import org.apache.fineract.selfservice.activity.service.ActivityQueryService;
 import org.apache.fineract.selfservice.security.service.PlatformSelfServiceSecurityContext;
@@ -60,26 +61,48 @@ public class SelfActivityApiResource {
       description =
           "Newest first. `limit` defaults to 20 and is capped by the tenant setting `maxPageSize`;"
               + " `offset` defaults to 0. `type` is an optional comma separated list of activity"
-              + " types (for example LOGIN,TRANSFER_CONFIRMED). The IP address is masked.")
+              + " types (for example LOGIN,TRANSFER_CONFIRMED). `outcome` optionally filters by"
+              + " SUCCESS or FAILURE. The IP address is masked.")
   @ApiResponse(responseCode = "200", description = "OK")
-  @ApiResponse(responseCode = "400", description = "Invalid limit, offset or type")
+  @ApiResponse(responseCode = "400", description = "Invalid limit, offset, type or outcome")
   public String list(
       @Parameter(description = "Page size") @QueryParam("limit") final String limit,
       @Parameter(description = "Rows to skip") @QueryParam("offset") final String offset,
       @Parameter(description = "Comma separated activity types") @QueryParam("type")
-          final String type) {
+          final String type,
+      @Parameter(description = "Activity outcome: SUCCESS or FAILURE") @QueryParam("outcome")
+          final String outcome) {
     final Long userId = context.authenticatedSelfServiceUser().getId();
 
     final List<ApiParameterError> errors = new ArrayList<>();
     final Integer parsedLimit = parseInt("limit", limit, 1, errors);
     final Integer parsedOffset = parseInt("offset", offset, 0, errors);
     final Set<ActivityType> types = parseTypes(type, errors);
+    final ActivityOutcome parsedOutcome = parseOutcome(outcome, errors);
     if (!errors.isEmpty()) {
       throw new PlatformApiDataValidationException(errors);
     }
 
-    final ActivityPageData page = queryService.feed(userId, types, parsedOffset, parsedLimit);
+    final ActivityPageData page =
+        queryService.feed(userId, types, parsedOffset, parsedLimit, parsedOutcome);
     return GSON.toJson(page);
+  }
+
+  private static ActivityOutcome parseOutcome(
+      final String raw, final List<ApiParameterError> errors) {
+    if (StringUtils.isBlank(raw)) {
+      return null;
+    }
+    try {
+      return ActivityOutcome.valueOf(raw.trim().toUpperCase(Locale.ROOT));
+    } catch (IllegalArgumentException e) {
+      errors.add(
+          ApiParameterError.parameterError(
+              "validation.msg.activity.outcome.unsupported",
+              "Unsupported activity outcome.",
+              "outcome"));
+      return null;
+    }
   }
 
   private static Integer parseInt(
