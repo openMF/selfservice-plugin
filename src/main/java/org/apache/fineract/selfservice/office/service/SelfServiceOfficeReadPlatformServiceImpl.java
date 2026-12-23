@@ -11,7 +11,6 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -122,7 +121,6 @@ public class SelfServiceOfficeReadPlatformServiceImpl
           + " LEFT JOIN m_code_value cv ON a.country_id = cv.id"
           + " LEFT JOIN m_code_value atype ON oa.address_type_id = atype.id";
 
-  private static final DateTimeFormatter OFFICE_TIME_FORMAT = DateTimeFormatter.ofPattern("HH:mm");
 
   private static final String WORKING_HOURS_TABLE = "m_selfservice_office_working_hours";
 
@@ -291,8 +289,10 @@ public class SelfServiceOfficeReadPlatformServiceImpl
         formatTime(rs.getObject("closing_time", LocalTime.class)));
   }
 
-  private static String formatTime(LocalTime time) {
-    return time == null ? null : OFFICE_TIME_FORMAT.format(time);
+  static String formatTime(LocalTime time) {
+    // LocalTime.toString() keeps HH:mm for minute-aligned values and preserves
+    // seconds when the stored schedule specifies them.
+    return time == null ? null : time.toString();
   }
 
   /** {@inheritDoc} */
