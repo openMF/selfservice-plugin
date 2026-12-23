@@ -10,6 +10,7 @@ import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -663,7 +664,7 @@ public class SelfServiceSinpeEnrollmentWritePlatformServiceImpl
 
     // 4. Limpiar espacios e inconsistencias en IBAN y Teléfono
     if (StringUtils.isNotBlank(request.getIban())) {
-      request.setIban(request.getIban().replaceAll("\\s+", "").toUpperCase());
+      request.setIban(request.getIban().replaceAll("\\s+", "").toUpperCase(Locale.ROOT));
     }
     if (StringUtils.isNotBlank(request.getPhoneNumber())) {
       request.setPhoneNumber(request.getPhoneNumber().replaceAll("\\s+", "").trim());
