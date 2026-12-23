@@ -37,7 +37,8 @@ class TransactionPinSettingsTest {
             StepUpAction.APPROVE_SECOND_SIGNATURE,
             StepUpAction.ADD_BENEFICIARY,
             StepUpAction.UPDATE_BENEFICIARY,
-            StepUpAction.DELETE_BENEFICIARY),
+            StepUpAction.DELETE_BENEFICIARY,
+            StepUpAction.SEND_REMITTANCE),
         s.protectedActions());
     assertFalse(s.requiresPin(StepUpAction.TPT_TRANSFER));
   }
@@ -94,5 +95,42 @@ class TransactionPinSettingsTest {
     assertNull(
         TransactionPinSettings.fromProperties(Map.of("additionalFactorThreshold", "-1"))
             .additionalFactorThreshold());
+  }
+
+  @Test
+  void dailyThreshold_isInclusive_optional_andOnlyForOperationsThatMoveMoney() {
+    final TransactionPinSettings s =
+        TransactionPinSettings.fromProperties(Map.of("additionalFactorDailyThreshold", "1000"));
+    assertTrue(s.dailyTotalNeedsAdditionalFactor(new BigDecimal("1000.00")));
+    assertFalse(s.dailyTotalNeedsAdditionalFactor(new BigDecimal("999.99")));
+    assertTrue(s.countsTowardsDailyTotal(StepUpAction.APPROVE_SECOND_SIGNATURE, BigDecimal.ONE));
+    assertFalse(s.countsTowardsDailyTotal(StepUpAction.UPDATE_BENEFICIARY, BigDecimal.ONE));
+    assertFalse(s.countsTowardsDailyTotal(StepUpAction.TPT_TRANSFER, null));
+
+    final TransactionPinSettings off = TransactionPinSettings.defaults();
+    assertNull(off.additionalFactorDailyThreshold());
+    assertFalse(off.dailyTotalNeedsAdditionalFactor(new BigDecimal("1000000")));
+    assertFalse(off.countsTowardsDailyTotal(StepUpAction.TPT_TRANSFER, BigDecimal.ONE));
+  }
+
+  @Test
+  void passwordReauthentication_isOnByDefault_andCanBeSwitchedOffAndTuned() {
+    final TransactionPinSettings defaults = TransactionPinSettings.defaults();
+    assertTrue(defaults.requirePasswordReauthentication());
+    assertEquals(5, defaults.passwordMaxAttempts());
+    assertEquals(900, defaults.passwordLockoutSeconds());
+
+    assertFalse(
+        TransactionPinSettings.fromProperties(Map.of("requirePasswordReauthentication", " False "))
+            .requirePasswordReauthentication());
+    // Anything that is not an explicit "false" keeps the check on.
+    assertTrue(
+        TransactionPinSettings.fromProperties(Map.of("requirePasswordReauthentication", "nope"))
+            .requirePasswordReauthentication());
+    final TransactionPinSettings clamped =
+        TransactionPinSettings.fromProperties(
+            Map.of("passwordMaxAttempts", "1", "passwordLockoutSeconds", "5"));
+    assertEquals(3, clamped.passwordMaxAttempts());
+    assertEquals(60, clamped.passwordLockoutSeconds());
   }
 }

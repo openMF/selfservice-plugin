@@ -84,7 +84,13 @@ public enum StepUpAction {
           PayloadField.optional("name", FieldKind.TEXT),
           PayloadField.optional("transferLimit", FieldKind.AMOUNT))),
   /** Removing a beneficiary: {@code DELETE /v1/self/beneficiaries/tpt/{id}}. */
-  DELETE_BENEFICIARY(List.of(PayloadField.required("beneficiaryId", FieldKind.ID)));
+  DELETE_BENEFICIARY(List.of(PayloadField.required("beneficiaryId", FieldKind.ID))),
+  /**
+   * Sending a remittance abroad: {@code POST /v1/self/remittance/confirm}. Bound to the account it
+   * is paid from, the amount and everything that decides who receives it and how. {@code amount}
+   * is its amount.
+   */
+  SEND_REMITTANCE(remittanceFields());
 
   /** Every field of the beneficiary create request except the locale. */
   private static List<PayloadField> beneficiaryFields() {
@@ -114,11 +120,62 @@ public enum StepUpAction {
     return List.copyOf(fields);
   }
 
+  /** The fields of a remittance confirmation that decide what is sent, from where and to whom. */
+  private static List<PayloadField> remittanceFields() {
+    final List<PayloadField> fields = new java.util.ArrayList<>();
+    fields.add(PayloadField.optional("savingsAccountId", FieldKind.ID));
+    fields.add(PayloadField.optional("amount", FieldKind.AMOUNT));
+    fields.add(PayloadField.optional("currency", FieldKind.UPPER_TEXT));
+    for (final String name :
+        List.of(
+            "vendor",
+            "operationType",
+            "quoteId",
+            "countryFrom",
+            "countryTo",
+            "deliveryMethod",
+            "productId",
+            "amountType",
+            "recipientFirstName",
+            "recipientMiddleName",
+            "recipientLastName",
+            "recipientDocumentType",
+            "recipientDocumentNumber",
+            "recipientPhone",
+            "recipientEmail",
+            "recipientCountry",
+            "recipientState",
+            "recipientCity",
+            "recipientAddress",
+            "recipientZipCode",
+            "bankAccountNo",
+            "bankRoutingCode",
+            "bankId",
+            "payoutPartnerId",
+            "payoutLocationId")) {
+      fields.add(PayloadField.optional(name, FieldKind.TEXT));
+    }
+    return List.copyOf(fields);
+  }
+
   /** The payload field that holds the amount of the operation (for the additional factor). */
   public String amountField() {
     return switch (this) {
       case ADD_BENEFICIARY, UPDATE_BENEFICIARY -> "transferLimit";
+      case SEND_REMITTANCE -> "amount";
       default -> "transferAmount";
+    };
+  }
+
+  /**
+   * {@code true} for the actions that send money, whose amounts add up to the daily total. A
+   * beneficiary's transfer limit is an amount too, but setting it moves nothing.
+   */
+  public boolean movesMoney() {
+    return switch (this) {
+      case TPT_TRANSFER, OWN_TRANSFER, CONFIRM_TRANSFER, APPROVE_SECOND_SIGNATURE, SEND_REMITTANCE ->
+          true;
+      default -> false;
     };
   }
 

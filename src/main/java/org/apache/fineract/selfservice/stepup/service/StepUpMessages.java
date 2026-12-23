@@ -33,6 +33,7 @@ final class StepUpMessages {
       case ADD_BENEFICIARY -> english ? "adding a beneficiary" : "alta de beneficiario";
       case UPDATE_BENEFICIARY -> english ? "changing a beneficiary" : "cambio de beneficiario";
       case DELETE_BENEFICIARY -> english ? "removing a beneficiary" : "baja de beneficiario";
+      case SEND_REMITTANCE -> english ? "sending a remittance" : "envío de remesa";
     };
   }
 }

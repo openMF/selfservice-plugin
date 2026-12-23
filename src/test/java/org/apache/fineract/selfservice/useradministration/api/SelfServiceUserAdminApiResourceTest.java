@@ -7,16 +7,26 @@
 package org.apache.fineract.selfservice.useradministration.api;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.util.List;
 import org.apache.fineract.infrastructure.core.data.CommandProcessingResult;
+import org.apache.fineract.infrastructure.core.exception.UnrecognizedQueryParamException;
 import org.apache.fineract.infrastructure.core.serialization.ToApiJsonSerializer;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
 import org.apache.fineract.selfservice.stepup.totp.TotpService;
+import org.apache.fineract.selfservice.transactionpin.data.TransactionPinAdminResultData;
+import org.apache.fineract.selfservice.transactionpin.service.TransactionPinAdminCommand;
+import org.apache.fineract.selfservice.transactionpin.service.TransactionPinNotifier;
+import org.apache.fineract.selfservice.transactionpin.service.TransactionPinService;
 import org.apache.fineract.selfservice.useradministration.data.AppSelfServiceUserData;
+import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUser;
 import org.apache.fineract.selfservice.useradministration.service.AppSelfServiceUserReadPlatformService;
 import org.apache.fineract.selfservice.useradministration.service.SelfServiceUserAdminWritePlatformService;
 import org.apache.fineract.useradministration.domain.AppUser;
@@ -30,6 +40,8 @@ class SelfServiceUserAdminApiResourceTest {
   private AppSelfServiceUserReadPlatformService readPlatformService;
   private ToApiJsonSerializer<CommandProcessingResult> serializer;
   private TotpService totpService;
+  private final TransactionPinService pinService = mock(TransactionPinService.class);
+  private final TransactionPinNotifier pinNotifier = mock(TransactionPinNotifier.class);
   private SelfServiceUserAdminApiResource resource;
 
   @BeforeEach
@@ -44,7 +56,61 @@ class SelfServiceUserAdminApiResourceTest {
     when(context.authenticatedUser()).thenReturn(staffUser);
     resource =
         new SelfServiceUserAdminApiResource(
-            context, readPlatformService, writePlatformService, serializer, totpService);
+            context,
+            readPlatformService,
+            writePlatformService,
+            serializer,
+            totpService,
+            pinService,
+            pinNotifier,
+            mock(org.apache.fineract.infrastructure.core.util.TransactionDateUtil.class));
+  }
+
+  @Test
+  void administerTransactionPin_checksPermissionAndVisibility_thenTellsTheUser() {
+    final AppSelfServiceUser user = mock(AppSelfServiceUser.class);
+    final TransactionPinAdminResultData result = new TransactionPinAdminResultData("DISABLED", true);
+    when(staffUser.getId()).thenReturn(1L);
+    when(readPlatformService.retrieveSelfServiceUserDomainForAdmin(10L)).thenReturn(user);
+    when(pinService.administer(10L, TransactionPinAdminCommand.DISABLE, 1L)).thenReturn(result);
+    when(serializer.serialize(result)).thenReturn("result-json");
+
+    assertEquals("result-json", resource.administerTransactionPin(10L, "disable"));
+
+    verify(staffUser).validateHasUpdatePermission("SELFSERVICEUSER");
+    verify(pinNotifier)
+        .notify(eq(user), eq(TransactionPinNotifier.Change.DISABLED_BY_STAFF), any(), any(), any());
+  }
+
+  @Test
+  void administerTransactionPin_isSilentWhenNothingChanged() {
+    when(pinService.administer(any(), any(), any()))
+        .thenReturn(new TransactionPinAdminResultData("RESET_REQUIRED", false));
+
+    resource.administerTransactionPin(10L, "enable");
+
+    verifyNoInteractions(pinNotifier);
+  }
+
+  @Test
+  void administerTransactionPin_refusesUnknownCommandsHiddenUsersAndMissingPermission() {
+    assertThrows(
+        UnrecognizedQueryParamException.class,
+        () -> resource.administerTransactionPin(10L, "reveal"));
+    assertThrows(
+        UnrecognizedQueryParamException.class, () -> resource.administerTransactionPin(10L, null));
+
+    when(readPlatformService.retrieveSelfServiceUserDomainForAdmin(11L))
+        .thenThrow(new IllegalArgumentException("not visible"));
+    assertThrows(
+        IllegalArgumentException.class, () -> resource.administerTransactionPin(11L, "disable"));
+
+    org.mockito.Mockito.doThrow(new SecurityException("no permission"))
+        .when(staffUser)
+        .validateHasUpdatePermission("SELFSERVICEUSER");
+    assertThrows(SecurityException.class, () -> resource.administerTransactionPin(10L, "disable"));
+
+    verifyNoInteractions(pinService, pinNotifier);
   }
 
   @Test

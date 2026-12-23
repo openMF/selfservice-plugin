@@ -145,7 +145,26 @@ public final class TransactionPinException extends StepUpException {
         Math.max(1L, retryAfterSeconds));
   }
 
+  /** Wrong account password when enrolling or changing the PIN. */
+  public static TransactionPinException passwordInvalid() {
+    return pin("password.invalid", 403, "The password is incorrect.");
+  }
+
+  /** Too many wrong passwords in a row. */
+  public static TransactionPinException passwordLocked(final long retryAfterSeconds) {
+    return pin(
+        "password.locked",
+        429,
+        "Too many incorrect passwords. Try again later.",
+        "retryAfterSeconds",
+        Math.max(1L, retryAfterSeconds));
+  }
+
   // 400 -----------------------------------------------------------------------------------------
+
+  public static TransactionPinException passwordRequired() {
+    return pin("password.required", 400, "The account password is required.");
+  }
 
   public static TransactionPinException featureDisabled() {
     return pin("feature.disabled", 400, "The transaction PIN is not enabled.");
