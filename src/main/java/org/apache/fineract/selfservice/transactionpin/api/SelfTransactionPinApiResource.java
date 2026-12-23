@@ -29,6 +29,7 @@ import org.apache.fineract.selfservice.stepup.service.StepUpPayloadHasher;
 import org.apache.fineract.selfservice.stepup.service.StepUpRequestSupport;
 import org.apache.fineract.selfservice.transactionpin.data.TransactionPinResultData;
 import org.apache.fineract.selfservice.transactionpin.service.TransactionPinNotifier;
+import org.apache.fineract.selfservice.transactionpin.service.TransactionPinPasswordService;
 import org.apache.fineract.selfservice.transactionpin.service.TransactionPinService;
 import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUser;
 import org.springframework.stereotype.Component;
@@ -64,6 +65,7 @@ public class SelfTransactionPinApiResource {
   private final TransactionPinDataValidator dataValidator;
   private final StepUpGuard stepUpGuard;
   private final TransactionPinNotifier notifier;
+  private final TransactionPinPasswordService passwordService;
 
   @GET
   @Path("/status")
@@ -87,7 +89,10 @@ public class SelfTransactionPinApiResource {
   @Operation(
       summary = "Set up the transaction PIN",
       description =
-          "Body {\"pin\":\"......\",\"confirmPin\":\"......\"}. Needs X-Step-Up-Token from a"
+          "Body {\"pin\":\"......\",\"confirmPin\":\"......\",\"password\":\"...\"}. The"
+              + " account password is required unless the tenant switched that off (a wrong one is"
+              + " error.msg.selfservice.transaction.pin.password.invalid, 403, and counts toward"
+              + " password.locked, 429). Needs X-Step-Up-Token from a"
               + " MANAGE_TRANSACTION_PIN challenge verified over SMS, EMAIL or TOTP.")
   @ApiResponse(responseCode = "200", description = "Enrolled")
   @ApiResponse(
@@ -105,6 +110,8 @@ public class SelfTransactionPinApiResource {
     final TransactionPinDataValidator.NewPinRequest request =
         dataValidator.validateEnroll(apiRequestBodyAsJson);
     final String ip = StepUpRequestSupport.clientIp(httpRequest);
+    // Before the one-time grant is consumed, so a mistyped password does not burn the user's code.
+    passwordService.requireIfEnabled(user, request.password(), ip);
     final TransactionPinResultData result =
         transactionPinService.enroll(
             user.getId(),
@@ -128,7 +135,8 @@ public class SelfTransactionPinApiResource {
   @Operation(
       summary = "Change the transaction PIN",
       description =
-          "Body {\"currentPin\",\"newPin\",\"confirmPin\"}. Needs X-Step-Up-Token from a"
+          "Body {\"currentPin\",\"newPin\",\"confirmPin\",\"password\"}. The account password"
+              + " is required unless the tenant switched that off. Needs X-Step-Up-Token from a"
               + " MANAGE_TRANSACTION_PIN challenge verified over SMS, EMAIL or TOTP. A wrong"
               + " current PIN counts against the same lockout as a transfer.")
   @ApiResponse(responseCode = "200", description = "Changed")
@@ -143,6 +151,7 @@ public class SelfTransactionPinApiResource {
     final TransactionPinDataValidator.ChangePinRequest request =
         dataValidator.validateChange(apiRequestBodyAsJson);
     final String ip = StepUpRequestSupport.clientIp(httpRequest);
+    passwordService.requireIfEnabled(user, request.password(), ip);
     final TransactionPinResultData result =
         transactionPinService.change(
             user.getId(),

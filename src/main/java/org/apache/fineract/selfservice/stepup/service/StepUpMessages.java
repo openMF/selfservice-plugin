@@ -30,6 +30,10 @@ final class StepUpMessages {
           english ? "transaction PIN setup or change" : "configuración o cambio del NIP";
       case RESET_TRANSACTION_PIN ->
           english ? "transaction PIN recovery" : "recuperación del NIP de transacciones";
+      case ADD_BENEFICIARY -> english ? "adding a beneficiary" : "alta de beneficiario";
+      case UPDATE_BENEFICIARY -> english ? "changing a beneficiary" : "cambio de beneficiario";
+      case DELETE_BENEFICIARY -> english ? "removing a beneficiary" : "baja de beneficiario";
+      case SEND_REMITTANCE -> english ? "sending a remittance" : "envío de remesa";
     };
   }
 }

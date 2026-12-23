@@ -183,4 +183,95 @@ class StepUpPayloadHasherTest {
             StepUpPayloadHasher.valuesFromJson(StepUpAction.TPT_TRANSFER, json)),
         StepUpPayloadHasher.hash(StepUpAction.TPT_TRANSFER, tpt("1", "2", "100")));
   }
+
+  // Beneficiaries (MX-803) -----------------------------------------------------------------------
+
+  private static String hashOf(final StepUpAction action, final String json) {
+    final JsonObject body = JsonParser.parseString(json).getAsJsonObject();
+    return StepUpPayloadHasher.hash(action, StepUpPayloadHasher.valuesFromJson(action, body));
+  }
+
+  private static final String BENEFICIARY =
+      "{\"name\":\"Ana P\",\"officeName\":\"Head\",\"accountNumber\":\"001\","
+          + "\"accountType\":2,\"paymentType\":\"SINPE\",\"transferLimit\":500,"
+          + "\"destinationIban\":\"CR0000000000000000001\",\"locale\":\"en\"}";
+
+  @Test
+  void addBeneficiary_isBoundToEveryDestinationField_butNotToTheLocaleOrKeyOrder() {
+    final String base = hashOf(StepUpAction.ADD_BENEFICIARY, BENEFICIARY);
+
+    assertEquals(
+        base,
+        hashOf(
+            StepUpAction.ADD_BENEFICIARY,
+            "{\"transferLimit\":\"500.00\",\"destinationIban\":\"CR0000000000000000001\","
+                + "\"paymentType\":\"SINPE\",\"accountType\":\"2\",\"accountNumber\":\"001\","
+                + "\"officeName\":\"Head\",\"name\":\"Ana P\",\"locale\":\"es\"}"));
+    assertNotEquals(
+        base,
+        hashOf(
+            StepUpAction.ADD_BENEFICIARY,
+            BENEFICIARY.replace("CR0000000000000000001", "CR0000000000000000002")));
+    assertNotEquals(
+        base, hashOf(StepUpAction.ADD_BENEFICIARY, BENEFICIARY.replace("500", "5000")));
+    assertNotEquals(
+        base, hashOf(StepUpAction.ADD_BENEFICIARY, BENEFICIARY.replace("\"SINPE\"", "\"PIN\"")));
+  }
+
+  @Test
+  void updateAndDeleteBeneficiary_areBoundToTheBeneficiaryAndTheNewValues() {
+    final String update = "{\"beneficiaryId\":7,\"name\":\"Ana\",\"transferLimit\":100}";
+    final String base = hashOf(StepUpAction.UPDATE_BENEFICIARY, update);
+
+    assertNotEquals(base, hashOf(StepUpAction.UPDATE_BENEFICIARY, update.replace("7", "8")));
+    assertNotEquals(base, hashOf(StepUpAction.UPDATE_BENEFICIARY, update.replace("100", "101")));
+    assertNotEquals(base, hashOf(StepUpAction.UPDATE_BENEFICIARY, update.replace("Ana", "Eve")));
+    assertNotEquals(
+        hashOf(StepUpAction.DELETE_BENEFICIARY, "{\"beneficiaryId\":7}"),
+        hashOf(StepUpAction.DELETE_BENEFICIARY, "{\"beneficiaryId\":8}"));
+    // One action's grant can never serve another.
+    assertNotEquals(
+        hashOf(StepUpAction.DELETE_BENEFICIARY, "{\"beneficiaryId\":7}"),
+        hashOf(StepUpAction.UPDATE_BENEFICIARY, "{\"beneficiaryId\":7}"));
+  }
+
+  @Test
+  void theAmountOfABeneficiaryActionIsItsTransferLimit() {
+    assertEquals("transferLimit", StepUpAction.ADD_BENEFICIARY.amountField());
+    assertEquals("transferLimit", StepUpAction.UPDATE_BENEFICIARY.amountField());
+    assertEquals("transferAmount", StepUpAction.TPT_TRANSFER.amountField());
+  }
+
+  // Remittance (MX-804) --------------------------------------------------------------------------
+
+  private static final String REMITTANCE =
+      "{\"vendor\":\"RIA\",\"operationType\":\"SEND\",\"savingsAccountId\":5,"
+          + "\"amount\":250.5,\"currency\":\"usd\",\"countryTo\":\"MX\","
+          + "\"recipientFirstName\":\"Luis\",\"recipientLastName\":\"Mora\","
+          + "\"recipientDocumentNumber\":\"123\",\"bankAccountNo\":\"0001\","
+          + "\"senderPhone\":\"555\",\"transferReason\":\"family\"}";
+
+  @Test
+  void sendRemittance_isBoundToTheAccountTheAmountAndTheRecipient() {
+    final String base = hashOf(StepUpAction.SEND_REMITTANCE, REMITTANCE);
+
+    // Amount scale and currency case do not matter; sender details and the reason are not bound.
+    assertEquals(
+        base,
+        hashOf(
+            StepUpAction.SEND_REMITTANCE,
+            REMITTANCE
+                .replace("250.5", "250.50")
+                .replace("usd", "USD")
+                .replace("\"senderPhone\":\"555\"", "\"senderPhone\":\"999\"")
+                .replace("family", "gift")));
+    assertNotEquals(base, hashOf(StepUpAction.SEND_REMITTANCE, REMITTANCE.replace("250.5", "2505")));
+    assertNotEquals(
+        base, hashOf(StepUpAction.SEND_REMITTANCE, REMITTANCE.replace("\"Mora\"", "\"Soto\"")));
+    assertNotEquals(
+        base, hashOf(StepUpAction.SEND_REMITTANCE, REMITTANCE.replace("\"0001\"", "\"0002\"")));
+    assertNotEquals(
+        base, hashOf(StepUpAction.SEND_REMITTANCE, REMITTANCE.replace("\"savingsAccountId\":5", "\"savingsAccountId\":6")));
+    assertEquals("amount", StepUpAction.SEND_REMITTANCE.amountField());
+  }
 }

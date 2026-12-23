@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+
+ Copyright since 2026 Mifos Initiative
+
+ <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
+ of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+-->
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+
+    <!--
+        MX-806: running total of the amounts a user authorized with the PIN on one day. It lives on the
+        PIN row because that row is already locked per user, so two parallel operations cannot both
+        stay under the daily threshold. The threshold is seeded empty (never).
+    -->
+    <changeSet id="ss-0102-1" author="fineract">
+        <preConditions onFail="MARK_RAN">
+            <not>
+                <columnExists tableName="m_selfservice_transaction_pin" columnName="daily_amount"/>
+            </not>
+        </preConditions>
+        <comment>Amount authorized with the PIN on daily_amount_date (tenant date).</comment>
+        <addColumn tableName="m_selfservice_transaction_pin">
+            <column name="daily_amount" type="DECIMAL(19,6)" defaultValueNumeric="0">
+                <constraints nullable="false"/>
+            </column>
+            <column name="daily_amount_date" type="DATE"/>
+        </addColumn>
+    </changeSet>
+
+    <changeSet id="ss-0102-2" author="fineract">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="1">
+                SELECT COUNT(*) FROM c_external_service WHERE name = 'SELF_SERVICE_TRANSACTION_PIN'
+            </sqlCheck>
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM c_external_service_properties esp
+                WHERE esp.name = 'additionalFactorDailyThreshold'
+                  AND esp.external_service_id = (SELECT id FROM c_external_service WHERE name = 'SELF_SERVICE_TRANSACTION_PIN')
+            </sqlCheck>
+        </preConditions>
+        <insert tableName="c_external_service_properties">
+            <column name="external_service_id" valueComputed="(SELECT id FROM c_external_service WHERE name='SELF_SERVICE_TRANSACTION_PIN')"/>
+            <column name="name" value="additionalFactorDailyThreshold"/>
+            <column name="value" value=""/>
+        </insert>
+    </changeSet>
+</databaseChangeLog>

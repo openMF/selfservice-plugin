@@ -16,6 +16,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Set;
 import org.apache.fineract.infrastructure.businessdate.domain.BusinessDateType;
 import org.apache.fineract.infrastructure.core.domain.FineractPlatformTenant;
@@ -27,9 +28,12 @@ import org.apache.fineract.useradministration.domain.Role;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.userdetails.User;
 
+@ResourceLock(Resources.LOCALE)
 class AppSelfServiceUserExplicitReadPermissionTest {
 
   @BeforeEach
@@ -63,6 +67,22 @@ class AppSelfServiceUserExplicitReadPermissionTest {
     AppSelfServiceUser user = newUserWithRolePermissions(Set.of("READ_SAVINGSPRODUCT"));
 
     assertDoesNotThrow(() -> user.validateHasSelfServiceReadPermission("SAVINGSPRODUCT"));
+  }
+
+  @Test
+  void permissionCodesUseLocaleIndependentCaseConversion() {
+    AppSelfServiceUser user = newUserWithRolePermissions(Set.of("READ_CLIENT", "CREATE_CLIENT"));
+    Locale original = Locale.getDefault();
+    try {
+      Locale.setDefault(Locale.forLanguageTag("tr-TR"));
+      assertDoesNotThrow(() -> user.validateHasSelfServiceReadPermission("client"));
+      assertDoesNotThrow(() -> user.validateHasCreatePermission("client"));
+      assertThrows(
+          NoAuthorizationException.class,
+          () -> user.validateHasSelfServiceReadPermission("loan"));
+    } finally {
+      Locale.setDefault(original);
+    }
   }
 
   private static AppSelfServiceUser newUserWithRolePermissions(Set<String> permissionCodes) {
