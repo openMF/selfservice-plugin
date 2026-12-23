@@ -32,6 +32,8 @@ class SelfFaqApiResourceTest {
     assertEquals("es-MX", SelfFaqApiResource.firstLanguage("es-MX,es;q=0.9,en;q=0.8"));
     assertEquals("en", SelfFaqApiResource.firstLanguage("en"));
     assertNull(SelfFaqApiResource.firstLanguage(null));
+    assertEquals("", SelfFaqApiResource.firstLanguage(","));
+    assertEquals("", SelfFaqApiResource.firstLanguage(";"));
   }
 
   @Test

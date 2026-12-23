@@ -89,6 +89,8 @@ class FaqCatalogTest {
     assertNull(FaqCatalog.language(""));
     assertNull(FaqCatalog.language(null));
     assertNull(FaqCatalog.language("spanish"));
+    assertNull(FaqCatalog.language("-"));
+    assertNull(FaqCatalog.language("_"));
   }
 
   @Test
