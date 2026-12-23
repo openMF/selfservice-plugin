@@ -191,7 +191,10 @@ public class RemittanceService {
   public RemittanceResponse unassignPayout(
       String vendor, String transactionId, RemittancePayoutRequest request) {
     Map<String, Object> body = new HashMap<>();
-    body.put("reason", request.getReason() != null ? request.getReason() : "UNASSIGNED_PAYOUT");
+    // the body is optional here: a DELETE without one arrives as null
+    body.put(
+        "reason",
+        request != null && request.getReason() != null ? request.getReason() : "UNASSIGNED_PAYOUT");
 
     String raw = externalService.unassignPayout(vendor, transactionId, body);
     updateLocalStatus(transactionId, vendor, "PENDING", raw);

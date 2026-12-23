@@ -182,6 +182,15 @@ class RemittanceServiceTest {
   }
 
   @Test
+  void unassignPayout_withoutABody_usesTheDefaultReason() {
+    // a DELETE is normally sent without a body, and the reason is optional
+    RemittanceResponse response = remittanceService.unassignPayout("RIA", "PIN1", null);
+
+    assertEquals("PENDING", response.getStatus());
+    verify(externalService).unassignPayout("RIA", "PIN1", Map.of("reason", "UNASSIGNED_PAYOUT"));
+  }
+
+  @Test
   void confirmRemittance_rejectsDisabledGatewayBeforeHttpOrAudit() {
     RemittanceExternalService adapter = gatewayAdapter(false);
     MockRestServiceServer gateway = mockGateway(adapter);
