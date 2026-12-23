@@ -25,6 +25,7 @@ import static org.apache.fineract.selfservice.account.api.SelfBeneficiariesTPTAp
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.StringUtils;
 import org.apache.fineract.infrastructure.core.api.JsonCommand;
 import org.apache.fineract.infrastructure.core.data.CommandProcessingResult;
 import org.apache.fineract.infrastructure.core.data.CommandProcessingResultBuilder;
@@ -131,7 +132,8 @@ public class SelfBeneficiariesTPTWritePlatformServiceImpl
         }
         if (loan != null
             && loan.getClientId() != null
-            && loan.getOffice().getName().equals(officeName)) {
+            && loan.getOffice() != null
+            && officeMatches(officeName, loan.getOffice().getName())) {
           accountId = loan.getId();
           officeId = loan.getOfficeId();
           clientId = loan.getClientId();
@@ -178,8 +180,7 @@ public class SelfBeneficiariesTPTWritePlatformServiceImpl
         if (savings != null
             && savings.getClient() != null
             && savings.getClient().getOffice() != null
-            && officeName != null
-            && officeName.equals(savings.getClient().getOffice().getName())) {
+            && officeMatches(officeName, savings.getClient().getOffice().getName())) {
           accountId = savings.getId();
           clientId = savings.getClient().getId();
           officeId = savings.getClient().getOffice().getId();
@@ -437,6 +438,14 @@ public class SelfBeneficiariesTPTWritePlatformServiceImpl
         user.getId());
 
     return new CommandProcessingResultBuilder().withEntityId(beneficiary.getId()).build();
+  }
+
+  /**
+   * The office name is optional: the office always comes from the account itself. When the request
+   * names one, it still has to be the account's office.
+   */
+  private static boolean officeMatches(final String requested, final String actual) {
+    return StringUtils.isBlank(requested) || requested.equals(actual);
   }
 
   /**
