@@ -25,8 +25,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 /**
  * Deletes transaction authorization challenges older than the tenant's {@code retentionDays},
  * together with their grants. The rows are the audit trail of the authorizations, so they are kept
- * for a while and not removed as soon as they expire; by then no grant can still be usable (it lives
- * minutes, the shortest retention is a day).
+ * for a while and not removed as soon as they expire; by then no grant can still be usable (it
+ * lives minutes, the shortest retention is a day).
  *
  * <p>Follows the pattern of {@code StepUpPurgeScheduler}: batch instances only, every tenant in its
  * own {@code try/finally} that sets and clears the tenant context.

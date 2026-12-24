@@ -31,8 +31,8 @@ public final class BusinessDatesContext {
   private BusinessDatesContext() {}
 
   /**
-   * Returns a copy of the business dates bound to the current thread, or {@code null} when none
-   * are set (Fineract asserts non-null and throws {@link IllegalArgumentException} in that case).
+   * Returns a copy of the business dates bound to the current thread, or {@code null} when none are
+   * set (Fineract asserts non-null and throws {@link IllegalArgumentException} in that case).
    */
   public static HashMap<BusinessDateType, LocalDate> snapshot() {
     try {

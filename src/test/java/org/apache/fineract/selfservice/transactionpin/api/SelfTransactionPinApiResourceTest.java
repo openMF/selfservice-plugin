@@ -67,7 +67,8 @@ class SelfTransactionPinApiResourceTest {
         new SelfTransactionPinApiResource(
             context,
             pinService,
-            new TransactionPinDataValidator(new org.apache.fineract.infrastructure.core.serialization.FromJsonHelper()),
+            new TransactionPinDataValidator(
+                new org.apache.fineract.infrastructure.core.serialization.FromJsonHelper()),
             stepUpGuard,
             notifier,
             passwordService);

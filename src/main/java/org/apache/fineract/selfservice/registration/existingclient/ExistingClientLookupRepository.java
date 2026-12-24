@@ -28,8 +28,8 @@ import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Component;
 
 /**
- * Data access of the existing-client onboarding: reads the client profile and keeps the
- * short-lived attempts in {@code m_selfservice_existing_client_lookup}.
+ * Data access of the existing-client onboarding: reads the client profile and keeps the short-lived
+ * attempts in {@code m_selfservice_existing_client_lookup}.
  */
 @Component
 @RequiredArgsConstructor
@@ -50,8 +50,8 @@ public class ExistingClientLookupRepository {
   private final JdbcTemplate jdbcTemplate;
 
   /**
-   * Finds the client whose external id (CURP or RFC, compared without case) and account number
-   * both match. Several account-number spellings may be given (as typed, zero padded).
+   * Finds the client whose external id (CURP or RFC, compared without case) and account number both
+   * match. Several account-number spellings may be given (as typed, zero padded).
    */
   public Optional<ExistingClientRecord> findClient(String externalId, List<String> accountNumbers) {
     if (accountNumbers.isEmpty()) {

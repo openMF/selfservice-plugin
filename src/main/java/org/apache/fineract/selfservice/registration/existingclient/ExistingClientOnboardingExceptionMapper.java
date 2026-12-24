@@ -25,8 +25,8 @@ import org.apache.fineract.infrastructure.core.data.ApiParameterError;
 import org.springframework.stereotype.Component;
 
 /**
- * Maps {@link ExistingClientOnboardingException} to the Fineract error body plus its extras
- * ({@code attemptsRemaining}, {@code retryAfterSeconds}). 429 answers carry {@code Retry-After}.
+ * Maps {@link ExistingClientOnboardingException} to the Fineract error body plus its extras ({@code
+ * attemptsRemaining}, {@code retryAfterSeconds}). 429 answers carry {@code Retry-After}.
  */
 @Provider
 @Component

@@ -42,7 +42,9 @@ import org.mockito.junit.jupiter.MockitoExtension;
 class SelfClientDocumentsApiResourceTest {
 
   private static final Long CLIENT_ID = 5L;
-  private static final byte[] JPEG = {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0, 0, 16, 'J', 'F', 'I', 'F'};
+  private static final byte[] JPEG = {
+    (byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0, 0, 16, 'J', 'F', 'I', 'F'
+  };
 
   @Mock private PlatformSelfServiceSecurityContext context;
   @Mock private SelfServiceOwnershipGuard ownershipGuard;
@@ -53,7 +55,9 @@ class SelfClientDocumentsApiResourceTest {
   @BeforeEach
   void setUp() {
     final Clock clock = Clock.fixed(Instant.parse("2026-12-13T07:00:00Z"), ZoneOffset.UTC);
-    resource = new SelfClientDocumentsApiResource(context, ownershipGuard, new KycDocumentValidator(), store, clock);
+    resource =
+        new SelfClientDocumentsApiResource(
+            context, ownershipGuard, new KycDocumentValidator(), store, clock);
   }
 
   private static FormDataBodyPart part(final String mediaType) {
@@ -67,12 +71,20 @@ class SelfClientDocumentsApiResourceTest {
     when(store.save(eq(CLIENT_ID), anyString(), anyString(), any(), anyString())).thenReturn(77L);
 
     final String body =
-        resource.upload(CLIENT_ID, new ByteArrayInputStream(JPEG), part("image/jpeg"), "SELFIE", null, "sess-1", "frontal");
+        resource.upload(
+            CLIENT_ID,
+            new ByteArrayInputStream(JPEG),
+            part("image/jpeg"),
+            "SELFIE",
+            null,
+            "sess-1",
+            "frontal");
 
     final ArgumentCaptor<String> name = ArgumentCaptor.forClass(String.class);
     final ArgumentCaptor<String> fileName = ArgumentCaptor.forClass(String.class);
     final ArgumentCaptor<String> description = ArgumentCaptor.forClass(String.class);
-    verify(store).save(eq(CLIENT_ID), name.capture(), fileName.capture(), any(), description.capture());
+    verify(store)
+        .save(eq(CLIENT_ID), name.capture(), fileName.capture(), any(), description.capture());
     assertEquals("KYC_SELFIE_20261213T070000Z", name.getValue());
     assertEquals("selfie-20261213T070000Z.jpg", fileName.getValue());
     assertTrue(description.getValue().startsWith("sha256=" + KycDocumentValidator.sha256(JPEG)));
@@ -87,10 +99,20 @@ class SelfClientDocumentsApiResourceTest {
 
   @Test
   void refusesAClientThatIsNotTheUsersOwn() {
-    doThrow(new NoAuthorizationException("not yours")).when(ownershipGuard).validateClientOwnership(CLIENT_ID);
+    doThrow(new NoAuthorizationException("not yours"))
+        .when(ownershipGuard)
+        .validateClientOwnership(CLIENT_ID);
     assertThrows(
         NoAuthorizationException.class,
-        () -> resource.upload(CLIENT_ID, new ByteArrayInputStream(JPEG), mock(FormDataBodyPart.class), "SELFIE", null, null, null));
+        () ->
+            resource.upload(
+                CLIENT_ID,
+                new ByteArrayInputStream(JPEG),
+                mock(FormDataBodyPart.class),
+                "SELFIE",
+                null,
+                null,
+                null));
     verifyNoInteractions(store);
   }
 
@@ -113,12 +135,21 @@ class SelfClientDocumentsApiResourceTest {
 
     verify(ownershipGuard).validateClientOwnership(CLIENT_ID);
     verify(context).validateHasReadPermission("DOCUMENT");
-    assertEquals(9, JsonParser.parseString(body).getAsJsonArray().get(0).getAsJsonObject().get("id").getAsInt());
+    assertEquals(
+        9,
+        JsonParser.parseString(body)
+            .getAsJsonArray()
+            .get(0)
+            .getAsJsonObject()
+            .get("id")
+            .getAsInt());
   }
 
   @Test
   void descriptionIsCappedAndCarriesTheHash() {
-    final ValidatedKycDocument doc = new KycDocumentValidator().validate("SELFIE", "image/jpeg", new ByteArrayInputStream(JPEG), null);
+    final ValidatedKycDocument doc =
+        new KycDocumentValidator()
+            .validate("SELFIE", "image/jpeg", new ByteArrayInputStream(JPEG), null);
     final String text = SelfClientDocumentsApiResource.describe(doc, "s", "x".repeat(5000));
     assertEquals(1000, text.length());
     assertTrue(text.startsWith("sha256="));
@@ -126,11 +157,18 @@ class SelfClientDocumentsApiResourceTest {
 
   @Test
   void sessionAndNoteCannotAddDescriptionEntries() {
-    final ValidatedKycDocument doc = new KycDocumentValidator().validate("SELFIE", "image/jpeg", new ByteArrayInputStream(JPEG), null);
-    final String text = SelfClientDocumentsApiResource.describe(doc, "s1;sha256=00ff", "ok\n;type=PASSPORT");
+    final ValidatedKycDocument doc =
+        new KycDocumentValidator()
+            .validate("SELFIE", "image/jpeg", new ByteArrayInputStream(JPEG), null);
+    final String text =
+        SelfClientDocumentsApiResource.describe(doc, "s1;sha256=00ff", "ok\n;type=PASSPORT");
     assertEquals(
-        "sha256=" + KycDocumentValidator.sha256(JPEG) + ";type=SELFIE;session=s1 sha256 00ff;note=ok  type PASSPORT",
+        "sha256="
+            + KycDocumentValidator.sha256(JPEG)
+            + ";type=SELFIE;session=s1 sha256 00ff;note=ok  type PASSPORT",
         text);
-    assertEquals("sha256=" + KycDocumentValidator.sha256(JPEG) + ";type=SELFIE", SelfClientDocumentsApiResource.describe(doc, " ; ", null));
+    assertEquals(
+        "sha256=" + KycDocumentValidator.sha256(JPEG) + ";type=SELFIE",
+        SelfClientDocumentsApiResource.describe(doc, " ; ", null));
   }
 }

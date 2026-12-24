@@ -34,7 +34,9 @@ import org.mockito.junit.jupiter.MockitoExtension;
 class SelfClientDocumentStoreTest {
 
   private static final Long CLIENT_ID = 5L;
-  private static final byte[] JPEG = {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0, 0, 16, 'J', 'F', 'I', 'F'};
+  private static final byte[] JPEG = {
+    (byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0, 0, 16, 'J', 'F', 'I', 'F'
+  };
 
   @Mock private DocumentWritePlatformService writeService;
   @Mock private DocumentReadPlatformService readService;
@@ -50,12 +52,14 @@ class SelfClientDocumentStoreTest {
   void savesTheFileAsADocumentOfTheClient() throws Exception {
     when(writeService.createDocument(any())).thenReturn(new DocumentCreateResponse(77L, null));
     final ValidatedKycDocument document =
-        new KycDocumentValidator().validate("SELFIE", "image/jpeg", new ByteArrayInputStream(JPEG), null);
+        new KycDocumentValidator()
+            .validate("SELFIE", "image/jpeg", new ByteArrayInputStream(JPEG), null);
 
     final Long id = store.save(CLIENT_ID, "KYC_SELFIE_x", "selfie-x.jpg", document, "sha256=abc");
 
     assertEquals(77L, id);
-    final ArgumentCaptor<DocumentCreateRequest> request = ArgumentCaptor.forClass(DocumentCreateRequest.class);
+    final ArgumentCaptor<DocumentCreateRequest> request =
+        ArgumentCaptor.forClass(DocumentCreateRequest.class);
     verify(writeService).createDocument(request.capture());
     assertEquals("clients", request.getValue().getEntityType());
     assertEquals(CLIENT_ID, request.getValue().getEntityId());

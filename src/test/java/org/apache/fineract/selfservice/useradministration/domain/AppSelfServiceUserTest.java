@@ -70,6 +70,18 @@ class AppSelfServiceUserTest {
   }
 
   @Test
+  void unlock_removesTheLockWithoutEnablingADisabledUser() {
+    // The no-args constructor leaves the user locked and disabled.
+    AppSelfServiceUser user = new AppSelfServiceUser();
+    assertFalse(user.isAccountNonLocked());
+
+    user.unlock();
+
+    assertTrue(user.isAccountNonLocked());
+    assertFalse(user.isEnabled());
+  }
+
+  @Test
   void constructor_shouldSetAllFields() {
     AppSelfServiceUser user = createUser(new HashSet<>());
 

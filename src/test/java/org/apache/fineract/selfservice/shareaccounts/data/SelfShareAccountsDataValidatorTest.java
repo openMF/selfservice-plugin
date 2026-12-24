@@ -39,8 +39,7 @@ class SelfShareAccountsDataValidatorTest {
   @NullAndEmptySource
   @ValueSource(strings = {"   ", "[]", "[{}]", "null", "true", "123", "\"text\""})
   void validateShareAccountApplication_shouldRejectNonObjectJson(String json) {
-    assertThrows(
-        InvalidJsonException.class, () -> validator.validateShareAccountApplication(json));
+    assertThrows(InvalidJsonException.class, () -> validator.validateShareAccountApplication(json));
   }
 
   @Test

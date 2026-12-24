@@ -22,9 +22,9 @@ import java.util.Map;
 import java.util.function.Supplier;
 import org.apache.fineract.infrastructure.core.api.JsonCommand;
 import org.apache.fineract.infrastructure.core.data.CommandProcessingResult;
+import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidationException;
 import org.apache.fineract.infrastructure.core.serialization.DefaultToApiJsonSerializer;
 import org.apache.fineract.selfservice.account.data.SelfBeneficiariesTPTData;
-import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidationException;
 import org.apache.fineract.selfservice.account.data.SelfBeneficiariesTPTDataValidator;
 import org.apache.fineract.selfservice.account.service.SelfBeneficiariesTPTWritePlatformService;
 import org.apache.fineract.selfservice.security.service.PlatformSelfServiceSecurityContext;
@@ -36,8 +36,8 @@ import org.apache.fineract.selfservice.transactionpin.service.TransactionAuthori
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.ArgumentCaptor;
 import org.mockito.Answers;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -81,7 +81,10 @@ class SelfBeneficiariesTPTApiResourceTest {
     final ArgumentCaptor<Supplier<String>> hash = captor();
     verify(authorizationGuard)
         .requireIfProtected(
-            eq(StepUpAction.ADD_BENEFICIARY), eq(request), hash.capture(), eq(new BigDecimal("750")));
+            eq(StepUpAction.ADD_BENEFICIARY),
+            eq(request),
+            hash.capture(),
+            eq(new BigDecimal("750")));
     assertEquals(
         StepUpPayloadHasher.hash(
             StepUpAction.ADD_BENEFICIARY,

@@ -11,9 +11,9 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * Files a self-service user may attach to their own client for remote identification (KYC,
- * CNBV / SOFIPO onboarding). Each type fixes the media types it accepts and its maximum size; the
- * stored Fineract document is named {@code KYC_<TYPE>_<timestamp>} so it can be told apart from
+ * Files a self-service user may attach to their own client for remote identification (KYC, CNBV /
+ * SOFIPO onboarding). Each type fixes the media types it accepts and its maximum size; the stored
+ * Fineract document is named {@code KYC_<TYPE>_<timestamp>} so it can be told apart from
  * back-office documents.
  */
 public enum KycDocumentType {

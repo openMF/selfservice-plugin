@@ -150,9 +150,7 @@ public class SelfScorecardApiResource {
                               && question.getResponseDatas().stream()
                                   .anyMatch(
                                       response ->
-                                          response
-                                              .getId()
-                                              .equals(scorecardValue.getResponseId())));
+                                          response.getId().equals(scorecardValue.getResponseId())));
       if (!valid) {
         final List<ApiParameterError> dataValidationErrors = new ArrayList<>();
         new DataValidatorBuilder(dataValidationErrors)

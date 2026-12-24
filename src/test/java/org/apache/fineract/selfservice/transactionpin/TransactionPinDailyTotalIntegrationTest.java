@@ -86,7 +86,8 @@ class TransactionPinDailyTotalIntegrationTest {
             });
         assertThat(service.status(USER).dailyAmountAuthorized()).isEqualByComparingTo("0");
 
-        // Both transactions have already read the row (as the real flow does) before either locks it.
+        // Both transactions have already read the row (as the real flow does) before either locks
+        // it.
         final var barrier = new CyclicBarrier(2);
         final java.util.concurrent.Callable<Optional<String>> operation =
             () ->
@@ -105,8 +106,7 @@ class TransactionPinDailyTotalIntegrationTest {
           final var first = executor.submit(operation);
           final var second = executor.submit(operation);
           assertThat(List.of(first.get(30, TimeUnit.SECONDS), second.get(30, TimeUnit.SECONDS)))
-              .containsExactlyInAnyOrder(
-                  Optional.empty(), Optional.of("amount.daily.threshold"));
+              .containsExactlyInAnyOrder(Optional.empty(), Optional.of("amount.daily.threshold"));
         }
         assertThat(service.status(USER).dailyAmountAuthorized()).isEqualByComparingTo(AMOUNT);
       }
@@ -158,8 +158,7 @@ class TransactionPinDailyTotalIntegrationTest {
         List.of("096-transaction-pin.xml", "102-transaction-pin-daily-amount.xml")) {
       final var liquibase = new SpringLiquibase();
       liquibase.setDataSource(dataSource);
-      liquibase.setChangeLog(
-          "classpath:/db/changelog/tenant/module/selfservice/parts/" + part);
+      liquibase.setChangeLog("classpath:/db/changelog/tenant/module/selfservice/parts/" + part);
       liquibase.afterPropertiesSet();
     }
     jdbc.update(
@@ -205,8 +204,7 @@ class TransactionPinDailyTotalIntegrationTest {
               org.apache.fineract.selfservice.stepup.service.StepUpSettings.fromProperties(
                   Map.of("enabled", "true")));
       final var dates = mock(TransactionDateUtil.class);
-      when(dates.getCurrentTenantLocalDateTime())
-          .thenReturn(LocalDateTime.of(2026, 12, 22, 12, 0));
+      when(dates.getCurrentTenantLocalDateTime()).thenReturn(LocalDateTime.of(2026, 12, 22, 12, 0));
       return new TransactionPinService(
           credentials,
           mock(TransactionPinHistoryRepository.class),

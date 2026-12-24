@@ -146,8 +146,7 @@ class ExistingClientOnboardingServiceTest {
             e -> assertThat(e.getHttpStatus()).isEqualTo(404));
 
     ExistingClientRecord inactive =
-        new ExistingClientRecord(
-            7L, "1", 1, 600, "x", "x", null, "y", null, "a@b.mx", null, BIRTH);
+        new ExistingClientRecord(7L, "1", 1, 600, "x", "x", null, "y", null, "a@b.mx", null, BIRTH);
     when(lookupRepository.findClient(eq(EXTERNAL_ID), any())).thenReturn(Optional.of(inactive));
     assertThatThrownBy(
             () ->

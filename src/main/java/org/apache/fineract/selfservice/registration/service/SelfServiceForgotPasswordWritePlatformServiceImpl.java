@@ -232,6 +232,9 @@ public class SelfServiceForgotPasswordWritePlatformServiceImpl
     final String encodedPassword = platformPasswordEncoder.encode(user);
     user.updatePassword(encodedPassword);
     user.updatePasswordResetRequired(false);
+    // The code proves access to the registered contact, so a locked user can sign in again with the
+    // new password. A disabled user stays disabled.
+    user.unlock();
     appSelfServiceUserRepository.saveAndFlush(user);
 
     request.markConsumed();

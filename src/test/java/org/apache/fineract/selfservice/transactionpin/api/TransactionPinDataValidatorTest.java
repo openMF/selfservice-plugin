@@ -87,7 +87,11 @@ class TransactionPinDataValidatorTest {
           PlatformApiDataValidationException.class,
           () ->
               validator.validateChallenge(
-                  "{\"operationType\":\"TPT_TRANSFER\"," + payload + ",\"details\":" + details + "}"),
+                  "{\"operationType\":\"TPT_TRANSFER\","
+                      + payload
+                      + ",\"details\":"
+                      + details
+                      + "}"),
           details);
     }
   }
@@ -103,8 +107,7 @@ class TransactionPinDataValidatorTest {
     assertThrows(
         PlatformApiDataValidationException.class,
         () -> validator.validateChallenge("{\"operationType\":\"MANAGE_TRANSACTION_PIN\"}"));
-    assertThrows(
-        PlatformApiDataValidationException.class, () -> validator.validateChallenge("{}"));
+    assertThrows(PlatformApiDataValidationException.class, () -> validator.validateChallenge("{}"));
   }
 
   @Test

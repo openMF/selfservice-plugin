@@ -78,8 +78,7 @@ class AppSelfServiceUserExplicitReadPermissionTest {
       assertDoesNotThrow(() -> user.validateHasSelfServiceReadPermission("client"));
       assertDoesNotThrow(() -> user.validateHasCreatePermission("client"));
       assertThrows(
-          NoAuthorizationException.class,
-          () -> user.validateHasSelfServiceReadPermission("loan"));
+          NoAuthorizationException.class, () -> user.validateHasSelfServiceReadPermission("loan"));
     } finally {
       Locale.setDefault(original);
     }

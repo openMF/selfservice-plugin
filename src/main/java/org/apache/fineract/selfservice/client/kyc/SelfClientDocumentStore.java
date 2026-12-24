@@ -70,8 +70,7 @@ public class SelfClientDocumentStore {
     final List<JsonObject> result = new ArrayList<>();
     for (DocumentData document :
         documentReadPlatformService.retrieveAllDocuments(CLIENT_ENTITY_TYPE, clientId)) {
-      if (document != null
-          && KycDocumentType.fromDocumentName(document.getName()).isPresent()) {
+      if (document != null && KycDocumentType.fromDocumentName(document.getName()).isPresent()) {
         result.add(toJson(document));
       }
     }

@@ -450,6 +450,14 @@ public class AppSelfServiceUser extends AbstractPersistableCustom<Long>
     this.deleted = false;
   }
 
+  /**
+   * Removes the account lock only. Unlike {@link #enable()} it never activates a user that is
+   * disabled (inactivated by the back office or pending confirmation), expired or deleted.
+   */
+  public void unlock() {
+    this.accountNonLocked = true;
+  }
+
   public boolean isSystemUser() {
     // TODO Determine system user by ID not by user name
     if (this.username.equals(AppUserConstants.SYSTEM_USER_NAME)) {

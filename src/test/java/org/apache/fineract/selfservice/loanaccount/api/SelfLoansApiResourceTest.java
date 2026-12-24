@@ -287,7 +287,8 @@ class SelfLoansApiResourceTest {
   }
 
   @Test
-  void calculateLoanScheduleOrSubmitLoanApplication_calculateCommandWithSpace_doesNotPublishEvent() {
+  void
+      calculateLoanScheduleOrSubmitLoanApplication_calculateCommandWithSpace_doesNotPublishEvent() {
     mockClientMapped();
     HashMap<String, Object> map = new HashMap<>();
     map.put("clientId", CLIENT_ID);

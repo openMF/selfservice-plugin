@@ -77,10 +77,7 @@ public class KycDocumentValidator {
     final String detected = detect(content);
     if (detected == null || !detected.equals(mediaType)) {
       errors.add(
-          error(
-              "content.mismatch",
-              "The file content does not match " + mediaType + ".",
-              "file"));
+          error("content.mismatch", "The file content does not match " + mediaType + ".", "file"));
       throw new PlatformApiDataValidationException(errors);
     }
 
@@ -89,7 +86,8 @@ public class KycDocumentValidator {
         && !clientSha256.isBlank()
         && !clientSha256.trim().equalsIgnoreCase(sha256)) {
       errors.add(
-          error("sha256.mismatch", "The file was altered in transit (SHA-256 mismatch).", "sha256"));
+          error(
+              "sha256.mismatch", "The file was altered in transit (SHA-256 mismatch).", "sha256"));
       throw new PlatformApiDataValidationException(errors);
     }
 

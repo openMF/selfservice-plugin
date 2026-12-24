@@ -23,8 +23,8 @@ import org.springframework.stereotype.Component;
 
 /**
  * Sliding-window limiter for the public lookup, per key (client IP, external id). It lives in the
- * memory of one node: it slows down enumeration from one address, while the gateway keeps the
- * limit that covers every node.
+ * memory of one node: it slows down enumeration from one address, while the gateway keeps the limit
+ * that covers every node.
  */
 @Component
 public class ExistingClientRateLimiter {

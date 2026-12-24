@@ -16,9 +16,9 @@ package org.apache.fineract.selfservice.registration.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.lenient;
@@ -295,6 +295,8 @@ class SelfServiceForgotPasswordWritePlatformServiceImplTest {
     verify(appUser).updatePassword("Strong#Abc123"); // first call with plain text
     verify(appUser).updatePassword("encoded-password"); // second call with encoded
     verify(appUser).updatePasswordResetRequired(false);
+    verify(appUser).unlock();
+    verify(appUser, never()).enable();
     verify(appSelfServiceUserRepository).saveAndFlush(appUser);
     verify(request).markConsumed();
     verify(selfServiceRegistrationRepository).saveAndFlush(request);
