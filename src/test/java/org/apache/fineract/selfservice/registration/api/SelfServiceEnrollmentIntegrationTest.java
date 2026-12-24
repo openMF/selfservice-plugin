@@ -556,6 +556,89 @@ public class SelfServiceEnrollmentIntegrationTest extends SelfServiceIntegration
         "Only one user may have this username");
   }
 
+  /** A user inactivated by staff stays inactive until staff activate the user again. */
+  @Test
+  @DisplayName("Only staff can activate a user inactivated by staff")
+  void testUserInactivatedByStaffIsOnlyActivatedByStaff() {
+    String id = numericId();
+    String username = "owner_" + id;
+    enrollClientWithUser(id);
+    confirmEnrollment(queryEnrollmentToken(username)).then().statusCode(200);
+    staffCommand(username, "inactivate");
+
+    String token = requestPasswordResetToken(username);
+    confirmEnrollment(token)
+        .then()
+        .statusCode(403)
+        .body(
+            "errors[0].userMessageGlobalisationCode",
+            equalTo("error.msg.self.service.user.inactivated"));
+    assertEquals("f", userFlag("enabled", username));
+    assertEquals("t", userFlag("inactivated_by_staff", username));
+
+    staffCommand(username, "activate");
+    assertEquals("t", userFlag("enabled", username));
+    assertEquals("f", userFlag("inactivated_by_staff", username));
+  }
+
+  /** A new user who never confirmed the sign-up can still use a password reset token for it. */
+  @Test
+  @DisplayName("A user pending confirmation is still activated with a password reset token")
+  void testPendingUserIsActivatedWithPasswordResetToken() {
+    String id = numericId();
+    String username = "owner_" + id;
+    enrollClientWithUser(id);
+    assertEquals("f", userFlag("enabled", username));
+    assertEquals("f", userFlag("inactivated_by_staff", username));
+
+    confirmEnrollment(requestPasswordResetToken(username)).then().statusCode(200);
+
+    assertEquals("t", userFlag("enabled", username));
+  }
+
+  /** Reads a boolean column of the user as PostgreSQL prints it: "t" or "f". */
+  private String userFlag(String column, String username) {
+    return querySingleValue(
+        "SELECT " + column + " FROM m_appselfservice_user WHERE username = ?", username);
+  }
+
+  /** Runs the staff command "activate" or "inactivate" on the user. */
+  private void staffCommand(String username, String command) {
+    String userId =
+        querySingleValue("SELECT id FROM m_appselfservice_user WHERE username = ?", username);
+    given(SelfServiceTestUtils.requestSpecWithAuth(getFineractPort(), "mifos", "password"))
+        .when()
+        .put(
+            SelfServiceTestUtils.CONTEXT_PATH
+                + "/api/v1/selfservice/users/"
+                + userId
+                + "/"
+                + command)
+        .then()
+        .statusCode(200);
+  }
+
+  /** Asks for a password reset by email and returns its token. */
+  private String requestPasswordResetToken(String username) {
+    given(SelfServiceTestUtils.requestSpec(getFineractPort()))
+        .body(
+            """
+            { "username": "%s", "authenticationMode": "email" }
+            """
+                .formatted(username))
+        .when()
+        .post(SelfServiceTestUtils.SELF_PASSWORD_REQUEST_PATH)
+        .then()
+        .statusCode(200);
+    String token =
+        querySingleValue(
+            "SELECT external_authorization_token FROM request_audit_table WHERE username = ?"
+                + " AND request_type = 'PASSWORD_RESET' ORDER BY id DESC LIMIT 1",
+            username);
+    assertFalse(token.isBlank(), "A password reset token must exist");
+    return token;
+  }
+
   /** The database itself must stop a second user with the same username. */
   @Test
   @DisplayName("Username has a unique constraint in the database")

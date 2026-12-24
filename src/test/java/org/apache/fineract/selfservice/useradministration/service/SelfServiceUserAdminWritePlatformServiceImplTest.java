@@ -83,12 +83,13 @@ class SelfServiceUserAdminWritePlatformServiceImplTest {
   @Test
   void activate_shouldEnableExistingUser() {
     AppSelfServiceUser user = user(10L);
-    user.disable();
+    user.inactivateByStaff();
     when(readPlatformService.retrieveSelfServiceUserDomainForAdmin(10L)).thenReturn(user);
 
     service.activate(10L);
 
     assertTrue(user.isEnabled());
+    assertFalse(user.isInactivatedByStaff());
     verify(userRepository).saveAndFlush(user);
   }
 
@@ -100,6 +101,7 @@ class SelfServiceUserAdminWritePlatformServiceImplTest {
     service.inactivate(10L);
 
     assertFalse(user.isEnabled());
+    assertTrue(user.isInactivatedByStaff());
     assertFalse(user.isDeleted());
     verify(userRepository).saveAndFlush(user);
   }

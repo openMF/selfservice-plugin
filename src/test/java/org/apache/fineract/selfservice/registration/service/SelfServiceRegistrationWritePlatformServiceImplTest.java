@@ -60,6 +60,7 @@ import org.apache.fineract.selfservice.registration.domain.SelfServiceRegistrati
 import org.apache.fineract.selfservice.registration.domain.SelfServiceRequestType;
 import org.apache.fineract.selfservice.registration.exception.SelfServiceEnrollmentConflictException;
 import org.apache.fineract.selfservice.registration.exception.SelfServiceRegistrationNotFoundException;
+import org.apache.fineract.selfservice.registration.exception.SelfServiceUserInactivatedException;
 import org.apache.fineract.selfservice.security.service.SelfServiceDeviceFingerprintService;
 import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUser;
 import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUserClientMappingRepository;
@@ -77,6 +78,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
@@ -384,6 +386,35 @@ class SelfServiceRegistrationWritePlatformServiceImplTest {
     verify(selfServiceRegistrationRepository)
         .getRequestByIdAndAuthenticationToken(
             3000000000L, "abc", SelfServiceRequestType.ENROLLMENT);
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = SelfServiceRequestType.class,
+      names = {"ENROLLMENT", "REGISTRATION", "PASSWORD_RESET"})
+  void confirmEnrollment_refusesAUserInactivatedByStaffAndKeepsTheToken(
+      SelfServiceRequestType type) {
+    SelfServiceRegistration request = mock(SelfServiceRegistration.class);
+    when(request.getUsername()).thenReturn("maria");
+    AppSelfServiceUser user = mock(AppSelfServiceUser.class);
+    when(user.isInactivatedByStaff()).thenReturn(true);
+    when(fromApiJsonHelper.extractStringNamed(
+            eq(SelfServiceApiConstants.externalAuthenticationTokenParamName), any()))
+        .thenReturn("123456");
+    lenient()
+        .when(
+            selfServiceRegistrationRepository.getRequestByExternalAuthorizationToken(
+                "123456", type))
+        .thenReturn(request);
+    when(appSelfServiceUserRepository.findAppSelfServiceUserByName("maria")).thenReturn(user);
+    String body = "{\"externalAuthenticationToken\":\"123456\"}";
+
+    assertThrows(
+        SelfServiceUserInactivatedException.class, () -> service.confirmEnrollment(body));
+
+    verify(request, never()).markConsumed();
+    verify(user, never()).enable();
+    verify(appSelfServiceUserRepository, never()).saveAndFlush(any());
   }
 
   @Test

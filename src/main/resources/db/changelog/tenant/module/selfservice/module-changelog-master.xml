@@ -122,4 +122,5 @@
   <include file="parts/104-add-faq-mobile.xml" relativeToChangelogFile="true"/>
   <include file="parts/105-faq-usage-events.xml" relativeToChangelogFile="true"/>
   <include file="parts/106-transaction-pin-authenticator-always.xml" relativeToChangelogFile="true"/>
+  <include file="parts/107-user-inactivated-by-staff.xml" relativeToChangelogFile="true"/>
 </databaseChangeLog>

@@ -36,7 +36,7 @@ public class SelfServiceUserAdminWritePlatformServiceImpl
   @Transactional
   public CommandProcessingResult activate(Long userId) {
     AppSelfServiceUser user = findUser(userId);
-    user.enable();
+    user.activateByStaff();
     userRepository.saveAndFlush(user);
     return CommandProcessingResult.withChanges(userId, Map.of("enabled", true));
   }
@@ -45,7 +45,7 @@ public class SelfServiceUserAdminWritePlatformServiceImpl
   @Transactional
   public CommandProcessingResult inactivate(Long userId) {
     AppSelfServiceUser user = findUser(userId);
-    user.disable();
+    user.inactivateByStaff();
     userRepository.saveAndFlush(user);
     return CommandProcessingResult.withChanges(userId, Map.of("enabled", false));
   }

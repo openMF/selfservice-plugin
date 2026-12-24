@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+
+ Copyright since 2026 Mifos Initiative
+
+ <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
+ of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+-->
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.24.xsd">
+
+    <!--
+        MX-827: records that staff inactivated a self-service user. The "enabled" flag alone cannot
+        tell that apart from a new user who has not confirmed the sign-up yet.
+        Existing disabled users who signed in at some point were active before, so they are marked.
+        Disabled users without any recorded sign-in stay unmarked and can still confirm.
+    -->
+
+    <changeSet id="ss-0107-1" author="fineract">
+        <preConditions onFail="MARK_RAN">
+            <not>
+                <columnExists tableName="m_appselfservice_user" columnName="inactivated_by_staff"/>
+            </not>
+        </preConditions>
+        <addColumn tableName="m_appselfservice_user">
+            <column name="inactivated_by_staff" type="BOOLEAN" defaultValueBoolean="false">
+                <constraints nullable="false"/>
+            </column>
+        </addColumn>
+    </changeSet>
+
+    <changeSet id="ss-0107-2" author="fineract">
+        <preConditions onFail="MARK_RAN">
+            <tableExists tableName="m_selfservice_activity"/>
+        </preConditions>
+        <comment>Disabled users with a recorded login.</comment>
+        <update tableName="m_appselfservice_user">
+            <column name="inactivated_by_staff" valueBoolean="true"/>
+            <where>enabled = false AND is_deleted = false AND id IN (SELECT appuser_id FROM m_selfservice_activity WHERE activity_type = 'LOGIN' AND outcome = 'SUCCESS')</where>
+        </update>
+    </changeSet>
+
+    <changeSet id="ss-0107-3" author="fineract">
+        <preConditions onFail="MARK_RAN">
+            <tableExists tableName="self_service_auth_token"/>
+        </preConditions>
+        <comment>Disabled users with a session token.</comment>
+        <update tableName="m_appselfservice_user">
+            <column name="inactivated_by_staff" valueBoolean="true"/>
+            <where>enabled = false AND is_deleted = false AND id IN (SELECT user_id FROM self_service_auth_token)</where>
+        </update>
+    </changeSet>
+
+    <changeSet id="ss-0107-4" author="fineract">
+        <preConditions onFail="MARK_RAN">
+            <tableExists tableName="m_selfservice_device_fingerprint"/>
+        </preConditions>
+        <comment>Disabled users whose device was seen again after the sign-up, which only a login does.</comment>
+        <update tableName="m_appselfservice_user">
+            <column name="inactivated_by_staff" valueBoolean="true"/>
+            <where>enabled = false AND is_deleted = false AND id IN (SELECT appuser_id FROM m_selfservice_device_fingerprint GROUP BY appuser_id HAVING MAX(last_seen_at) &gt; MIN(first_seen_at))</where>
+        </update>
+    </changeSet>
+</databaseChangeLog>
