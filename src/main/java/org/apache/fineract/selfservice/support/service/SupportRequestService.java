@@ -121,6 +121,7 @@ public class SupportRequestService {
     return Optional.ofNullable(folio)
         .filter(SupportFolio::isValid)
         .flatMap(valid -> repository.findByFolio(userId, valid))
+        .filter(request -> request.topic() != SupportTopic.CHAT)
         .orElseThrow(SupportException::notFound);
   }
 

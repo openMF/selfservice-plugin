@@ -1,0 +1,54 @@
+---
+title: Chat
+description: Chat of the self-service apps with an AI assistant and handover to a person, kept in Chatwoot
+---
+
+# Chat
+
+The user talks to the institution in Chatwoot. An AI agent answers first and Chatwoot hands the conversation over to a person. The plugin only opens the conversation: it gives it a folio, writes it in the activity history, sends an event to the CRM and proves to Chatwoot who the person is. The messages go from the app to Chatwoot and are never stored in the database of the tenant.
+
+## Endpoints
+
+All of them need a self-service session.
+
+```
+GET  /v1/self/chat
+     → {"enabled":true,"conversation":null}        (or the last chat, if it is recent)
+
+POST /v1/self/chat/conversations
+     {"requestId":"UUID","channel":"MOBILE","locale":"es"}
+     → 201 {"folio":"CHAT-20261224-7K3M9Q","conversationUrl":"https://…/conversations/42","headers":{},"startedAt":"…"}
+
+GET  /v1/self/chat/conversations/{folio}            → the same, only for chats of the user
+```
+
+- Sending the same `requestId` again returns the same chat.
+- The client adds `/messages` to `conversationUrl` and sends `headers` with each request. **Whoever has that address can read and write in that conversation, and in no other:** keep it out of logs and storage. The client must not send the self-service token to it.
+- Errors: `400 error.msg.selfservice.chat.disabled`, `429 …rate.limited`, `503 …unavailable` (Chatwoot or the gateway did not answer as expected; nothing is stored), `404 …not.found`.
+- The activity type is `CHAT_STARTED`; its details are only the `folio`.
+
+## Configuration
+
+External service `SELF_SERVICE_CHAT` of each tenant (Liquibase `108`), seeded **off**. It stays off until `apiUrl` and `inboxIdentifier` are valid.
+
+| Property | Default | Meaning |
+|---|---|---|
+| `enabled` | `false` | Offer the chat |
+| `apiUrl` | `https://apis.mifos.community/1.0/chat` | Chatwoot, or the gateway in front of it. `/public/api/v1/…` is added to it |
+| `inboxIdentifier` | empty | Identifier of the inbox (type **API**) |
+| `hmacToken` | empty | HMAC token of the inbox. Set it, and make identity validation mandatory in Chatwoot |
+| `apiKey`, `apiKeyHeader` | empty, `X-Gravitee-Api-Key` | Subscription key of the gateway. It reaches the phone: never put an access token of Chatwoot here |
+| `resumeHours` | `24` | How long a chat is offered again |
+| `maxPerHour` | `10` | Chats per user and hour |
+
+## Chatwoot
+
+1. Create an inbox of type **API** and copy its identifier and its HMAC token.
+2. Connect the AI agent to that inbox. While it attends, the conversation is `pending`; when it hands over, it must set it to `open`. The app reads that status to say that a person is on the way.
+3. The app asks for a person by sending a normal message ("Quiero hablar con una persona"), so the AI agent has to recognise it.
+
+The gateway must route `/public/api/v1/inboxes/*` for `GET` and `POST`, and answer the CORS preflight (`OPTIONS`) for the origins of the apps, with the headers `Content-Type` and `apiKeyHeader`.
+
+## CRM event
+
+The chat uses the CRM configured in [Contact requests](./support-requests), with its retries and its signature. The event is `chat.conversation.started`: the same fields, with `topic` `CHAT`, `message` null and `conversationId`, the number of the conversation in Chatwoot. It is sent once, when the conversation starts.

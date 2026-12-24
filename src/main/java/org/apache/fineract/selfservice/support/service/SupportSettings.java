@@ -59,6 +59,9 @@ public record SupportSettings(
   public static SupportSettings fromProperties(final Map<String, String> properties) {
     final Map<SupportTopic, String> emails = new EnumMap<>(SupportTopic.class);
     for (final SupportTopic topic : SupportTopic.values()) {
+      if (topic.emailProperty() == null) {
+        continue;
+      }
       final String email = text(properties, topic.emailProperty());
       if (EMAIL.matcher(email).matches()) {
         emails.put(topic, email);

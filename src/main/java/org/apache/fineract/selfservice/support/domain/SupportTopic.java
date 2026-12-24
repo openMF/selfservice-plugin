@@ -19,7 +19,9 @@ public enum SupportTopic {
       "Specialised User Service Unit"),
   /** Access, rectification, cancellation and objection rights over personal data. */
   ARCO("ARCO", "arcoEmail", "Protección de datos personales", "Personal data protection"),
-  CUSTOMER_SERVICE("ATN", "customerServiceEmail", "Atención a clientes", "Customer service");
+  CUSTOMER_SERVICE("ATN", "customerServiceEmail", "Atención a clientes", "Customer service"),
+  /** A chat: it has a folio and a CRM event like the others, but no mailbox. */
+  CHAT("CHAT", null, "Chat", "Chat");
 
   private final String folioPrefix;
   private final String emailProperty;
@@ -41,7 +43,7 @@ public enum SupportTopic {
     return folioPrefix;
   }
 
-  /** Key of the external service property that holds the e-mail of the area. */
+  /** Property with the e-mail of the area; {@code null} when the topic is not sent by e-mail. */
   public String emailProperty() {
     return emailProperty;
   }

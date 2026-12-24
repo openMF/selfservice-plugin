@@ -250,6 +250,7 @@ All endpoints live under `/v1/self/`. Here's a summary of the available resource
 | `/v1/self/activity` | Activity history of the logged-in user (logins, transfers, beneficiary / profile / password changes, step-up) | `GET` |
 | `/v1/self/faq` | Help section: frequently asked questions per channel (`MOBILE`, `WEB`) from `m_template`, and anonymous usage events | `GET`, `POST` |
 | `/v1/self/support` | Contact requests to the areas of the institution (UNE, ARCO, customer service): e-mail, CRM webhook and folio | `GET`, `POST` |
+| `/v1/self/chat` | Chat with an AI assistant and handover to a person, kept in Chatwoot | `GET`, `POST` |
 | `/v1/self/beneficiaries/tpt` | Third-Party Transfer Beneficiaries | `GET`, `POST`, `PUT`, `DELETE` |
 | `/v1/self/loanproducts` | Loan Products Catalog | `GET` |
 | `/v1/self/savingsproducts` | Savings Products Catalog | `GET` |
@@ -475,9 +476,13 @@ GET  /v1/selfservice/faq/stats?channel=MOBILE&days=30&limit=10      (permission 
 
 ## Contact requests
 
-`POST /v1/self/support/requests` sends a message to an area of the institution (`UNE`, `ARCO` or `CUSTOMER_SERVICE`) by e-mail, through the SMTP server of the tenant, and returns a folio. The request is stored first and retried until it goes out. It appears in the activity history as `SUPPORT_REQUEST_SENT`, and an event identified by the e-mail of the person can be posted to a CRM webhook, such as a Twenty workflow.
+`POST /v1/self/support/requests` sends a message to an area of the institution (`UNE`, `ARCO` or `CUSTOMER_SERVICE`) by e-mail, through the SMTP server of the tenant, and returns a folio. The request is stored first and retried until it goes out. It appears in the activity history as `SUPPORT_REQUEST_SENT`, `CHAT_STARTED`, and an event identified by the e-mail of the person can be posted to a CRM webhook, such as a Twenty workflow.
 
 It is **off** until the tenant reviews the mailboxes and sets `enabled` to `true` in the external service `SELF_SERVICE_SUPPORT` (Liquibase `107`). Endpoints, properties, the event and its signature: [Contact requests](docs/src/content/docs/user-guide/configuration/support-requests.mdx).
+
+## Chat
+
+`POST /v1/self/chat/conversations` opens a conversation in Chatwoot for the user and returns its folio and address; the messages go straight from the app to Chatwoot. The start appears in the activity history as `CHAT_STARTED` and is sent to the CRM of the contact requests. It is **off** until the external service `SELF_SERVICE_CHAT` is configured (Liquibase `108`): [Chat](docs/src/content/docs/user-guide/configuration/chat.mdx).
 
 ## Activity history
 

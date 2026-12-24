@@ -15,6 +15,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.fineract.infrastructure.core.service.SelfServicePluginEmailService;
 import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
+import org.apache.fineract.selfservice.chat.domain.ChatConversation;
+import org.apache.fineract.selfservice.chat.service.ChatConversationRepository;
 import org.apache.fineract.selfservice.support.domain.SupportDelivery;
 import org.apache.fineract.selfservice.support.domain.SupportRequest;
 import org.springframework.beans.factory.ObjectProvider;
@@ -39,6 +41,7 @@ public class SupportDeliveryService {
   private final SupportSettingsProvider settingsProvider;
   private final ObjectProvider<SelfServicePluginEmailService> emailService;
   private final CrmWebhookClient crmClient;
+  private final ChatConversationRepository conversations;
 
   /** First attempt, right after the request was stored. The scheduler does the rest. */
   @Async("notificationExecutor")
@@ -100,7 +103,11 @@ public class SupportDeliveryService {
             CrmEvent.toJson(
                 request,
                 ThreadLocalContextUtil.getTenant().getTenantIdentifier(),
-                crm.includeMessage()));
+                crm.includeMessage(),
+                conversations
+                    .findByRequest(request.id())
+                    .map(ChatConversation::conversationId)
+                    .orElse(null)));
       }
     }
   }

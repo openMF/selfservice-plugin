@@ -102,10 +102,13 @@ public class SupportRequestRepository {
     return one("appuser_id = ? AND folio = ?", userId, folio);
   }
 
+  /** Messages of the user; the chats have their own limit. */
   public int countSince(final Long userId, final LocalDateTime utc) {
     final Integer count =
         jdbcTemplate.queryForObject(
-            "SELECT COUNT(*) FROM " + REQUEST + " WHERE appuser_id = ? AND created_at_utc > ?",
+            "SELECT COUNT(*) FROM "
+                + REQUEST
+                + " WHERE appuser_id = ? AND topic <> 'CHAT' AND created_at_utc > ?",
             Integer.class,
             userId,
             Timestamp.valueOf(utc));

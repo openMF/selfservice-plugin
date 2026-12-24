@@ -60,6 +60,7 @@ public final class ActivityDetails {
       ALLOWED.put(type, List.of("action"));
     }
     ALLOWED.put(ActivityType.SUPPORT_REQUEST_SENT, List.of("folio", "topic"));
+    ALLOWED.put(ActivityType.CHAT_STARTED, List.of("folio"));
   }
 
   private ActivityDetails() {}
@@ -94,6 +95,7 @@ public final class ActivityDetails {
         put(out, "folio", folio(source.get("folio")));
         put(out, "topic", actionCode(source.get("topic")));
       }
+      case CHAT_STARTED -> put(out, "folio", folio(source.get("folio")));
       default -> {
         // no details for the other types
       }
