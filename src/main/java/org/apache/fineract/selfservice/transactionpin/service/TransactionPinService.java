@@ -131,9 +131,18 @@ public class TransactionPinService {
   }
 
   /**
+   * {@code true} when every operation also needs a code of the authenticator app; an SMS or e-mail
+   * code is not enough then.
+   */
+  public boolean requiresAuthenticator() {
+    return isActiveForTenant() && settings().authenticatorAlways();
+  }
+
+  /**
    * Why an additional (possession) factor is required on top of the PIN, or empty when it is not:
-   * {@code amount.threshold} (AC-11), {@code amount.daily.threshold} (the day's total with this
-   * operation) or {@code recent.recovery} (post-recovery restriction).
+   * {@code authenticator.required} (tenant policy), {@code amount.threshold} (AC-11), {@code
+   * amount.daily.threshold} (the day's total with this operation) or {@code recent.recovery}
+   * (post-recovery restriction).
    *
    * <p>When the daily total matters the PIN row is locked, so the total cannot change before the
    * caller's transaction ends (see {@link #recordAuthorizedAmount}). The lock comes before any
@@ -152,6 +161,9 @@ public class TransactionPinService {
                 .map(credential -> credential.dailyAmountOn(now().toLocalDate()))
                 .orElse(BigDecimal.ZERO)
             : BigDecimal.ZERO;
+    if (settings.authenticatorAlways()) {
+      return Optional.of("authenticator.required");
+    }
     if (settings.amountNeedsAdditionalFactor(amount)) {
       return Optional.of("amount.threshold");
     }
@@ -277,7 +289,8 @@ public class TransactionPinService {
         settings.challengeTtlSeconds(),
         settings.grantTtlSeconds(),
         StepUpAction.MANAGE_TRANSACTION_PIN.name(),
-        StepUpAction.RESET_TRANSACTION_PIN.name());
+        StepUpAction.RESET_TRANSACTION_PIN.name(),
+        enabled && settings.authenticatorAlways());
   }
 
   // ---------------------------------------------------------------------------------------------

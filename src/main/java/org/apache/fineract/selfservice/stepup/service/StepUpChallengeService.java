@@ -367,6 +367,33 @@ public class StepUpChallengeService {
   // ---------------------------------------------------------------------------------------------
 
   /**
+   * Refuses to go on when the user has no active authenticator app to verify against.
+   *
+   * @throws StepUpException {@code totp.disabled} or {@code totp.not.enrolled}
+   */
+  @Transactional(readOnly = true, noRollbackFor = StepUpException.class)
+  public void requireAuthenticator(final Long userId) {
+    if (!settingsProvider.current().isChannelAllowed(StepUpChannel.TOTP)) {
+      throw StepUpException.totpDisabled();
+    }
+    if (!totpService.hasActive(userId)) {
+      throw StepUpException.totpNotEnrolled();
+    }
+  }
+
+  /**
+   * Refuses a grant that was not obtained with the authenticator app (or that does not exist). It
+   * only looks at the channel and consumes nothing: {@link #consumeGrant} checks everything else.
+   */
+  @Transactional(readOnly = true, noRollbackFor = StepUpException.class)
+  public void requireAuthenticatorGrant(final String grantToken) {
+    repository
+        .findByGrantHash(StepUpCrypto.sha256Hex(grantToken))
+        .filter(challenge -> challenge.getChannel() == StepUpChannel.TOTP)
+        .orElseThrow(StepUpException::invalid);
+  }
+
+  /**
    * Atomically consumes a grant for the given binding. Succeeds exactly once; every mismatch is the
    * same generic {@link StepUpException#invalid()} for the caller (the precise reason goes only to
    * the internal audit event).

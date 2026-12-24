@@ -159,7 +159,7 @@ public class SelfTransactionPinApiResource {
             request.newPin(),
             request.confirmation(),
             ip,
-            () -> authorize(StepUpAction.MANAGE_TRANSACTION_PIN, httpRequest));
+            () -> authorizeChange(httpRequest));
     notifier.notify(
         user,
         TransactionPinNotifier.Change.CHANGED,
@@ -201,6 +201,14 @@ public class SelfTransactionPinApiResource {
         StepUpRequestSupport.locale(httpRequest),
         ip);
     return ok(result);
+  }
+
+  /** The change already needs the current PIN; the tenant may also insist on the authenticator. */
+  private void authorizeChange(final HttpServletRequest httpRequest) {
+    if (transactionPinService.requiresAuthenticator()) {
+      stepUpGuard.requireAuthenticatorGrant(StepUpAction.MANAGE_TRANSACTION_PIN, httpRequest);
+    }
+    authorize(StepUpAction.MANAGE_TRANSACTION_PIN, httpRequest);
   }
 
   private void authorize(final StepUpAction action, final HttpServletRequest httpRequest) {

@@ -93,6 +93,10 @@ public class TransactionAuthorizationService {
     }
     pinService.requireUsable(userId);
     final TransactionPinSettings settings = pinService.settings();
+    if (settings.authenticatorAlways()) {
+      // Say it before asking for the PIN: without the app the operation can never be completed.
+      stepUpChallengeService.requireAuthenticator(userId);
+    }
     final LocalDateTime now = now();
     if (challengeRepository.countCreatedSince(
             userId, now.minusSeconds(CHALLENGE_RATE_WINDOW_SECONDS))
@@ -267,6 +271,9 @@ public class TransactionAuthorizationService {
         now,
         userId,
         ipAddress);
+    if (pinService.settings().authenticatorAlways()) {
+      stepUpChallengeService.requireAuthenticatorGrant(stepUpGrantToken);
+    }
     // The step-up grant must be for the same user, session, operation and parameters.
     stepUpChallengeService.consumeGrant(
         stepUpGrantToken,

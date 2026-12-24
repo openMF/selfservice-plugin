@@ -26,6 +26,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.ws.rs.PUT;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.core.Context;
+import java.util.function.Supplier;
 import lombok.RequiredArgsConstructor;
 import org.apache.fineract.selfservice.activity.domain.ActivityOutcome;
 import org.apache.fineract.selfservice.activity.domain.ActivityType;
@@ -36,6 +37,7 @@ import org.apache.fineract.selfservice.stepup.domain.StepUpAction;
 import org.apache.fineract.selfservice.stepup.service.StepUpGuard;
 import org.apache.fineract.selfservice.stepup.service.StepUpPayloadHasher;
 import org.apache.fineract.selfservice.stepup.service.StepUpSettingsProvider;
+import org.apache.fineract.selfservice.transactionpin.service.TransactionAuthorizationGuard;
 import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUser;
 import org.springframework.stereotype.Component;
 
@@ -50,6 +52,7 @@ public class SelfUserApiResource {
   private final StepUpGuard stepUpGuard;
   private final StepUpSettingsProvider stepUpSettingsProvider;
   private final ActivityLogService activityLogService;
+  private final TransactionAuthorizationGuard authorizationGuard;
 
   @PUT
   @Operation(
@@ -80,12 +83,15 @@ public class SelfUserApiResource {
     // A malformed request must not use up a one-time step-up token.
     this.passwordChangeService.validateRequest(apiRequestBodyAsJson);
 
-    // MX-488: a password change needs a fresh step-up verification when the tenant enabled it.
-    // The token is bound to the action only: the password is never hashed, stored or logged.
-    this.stepUpGuard.requireIfProtected(
-        StepUpAction.CHANGE_PASSWORD,
-        httpRequest,
-        () -> StepUpPayloadHasher.hash(StepUpAction.CHANGE_PASSWORD, java.util.Map.of()));
+    // MX-488: a password change needs a fresh verification when the tenant enabled it: the PIN and
+    // the authenticator app when both are always required, otherwise step-up. The token is bound to
+    // the action only: the password is never hashed, stored or logged.
+    final Supplier<String> payloadHash =
+        () -> StepUpPayloadHasher.hash(StepUpAction.CHANGE_PASSWORD, java.util.Map.of());
+    if (!this.authorizationGuard.requireIfProtected(
+        StepUpAction.CHANGE_PASSWORD, httpRequest, payloadHash, null)) {
+      this.stepUpGuard.requireIfProtected(StepUpAction.CHANGE_PASSWORD, httpRequest, payloadHash);
+    }
 
     // US-E01-03: the password change forces a re-login. Read the setting strictly: a failed read
     // must not silently skip the revocation. The revocation itself runs inside changePassword()'s

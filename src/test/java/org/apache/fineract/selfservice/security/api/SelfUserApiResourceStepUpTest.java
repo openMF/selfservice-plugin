@@ -34,6 +34,8 @@ import org.apache.fineract.selfservice.stepup.service.StepUpGuard;
 import org.apache.fineract.selfservice.stepup.service.StepUpPayloadHasher;
 import org.apache.fineract.selfservice.stepup.service.StepUpSettings;
 import org.apache.fineract.selfservice.stepup.service.StepUpSettingsProvider;
+import org.apache.fineract.selfservice.transactionpin.exception.TransactionPinException;
+import org.apache.fineract.selfservice.transactionpin.service.TransactionAuthorizationGuard;
 import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUser;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -58,6 +60,7 @@ class SelfUserApiResourceStepUpTest {
   @Mock private StepUpGuard stepUpGuard;
   @Mock private StepUpSettingsProvider settingsProvider;
   @Mock private ActivityLogService activityLogService;
+  @Mock private TransactionAuthorizationGuard authorizationGuard;
   @Mock private HttpServletRequest request;
   @Mock private AppSelfServiceUser user;
 
@@ -67,7 +70,12 @@ class SelfUserApiResourceStepUpTest {
   void setUp() {
     resource =
         new SelfUserApiResource(
-            context, passwordChangeService, stepUpGuard, settingsProvider, activityLogService);
+            context,
+            passwordChangeService,
+            stepUpGuard,
+            settingsProvider,
+            activityLogService,
+            authorizationGuard);
     when(context.authenticatedSelfServiceUser()).thenReturn(user);
     when(user.getId()).thenReturn(7L);
     when(passwordChangeService.changePassword(eq(user), eq(BODY), anyBoolean()))
@@ -187,5 +195,27 @@ class SelfUserApiResourceStepUpTest {
     assertThrows(StepUpException.class, () -> resource.update(BODY, request));
 
     verifyNoInteractions(activityLogService);
+  }
+
+  @Test
+  void whenThePinProtectsThePasswordChange_itReplacesTheStepUp() {
+    when(authorizationGuard.requireIfProtected(
+            eq(StepUpAction.CHANGE_PASSWORD), eq(request), any(), isNull()))
+        .thenReturn(true);
+
+    resource.update(BODY, request);
+
+    verify(stepUpGuard, never()).requireIfProtected(any(), any(), any());
+    verify(passwordChangeService).changePassword(user, BODY, true);
+  }
+
+  @Test
+  void withoutThePinAuthorization_thePasswordIsNotChanged() {
+    when(authorizationGuard.requireIfProtected(any(), any(), any(), any()))
+        .thenThrow(TransactionPinException.authorizationRequired(StepUpAction.CHANGE_PASSWORD));
+
+    assertThrows(TransactionPinException.class, () -> resource.update(BODY, request));
+
+    verify(passwordChangeService, never()).changePassword(any(), any(), anyBoolean());
   }
 }

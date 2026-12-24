@@ -11,11 +11,14 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import jakarta.servlet.http.HttpServletRequest;
 import org.apache.fineract.selfservice.security.service.PlatformSelfServiceSecurityContext;
+import org.apache.fineract.selfservice.stepup.domain.StepUpAction;
 import org.apache.fineract.selfservice.stepup.service.StepUpGuard;
 import org.apache.fineract.selfservice.transactionpin.data.TransactionPinResultData;
 import org.apache.fineract.selfservice.transactionpin.exception.TransactionPinException;
@@ -115,5 +118,20 @@ class SelfTransactionPinApiResourceTest {
     resource.resetConfirm(RESET, request);
 
     verifyNoInteractions(passwordService);
+  }
+
+  @Test
+  void change_needsTheAuthenticatorOnlyWhenTheTenantAlwaysRequiresIt() {
+    final org.mockito.ArgumentCaptor<Runnable> authorize =
+        org.mockito.ArgumentCaptor.forClass(Runnable.class);
+    resource.change(CHANGE, request);
+    verify(pinService).change(any(), any(), any(), any(), any(), authorize.capture());
+
+    authorize.getValue().run();
+    verify(stepUpGuard, never()).requireAuthenticatorGrant(any(), any());
+
+    when(pinService.requiresAuthenticator()).thenReturn(true);
+    authorize.getValue().run();
+    verify(stepUpGuard).requireAuthenticatorGrant(StepUpAction.MANAGE_TRANSACTION_PIN, request);
   }
 }

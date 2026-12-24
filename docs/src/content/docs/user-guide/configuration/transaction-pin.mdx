@@ -58,6 +58,33 @@ Seeded by Liquibase (`096-transaction-pin.xml`):
 | `passwordMaxAttempts` | `5` | Wrong passwords in a row before that check locks (3–10) |
 | `passwordLockoutSeconds` | `900` | How long the password check stays locked (60–86400) |
 | `retentionDays` | `30` | Days that challenges and their grants are kept before the nightly purge (1–365) |
+| `authenticatorAlways` | `false` | Every operation needs the PIN **and** a code of the authenticator app. See below |
+
+### PIN and authenticator app on every operation
+
+With `authenticatorAlways = true`:
+
+- transfers, beneficiaries, remittances, second signatures and the **password change** (`PUT /v1/self/user`) need the
+  PIN and then a `TOTP` step-up grant, whatever the amount and whatever `protectedActions` says;
+- changing the PIN needs the current PIN, the account password and a `TOTP` grant;
+- an SMS or e-mail grant is refused (`stepup.invalid`), and a user without an authenticator gets
+  `stepup.totp.not.enrolled` before being asked for the PIN;
+- `GET /status` reports `authenticatorAlways: true`, and a correct PIN answers `PENDING_ADDITIONAL_FACTOR` with the
+  reason `authenticator.required`.
+
+It applies to every client. The server cannot trust a request that says it comes from the mobile app, so there is no
+"web only" switch: a mobile app that holds the user's secret produces the code by itself and the user only types the PIN.
+
+Before switching it on:
+
+1. enable the authenticator (`totpEnabled`, `totpEncryptionKey`) in `SELF_SERVICE_STEP_UP`;
+2. raise `challengeRateLimit` there: each operation creates one step-up challenge and the default allows only 5 every
+   15 minutes per user (the maximum is 50);
+3. publish the client versions that support it, and let users pair their app first.
+
+A user whose password **must** be renewed cannot create challenges, so with this policy that user has to go through the
+password recovery (`/v1/self/password`). Recovering a forgotten PIN and pairing the first authenticator keep their own
+rules.
 
 ## 3. API
 

@@ -32,6 +32,7 @@ import java.util.List;
  * @param grantTtlSeconds life of the authorisation from a correct PIN
  * @param enrollAction step-up action to verify before enrolling or changing the PIN
  * @param resetAction step-up action to verify before recovering the PIN
+ * @param authenticatorAlways every protected operation also needs a code of the authenticator app
  */
 public record TransactionPinStatusData(
     boolean enabled,
@@ -48,4 +49,5 @@ public record TransactionPinStatusData(
     int challengeTtlSeconds,
     int grantTtlSeconds,
     String enrollAction,
-    String resetAction) {}
+    String resetAction,
+    boolean authenticatorAlways) {}
