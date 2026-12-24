@@ -28,6 +28,10 @@ Endpoints under `/v1/self/` for customer self-registration, login, and password 
 
 A login with the right password of a locked user (`nonlocked = false`) answers `403` with the code `error.msg.user.locked`. The user unlocks the account with the password recovery: `POST /v1/self/password/request` sends a code to the registered contact, and `POST /v1/self/password/renew` with that code sets the new password and removes the lock. A disabled user stays disabled.
 
+## Users inactivated by staff
+
+When staff inactivate a self-service user, only staff can activate the user again. Until then, `POST /v1/self/registration/client-user/confirm` answers `403` with the code `error.msg.self.service.user.inactivated` and the code sent to the customer is not used up. A new customer who has not confirmed the sign-up yet is not affected.
+
 ## Login
 
 Login uses HTTP Basic Auth and returns a session token (`base64EncodedAuthenticationKey`). This token is used as a bearer-like credential for subsequent requests, carried in the `Authorization` header wrapped as `Basic base64(<token>)`.

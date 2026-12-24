@@ -149,7 +149,9 @@ public class SelfServiceRegistrationApiResource {
       content = @Content(schema = @Schema(implementation = SelfServiceConfirmationRequest.class)))
   @ApiResponses({
     @ApiResponse(responseCode = "200", description = "OK"),
-    @ApiResponse(responseCode = "403", description = "Token expired or already consumed"),
+    @ApiResponse(
+        responseCode = "403",
+        description = "Token expired or already consumed, or the user was inactivated by staff"),
     @ApiResponse(responseCode = "404", description = "Token not found")
   })
   public String confirmEnrollment(@Parameter(hidden = true) final String apiRequestBodyAsJson) {

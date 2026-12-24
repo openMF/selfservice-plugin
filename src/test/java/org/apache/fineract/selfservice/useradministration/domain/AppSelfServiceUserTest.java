@@ -127,6 +127,23 @@ class AppSelfServiceUserTest {
   }
 
   @Test
+  void inactivationByStaff_isKeptUntilStaffActivateTheUser() {
+    AppSelfServiceUser user = createUser(new HashSet<>());
+    assertFalse(user.isInactivatedByStaff());
+
+    user.inactivateByStaff();
+    user.unlock();
+
+    assertFalse(user.isEnabled());
+    assertTrue(user.isInactivatedByStaff());
+
+    user.activateByStaff();
+
+    assertTrue(user.isEnabled());
+    assertFalse(user.isInactivatedByStaff());
+  }
+
+  @Test
   void updatePassword_shouldChangePassword() {
     AppSelfServiceUser user = createUser(new HashSet<>());
     user.updatePassword("newEncodedPassword");

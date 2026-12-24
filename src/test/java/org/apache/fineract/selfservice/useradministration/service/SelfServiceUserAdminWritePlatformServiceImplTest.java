@@ -22,6 +22,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Optional;
 import org.apache.fineract.infrastructure.businessdate.domain.BusinessDateType;
 import org.apache.fineract.infrastructure.core.domain.FineractPlatformTenant;
 import org.apache.fineract.infrastructure.core.exception.PlatformDataIntegrityException;
@@ -83,12 +84,14 @@ class SelfServiceUserAdminWritePlatformServiceImplTest {
   @Test
   void activate_shouldEnableExistingUser() {
     AppSelfServiceUser user = user(10L);
-    user.disable();
+    user.inactivateByStaff();
     when(readPlatformService.retrieveSelfServiceUserDomainForAdmin(10L)).thenReturn(user);
+    when(userRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(user));
 
     service.activate(10L);
 
     assertTrue(user.isEnabled());
+    assertFalse(user.isInactivatedByStaff());
     verify(userRepository).saveAndFlush(user);
   }
 
@@ -96,10 +99,12 @@ class SelfServiceUserAdminWritePlatformServiceImplTest {
   void inactivate_shouldDisableExistingUser() {
     AppSelfServiceUser user = user(10L);
     when(readPlatformService.retrieveSelfServiceUserDomainForAdmin(10L)).thenReturn(user);
+    when(userRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(user));
 
     service.inactivate(10L);
 
     assertFalse(user.isEnabled());
+    assertTrue(user.isInactivatedByStaff());
     assertFalse(user.isDeleted());
     verify(userRepository).saveAndFlush(user);
   }
