@@ -4305,6 +4305,283 @@
                 }
               },
               "response": []
+            },
+            {
+              "name": "05. STAFF - LIST SIGNATORIES",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Fineract-Platform-TenantId",
+                    "value": "default"
+                  },
+                  {
+                    "key": "Authorization",
+                    "value": "Basic {{adminBasicAuth}}"
+                  }
+                ],
+                "url": {
+                  "raw": "http://localhost:8080/fineract-provider/api/v1/dualapproval/clients/{{entityClientId}}/signatories",
+                  "protocol": "http",
+                  "host": [
+                    "localhost"
+                  ],
+                  "port": "8080",
+                  "path": [
+                    "fineract-provider",
+                    "api",
+                    "v1",
+                    "dualapproval",
+                    "clients",
+                    "{{entityClientId}}",
+                    "signatories"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "06. STAFF - ADD SIGNATORY",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Fineract-Platform-TenantId",
+                    "value": "default"
+                  },
+                  {
+                    "key": "Authorization",
+                    "value": "Basic {{adminBasicAuth}}"
+                  }
+                ],
+                "url": {
+                  "raw": "http://localhost:8080/fineract-provider/api/v1/dualapproval/clients/{{entityClientId}}/signatories",
+                  "protocol": "http",
+                  "host": [
+                    "localhost"
+                  ],
+                  "port": "8080",
+                  "path": [
+                    "fineract-provider",
+                    "api",
+                    "v1",
+                    "dualapproval",
+                    "clients",
+                    "{{entityClientId}}",
+                    "signatories"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n    \"appUserId\": {{selfServiceUserId}}\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "07. STAFF - REVOKE SIGNATORY",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Fineract-Platform-TenantId",
+                    "value": "default"
+                  },
+                  {
+                    "key": "Authorization",
+                    "value": "Basic {{adminBasicAuth}}"
+                  }
+                ],
+                "url": {
+                  "raw": "http://localhost:8080/fineract-provider/api/v1/dualapproval/clients/{{entityClientId}}/signatories/{{signatoryId}}",
+                  "protocol": "http",
+                  "host": [
+                    "localhost"
+                  ],
+                  "port": "8080",
+                  "path": [
+                    "fineract-provider",
+                    "api",
+                    "v1",
+                    "dualapproval",
+                    "clients",
+                    "{{entityClientId}}",
+                    "signatories",
+                    "{{signatoryId}}"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n    \"active\": false\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "08. STAFF - LIST THRESHOLDS",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Fineract-Platform-TenantId",
+                    "value": "default"
+                  },
+                  {
+                    "key": "Authorization",
+                    "value": "Basic {{adminBasicAuth}}"
+                  }
+                ],
+                "url": {
+                  "raw": "http://localhost:8080/fineract-provider/api/v1/dualapproval/clients/{{entityClientId}}/thresholds",
+                  "protocol": "http",
+                  "host": [
+                    "localhost"
+                  ],
+                  "port": "8080",
+                  "path": [
+                    "fineract-provider",
+                    "api",
+                    "v1",
+                    "dualapproval",
+                    "clients",
+                    "{{entityClientId}}",
+                    "thresholds"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "09. STAFF - ADD THRESHOLD",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Fineract-Platform-TenantId",
+                    "value": "default"
+                  },
+                  {
+                    "key": "Authorization",
+                    "value": "Basic {{adminBasicAuth}}"
+                  }
+                ],
+                "url": {
+                  "raw": "http://localhost:8080/fineract-provider/api/v1/dualapproval/clients/{{entityClientId}}/thresholds",
+                  "protocol": "http",
+                  "host": [
+                    "localhost"
+                  ],
+                  "port": "8080",
+                  "path": [
+                    "fineract-provider",
+                    "api",
+                    "v1",
+                    "dualapproval",
+                    "clients",
+                    "{{entityClientId}}",
+                    "thresholds"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n    \"currencyCode\": \"CRC\",\n    \"amount\": 1000000\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "10. STAFF - CHANGE THRESHOLD",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Fineract-Platform-TenantId",
+                    "value": "default"
+                  },
+                  {
+                    "key": "Authorization",
+                    "value": "Basic {{adminBasicAuth}}"
+                  }
+                ],
+                "url": {
+                  "raw": "http://localhost:8080/fineract-provider/api/v1/dualapproval/clients/{{entityClientId}}/thresholds/{{thresholdId}}",
+                  "protocol": "http",
+                  "host": [
+                    "localhost"
+                  ],
+                  "port": "8080",
+                  "path": [
+                    "fineract-provider",
+                    "api",
+                    "v1",
+                    "dualapproval",
+                    "clients",
+                    "{{entityClientId}}",
+                    "thresholds",
+                    "{{thresholdId}}"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n    \"amount\": 2000000\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "11. STAFF - REMOVE THRESHOLD",
+              "request": {
+                "method": "DELETE",
+                "header": [
+                  {
+                    "key": "Fineract-Platform-TenantId",
+                    "value": "default"
+                  },
+                  {
+                    "key": "Authorization",
+                    "value": "Basic {{adminBasicAuth}}"
+                  }
+                ],
+                "url": {
+                  "raw": "http://localhost:8080/fineract-provider/api/v1/dualapproval/clients/{{entityClientId}}/thresholds/{{thresholdId}}",
+                  "protocol": "http",
+                  "host": [
+                    "localhost"
+                  ],
+                  "port": "8080",
+                  "path": [
+                    "fineract-provider",
+                    "api",
+                    "v1",
+                    "dualapproval",
+                    "clients",
+                    "{{entityClientId}}",
+                    "thresholds",
+                    "{{thresholdId}}"
+                  ]
+                }
+              },
+              "response": []
             }
           ]
         },

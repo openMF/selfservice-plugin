@@ -81,6 +81,7 @@ import org.apache.fineract.selfservice.account.domain.SelfServiceTransferAuditRe
 import org.apache.fineract.selfservice.account.exception.BeneficiaryTransferLimitExceededException;
 import org.apache.fineract.selfservice.account.exception.DailyTPTTransactionAmountLimitExceededException;
 import org.apache.fineract.selfservice.api.data.TransactionDateRequest;
+import org.apache.fineract.selfservice.dualapproval.service.DualApprovalSettingsService;
 import org.apache.fineract.selfservice.notification.NotificationCooldownCache;
 import org.apache.fineract.selfservice.notification.SelfServiceNotificationEvent;
 import org.apache.fineract.selfservice.notification.util.NotificationDeliveryModeUtil;
@@ -132,6 +133,7 @@ public class SelfAccountTransferWritePlatformServiceImpl
   private final OfficeReadPlatformService officeReadPlatformService;
   private final PinExternalTransferService pinExternalTransferService;
   private final JdbcTemplate jdbcTemplate;
+  private final DualApprovalSettingsService dualApprovalSettingsService;
   private final Gson gson = new Gson();
 
   private final SavingsAccountAssembler savingsAccountAssembler;
@@ -344,6 +346,12 @@ public class SelfAccountTransferWritePlatformServiceImpl
 
     Client sourceClient = sourceSavingsAccount.getClient();
     AccountTransferQuoteResponse confirmedFee = confirmConvertedFee(request, sourceClient);
+    boolean held = requiresDualApproval(sourceSavingsAccount, request.getTransferAmount());
+    if (held) {
+      requireApproverOtpAvailable();
+      // Locks the signatories before the OTP or PIN rows, the order approveTransfer takes them in
+      requireAnotherActiveSignatory(sourceClient.getId(), user.getId());
+    }
     // MX-488: with step-up enabled for CONFIRM_TRANSFER the in-line OTP is replaced by a
     // single-use step-up token bound to this exact transfer; otherwise the legacy OTP applies.
     if (isAuthorizationProtected(StepUpAction.CONFIRM_TRANSFER)) {
@@ -352,7 +360,7 @@ public class SelfAccountTransferWritePlatformServiceImpl
       validateOtp(request, sourceClient, user);
     }
 
-    if (requiresDualApproval(sourceSavingsAccount, request.getTransferAmount())) {
+    if (held) {
       return holdForApproval(request, user, sourceSavingsAccount, confirmedFee);
     }
     return executeConfirmedTransfer(request, user, sourceSavingsAccount, httpRequest, confirmedFee);
@@ -525,8 +533,6 @@ public class SelfAccountTransferWritePlatformServiceImpl
       AppSelfServiceUser initiator,
       SavingsAccount sourceSavingsAccount,
       AccountTransferQuoteResponse confirmedFee) {
-    requireApproverOtpAvailable();
-    requireAnotherActiveSignatory(sourceSavingsAccount.getClient().getId(), initiator.getId());
     validateSufficientFunds(
         sourceSavingsAccount,
         request.getTransferAmount(),
@@ -758,15 +764,7 @@ public class SelfAccountTransferWritePlatformServiceImpl
    * since the initiator cannot decide it and held transfers do not expire.
    */
   private void requireAnotherActiveSignatory(Long clientId, Long initiatorId) {
-    Long others =
-        jdbcTemplate.queryForObject(
-            "SELECT COUNT(*) FROM m_selfservice_entity_signatory"
-                + " WHERE client_id = ? AND appuser_id <> ? AND is_active = ?",
-            Long.class,
-            clientId,
-            initiatorId,
-            true);
-    if (others == null || others == 0) {
+    if (dualApprovalSettingsService.lockSigners(clientId).stream().allMatch(initiatorId::equals)) {
       throw approvalError(
           "no.other.signatory", "No other active signatory can approve this transfer.");
     }
@@ -782,17 +780,20 @@ public class SelfAccountTransferWritePlatformServiceImpl
         true);
   }
 
-  /** Whether the self-service user is an active signatory of the client. */
+  /**
+   * Whether the self-service user is an active signatory of the client. Locks the row until the
+   * transaction ends, so a revoke cannot commit between this check and the decision.
+   */
   private boolean isActiveSignatory(Long clientId, Long appUserId) {
-    Integer count =
-        jdbcTemplate.queryForObject(
-            "SELECT COUNT(*) FROM m_selfservice_entity_signatory"
-                + " WHERE client_id = ? AND appuser_id = ? AND is_active = ?",
-            Integer.class,
+    return !jdbcTemplate
+        .queryForList(
+            "SELECT id FROM m_selfservice_entity_signatory"
+                + " WHERE client_id = ? AND appuser_id = ? AND is_active = ? FOR UPDATE",
+            Long.class,
             clientId,
             appUserId,
-            true);
-    return count != null && count > 0;
+            true)
+        .isEmpty();
   }
 
   /**
