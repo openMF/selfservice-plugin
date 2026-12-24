@@ -72,6 +72,20 @@ class SupportSettingsTest {
   }
 
   @Test
+  void malformedFlagsKeepTheirIndividualDefaults() {
+    assertFalse(with("enabled", "yes").enabled());
+    assertTrue(with("enabled", " TRUE ").enabled());
+    assertTrue(with("acknowledgeCustomer", "invalid").acknowledgeCustomer());
+    assertFalse(with("acknowledgeCustomer", " FALSE ").acknowledgeCustomer());
+    assertFalse(
+        with("crmEnabled", "true", "crmUrl", "https://crm.example.org", "crmIncludeMessage", "invalid")
+            .crm()
+            .orElseThrow()
+            .includeMessage());
+    assertFalse(with("crmEnabled", "invalid", "crmUrl", "https://crm.example.org").crm().isPresent());
+  }
+
+  @Test
   void theHourlyLimitStaysInItsRange() {
     assertEquals(5, with().maxPerHour());
     assertEquals(5, with("maxPerHour", "many").maxPerHour());
