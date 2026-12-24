@@ -228,6 +228,8 @@ it first) and 400 for an unknown command.
   change, recovery and every staff command; templates seeded in `097-...xml`.
 - **Events:** enrolment, change, recovery, challenge created / expired, authorization granted /
   consumed / rejected, failed PIN, lock, unlock, additional factor required and staff commands, none with a secret.
+- **Activity history:** the user sees the PIN created, changed or recovered, wrong PINs, the lock and what the staff
+  did, but not every correct PIN. See [Activity History](/user-guide/api-overview/activity-history/).
 
 - **Retention:** a nightly job (04:00) deletes challenges older than `retentionDays` with their grants, on batch
   instances only. Switch it with `mifos.self.service.transaction-pin.purge.enabled` and reschedule it with
