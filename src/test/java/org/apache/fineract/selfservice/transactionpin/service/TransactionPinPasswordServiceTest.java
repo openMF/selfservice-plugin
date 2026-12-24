@@ -94,7 +94,8 @@ class TransactionPinPasswordServiceTest {
   void switchedOff_asksForNothing() {
     when(pinService.requireEnabledAndConfigured())
         .thenReturn(
-            TransactionPinSettings.fromProperties(Map.of("requirePasswordReauthentication", "false")));
+            TransactionPinSettings.fromProperties(
+                Map.of("requirePasswordReauthentication", "false")));
 
     service.requireIfEnabled(user, null, IP);
 
@@ -147,8 +148,7 @@ class TransactionPinPasswordServiceTest {
   void theLastAllowedWrongPassword_locksTheCheck() {
     passwordIsWrong();
     for (int i = 0; i < 4; i++) {
-      assertThrows(
-          TransactionPinException.class, () -> service.requireIfEnabled(user, "oops", IP));
+      assertThrows(TransactionPinException.class, () -> service.requireIfEnabled(user, "oops", IP));
     }
 
     final TransactionPinException ex =
@@ -190,8 +190,7 @@ class TransactionPinPasswordServiceTest {
     when(pinService.requireEnabledAndConfigured())
         .thenThrow(TransactionPinException.featureDisabled());
 
-    assertThrows(
-        TransactionPinException.class, () -> service.requireIfEnabled(user, "s3cret", IP));
+    assertThrows(TransactionPinException.class, () -> service.requireIfEnabled(user, "s3cret", IP));
 
     verifyNoInteractions(provider, repository, initializer);
   }

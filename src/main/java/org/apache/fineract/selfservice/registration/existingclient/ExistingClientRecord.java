@@ -17,8 +17,8 @@ package org.apache.fineract.selfservice.registration.existingclient;
 import java.time.LocalDate;
 
 /**
- * The client profile fields the existing-client onboarding needs. Never serialized to the API:
- * the caller only receives the masked values built by {@link ExistingClientMasker}.
+ * The client profile fields the existing-client onboarding needs. Never serialized to the API: the
+ * caller only receives the masked values built by {@link ExistingClientMasker}.
  *
  * @param clientId Fineract client id
  * @param accountNumber client account number ({@code m_client.account_no})
@@ -31,8 +31,8 @@ import java.time.LocalDate;
  * @param fullName entity name
  * @param email email on file
  * @param mobile mobile number on file
- * @param dateOfBirth {@code m_client.date_of_birth}: birth date of a person, constitution date of an
- *     entity (Fineract keeps both there)
+ * @param dateOfBirth {@code m_client.date_of_birth}: birth date of a person, constitution date of
+ *     an entity (Fineract keeps both there)
  */
 public record ExistingClientRecord(
     Long clientId,
@@ -70,11 +70,7 @@ public record ExistingClientRecord(
       return firstNonBlank(fullName, displayName);
     }
     String joined =
-        String.join(
-                " ",
-                nullToEmpty(firstName),
-                nullToEmpty(middleName),
-                nullToEmpty(lastName))
+        String.join(" ", nullToEmpty(firstName), nullToEmpty(middleName), nullToEmpty(lastName))
             .trim()
             .replaceAll("\\s+", " ");
     return firstNonBlank(joined, displayName);

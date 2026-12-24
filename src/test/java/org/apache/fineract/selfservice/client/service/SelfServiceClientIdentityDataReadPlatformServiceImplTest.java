@@ -89,8 +89,7 @@ class SelfServiceClientIdentityDataReadPlatformServiceImplTest {
         logAppender.list.stream()
             .map(ILoggingEvent::getFormattedMessage)
             .noneMatch(
-                m ->
-                    m.contains("Ana") || m.contains("1990-01-01") || m.contains(EXTERNAL_ID)));
+                m -> m.contains("Ana") || m.contains("1990-01-01") || m.contains(EXTERNAL_ID)));
   }
 
   @Test
@@ -111,8 +110,7 @@ class SelfServiceClientIdentityDataReadPlatformServiceImplTest {
   }
 
   @Test
-  void retrieveClientIdentityData_upstreamErrorPayload_doesNotLogTheDescription()
-      throws Exception {
+  void retrieveClientIdentityData_upstreamErrorPayload_doesNotLogTheDescription() throws Exception {
     String json =
         "{\"status\":\"ERROR\",\"descripcion\":\"La cedula " + EXTERNAL_ID + " no existe\"}";
     when(externalIdentitySystemClient.sendGetRequest(EXTERNAL_ID))

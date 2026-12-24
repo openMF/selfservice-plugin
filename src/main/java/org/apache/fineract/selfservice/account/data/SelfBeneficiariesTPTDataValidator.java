@@ -165,11 +165,7 @@ public class SelfBeneficiariesTPTDataValidator {
 
     // The account number is all that identifies a same-bank account: the office name is optional.
     if ("SAME_BANK".equals(paymentType)) {
-      baseDataValidator
-          .reset()
-          .parameter(ACCOUNT_NUMBER_PARAM_NAME)
-          .value(accountNo)
-          .notBlank();
+      baseDataValidator.reset().parameter(ACCOUNT_NUMBER_PARAM_NAME).value(accountNo).notBlank();
     }
 
     final Integer accountType =
@@ -308,8 +304,7 @@ public class SelfBeneficiariesTPTDataValidator {
     ret.put(OFFICE_NAME_PARAM_NAME, officeName);
     ret.put(ACCOUNT_NUMBER_PARAM_NAME, accountNo);
     ret.put(ACCOUNT_TYPE_PARAM_NAME, accountType);
-    ret.put(
-        TRANSFER_LIMIT_PARAM_NAME, transferLimit == null ? null : Long.valueOf(transferLimit));
+    ret.put(TRANSFER_LIMIT_PARAM_NAME, transferLimit == null ? null : Long.valueOf(transferLimit));
     ret.put(PAYMENT_TYPE_PARAM_NAME, paymentType);
     ret.put(CURRENCY_PARAM_NAME, currency);
     ret.put("customAccountNumber", customAccountNumber);

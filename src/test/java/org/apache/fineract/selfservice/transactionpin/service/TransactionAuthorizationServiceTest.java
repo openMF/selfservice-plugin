@@ -34,8 +34,8 @@ import org.apache.fineract.selfservice.stepup.service.StepUpChallengeService;
 import org.apache.fineract.selfservice.stepup.service.StepUpCrypto;
 import org.apache.fineract.selfservice.stepup.service.StepUpPayloadHasher;
 import org.apache.fineract.selfservice.transactionpin.data.TransactionAuthorizationChallengeData;
-import org.apache.fineract.selfservice.transactionpin.data.TransactionAuthorizationStatusData;
 import org.apache.fineract.selfservice.transactionpin.data.TransactionAuthorizationResultData;
+import org.apache.fineract.selfservice.transactionpin.data.TransactionAuthorizationStatusData;
 import org.apache.fineract.selfservice.transactionpin.domain.TransactionAuthorizationChallenge;
 import org.apache.fineract.selfservice.transactionpin.domain.TransactionAuthorizationChallengeRepository;
 import org.apache.fineract.selfservice.transactionpin.domain.TransactionAuthorizationGrant;
@@ -226,7 +226,17 @@ class TransactionAuthorizationServiceTest {
   void status_reportsAnOpenChallengePastItsExpiryAsExpiredWithoutWritingIt() {
     final TransactionAuthorizationChallenge challenge =
         TransactionAuthorizationChallenge.issue(
-            "pub-9", USER, SESSION, OP, "h", null, 5, T0.minusSeconds(300), T0.minusSeconds(1), IP, null);
+            "pub-9",
+            USER,
+            SESSION,
+            OP,
+            "h",
+            null,
+            5,
+            T0.minusSeconds(300),
+            T0.minusSeconds(1),
+            IP,
+            null);
     when(challengeRepository.findOwned("pub-9", USER, SESSION)).thenReturn(Optional.of(challenge));
 
     final TransactionAuthorizationStatusData status = service.status("pub-9", USER, SESSION);
@@ -302,10 +312,7 @@ class TransactionAuthorizationServiceTest {
     verify(grantRepository).save(grant.capture());
     assertEquals(3L, grant.getValue().getCredentialVersion());
     assertFalse(grant.getValue().isAdditionalFactorVerified());
-    assertTrue(
-        grant
-            .getValue()
-            .isUsableFor(USER, SESSION, OP, hashOf("100"), T0.plusSeconds(10)));
+    assertTrue(grant.getValue().isUsableFor(USER, SESSION, OP, hashOf("100"), T0.plusSeconds(10)));
     assertFalse(result.toString().contains(result.authorizationToken()));
   }
 
@@ -318,7 +325,8 @@ class TransactionAuthorizationServiceTest {
 
     final TransactionPinException e =
         assertThrows(
-            TransactionPinException.class, () -> service.verify("pub-1", "000001", USER, SESSION, IP));
+            TransactionPinException.class,
+            () -> service.verify("pub-1", "000001", USER, SESSION, IP));
 
     assertEquals("pin.invalid", code(e));
     assertEquals(403, e.getHttpStatus());
@@ -336,7 +344,8 @@ class TransactionAuthorizationServiceTest {
 
     final TransactionPinException e =
         assertThrows(
-            TransactionPinException.class, () -> service.verify("pub-1", "000001", USER, SESSION, IP));
+            TransactionPinException.class,
+            () -> service.verify("pub-1", "000001", USER, SESSION, IP));
 
     assertEquals("pin.locked", code(e));
     assertEquals(429, e.getHttpStatus());
@@ -346,7 +355,8 @@ class TransactionAuthorizationServiceTest {
   void verify_anAlreadyLockedPin_isNotChecked() {
     open("100");
     when(pinService.verify(any(), any(), any(), any()))
-        .thenReturn(new TransactionPinService.Verification(TransactionPinService.Outcome.LOCKED, 0, 900));
+        .thenReturn(
+            new TransactionPinService.Verification(TransactionPinService.Outcome.LOCKED, 0, 900));
     final TransactionPinException e =
         assertThrows(
             TransactionPinException.class, () -> service.verify("pub-1", PIN, USER, SESSION, IP));
@@ -359,8 +369,7 @@ class TransactionAuthorizationServiceTest {
     when(challengeRepository.findOwnedForUpdate(any(), any(), any())).thenReturn(Optional.empty());
     final TransactionPinException e =
         assertThrows(
-            TransactionPinException.class,
-            () -> service.verify("pub-1", PIN, 99L, SESSION, IP));
+            TransactionPinException.class, () -> service.verify("pub-1", PIN, 99L, SESSION, IP));
     assertEquals("authorization.invalid", code(e));
     verify(pinService, never()).verify(anyLong(), any(), any(), any());
   }
@@ -417,8 +426,7 @@ class TransactionAuthorizationServiceTest {
         service.completeAdditionalFactor("pub-1", "sms-grant", USER, SESSION, IP);
 
     assertEquals("AUTHORIZED", result.status());
-    verify(stepUpChallengeService)
-        .consumeGrant("sms-grant", USER, SESSION, OP, hashOf("9000"), IP);
+    verify(stepUpChallengeService).consumeGrant("sms-grant", USER, SESSION, OP, hashOf("9000"), IP);
     final ArgumentCaptor<TransactionAuthorizationGrant> grant =
         ArgumentCaptor.forClass(TransactionAuthorizationGrant.class);
     verify(grantRepository).save(grant.capture());
@@ -449,8 +457,7 @@ class TransactionAuthorizationServiceTest {
   }
 
   private void consumeSucceeds(final boolean succeeds) {
-    when(grantRepository.consume(
-            any(), any(), any(), any(), any(), anyLong(), any(), any(), any()))
+    when(grantRepository.consume(any(), any(), any(), any(), any(), anyLong(), any(), any(), any()))
         .thenReturn(succeeds ? 1 : 0);
   }
 

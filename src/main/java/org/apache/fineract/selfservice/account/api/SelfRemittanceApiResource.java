@@ -231,9 +231,9 @@ public class SelfRemittanceApiResource {
 
   /**
    * Sending money out needs the transaction PIN authorization (or step-up when the PIN does not
-   * protect it). It is bound to the digest of the request as it will be executed, so a grant for one
-   * amount, account or recipient never works for another. A missing body is left to the service,
-   * which refuses it.
+   * protect it). It is bound to the digest of the request as it will be executed, so a grant for
+   * one amount, account or recipient never works for another. A missing body is left to the
+   * service, which refuses it.
    */
   private void requireAuthorization(
       final RemittanceConfirmRequest request, final HttpServletRequest httpRequest) {

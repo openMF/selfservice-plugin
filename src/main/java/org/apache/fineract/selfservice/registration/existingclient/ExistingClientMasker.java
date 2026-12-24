@@ -22,8 +22,8 @@ import java.util.Locale;
  * <ul>
  *   <li>Name: the first two letters of each word ({@code JUAN PEREZ} → {@code JU** PE***}); words
  *       of one or two letters keep only the first letter.
- *   <li>Email: first two letters of the local part and the first letter of the domain, keeping
- *       the top-level domain ({@code juan.perez@gmail.com} → {@code ju***@g***.com}).
+ *   <li>Email: first two letters of the local part and the first letter of the domain, keeping the
+ *       top-level domain ({@code juan.perez@gmail.com} → {@code ju***@g***.com}).
  *   <li>Mobile: only the last four digits ({@code ******1234}).
  * </ul>
  */

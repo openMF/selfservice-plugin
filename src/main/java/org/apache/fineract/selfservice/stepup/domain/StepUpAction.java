@@ -87,8 +87,8 @@ public enum StepUpAction {
   DELETE_BENEFICIARY(List.of(PayloadField.required("beneficiaryId", FieldKind.ID))),
   /**
    * Sending a remittance abroad: {@code POST /v1/self/remittance/confirm}. Bound to the account it
-   * is paid from, the amount and everything that decides who receives it and how. {@code amount}
-   * is its amount.
+   * is paid from, the amount and everything that decides who receives it and how. {@code amount} is
+   * its amount.
    */
   SEND_REMITTANCE(remittanceFields());
 
@@ -173,7 +173,11 @@ public enum StepUpAction {
    */
   public boolean movesMoney() {
     return switch (this) {
-      case TPT_TRANSFER, OWN_TRANSFER, CONFIRM_TRANSFER, APPROVE_SECOND_SIGNATURE, SEND_REMITTANCE ->
+      case TPT_TRANSFER,
+          OWN_TRANSFER,
+          CONFIRM_TRANSFER,
+          APPROVE_SECOND_SIGNATURE,
+          SEND_REMITTANCE ->
           true;
       default -> false;
     };

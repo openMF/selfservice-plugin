@@ -227,8 +227,7 @@ public class TransactionAuthorizationService {
     }
 
     final Optional<String> additionalFactor =
-        pinService.additionalFactorReason(
-            userId, challenge.getOperation(), challenge.getAmount());
+        pinService.additionalFactorReason(userId, challenge.getOperation(), challenge.getAmount());
     if (additionalFactor.isPresent()) {
       challenge.markAwaitingAdditionalFactor(
           additionalFactor.get(), now, now.plusSeconds(settings.challengeTtlSeconds()));
@@ -263,7 +262,11 @@ public class TransactionAuthorizationService {
     final LocalDateTime now = now();
     final TransactionAuthorizationChallenge challenge = loadOwned(publicId, userId, sessionHash);
     requireOpen(
-        challenge, TransactionAuthorizationStatus.AWAITING_ADDITIONAL_FACTOR, now, userId, ipAddress);
+        challenge,
+        TransactionAuthorizationStatus.AWAITING_ADDITIONAL_FACTOR,
+        now,
+        userId,
+        ipAddress);
     // The step-up grant must be for the same user, session, operation and parameters.
     stepUpChallengeService.consumeGrant(
         stepUpGrantToken,
@@ -297,11 +300,12 @@ public class TransactionAuthorizationService {
       final String ipAddress) {
     final LocalDateTime now = now();
     final String grantHash = StepUpCrypto.sha256Hex(grantToken);
-    final Optional<TransactionAuthorizationGrant> found = grantRepository.findByGrantHash(grantHash);
+    final Optional<TransactionAuthorizationGrant> found =
+        grantRepository.findByGrantHash(grantHash);
 
-    if (found.isPresent() && found.get().isUsableFor(userId, sessionHash, operation, payloadHash, now)) {
-      final Optional<String> reason =
-          pinService.additionalFactorReason(userId, operation, amount);
+    if (found.isPresent()
+        && found.get().isUsableFor(userId, sessionHash, operation, payloadHash, now)) {
+      final Optional<String> reason = pinService.additionalFactorReason(userId, operation, amount);
       if (reason.isPresent() && !found.get().isAdditionalFactorVerified()) {
         // The real amount (or a recent recovery) needs a factor this grant never got; not consumed.
         publish(

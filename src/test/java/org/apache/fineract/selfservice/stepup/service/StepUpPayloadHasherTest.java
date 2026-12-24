@@ -212,8 +212,7 @@ class StepUpPayloadHasherTest {
         hashOf(
             StepUpAction.ADD_BENEFICIARY,
             BENEFICIARY.replace("CR0000000000000000001", "CR0000000000000000002")));
-    assertNotEquals(
-        base, hashOf(StepUpAction.ADD_BENEFICIARY, BENEFICIARY.replace("500", "5000")));
+    assertNotEquals(base, hashOf(StepUpAction.ADD_BENEFICIARY, BENEFICIARY.replace("500", "5000")));
     assertNotEquals(
         base, hashOf(StepUpAction.ADD_BENEFICIARY, BENEFICIARY.replace("\"SINPE\"", "\"PIN\"")));
   }
@@ -265,13 +264,17 @@ class StepUpPayloadHasherTest {
                 .replace("usd", "USD")
                 .replace("\"senderPhone\":\"555\"", "\"senderPhone\":\"999\"")
                 .replace("family", "gift")));
-    assertNotEquals(base, hashOf(StepUpAction.SEND_REMITTANCE, REMITTANCE.replace("250.5", "2505")));
+    assertNotEquals(
+        base, hashOf(StepUpAction.SEND_REMITTANCE, REMITTANCE.replace("250.5", "2505")));
     assertNotEquals(
         base, hashOf(StepUpAction.SEND_REMITTANCE, REMITTANCE.replace("\"Mora\"", "\"Soto\"")));
     assertNotEquals(
         base, hashOf(StepUpAction.SEND_REMITTANCE, REMITTANCE.replace("\"0001\"", "\"0002\"")));
     assertNotEquals(
-        base, hashOf(StepUpAction.SEND_REMITTANCE, REMITTANCE.replace("\"savingsAccountId\":5", "\"savingsAccountId\":6")));
+        base,
+        hashOf(
+            StepUpAction.SEND_REMITTANCE,
+            REMITTANCE.replace("\"savingsAccountId\":5", "\"savingsAccountId\":6")));
     assertEquals("amount", StepUpAction.SEND_REMITTANCE.amountField());
   }
 }

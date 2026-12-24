@@ -162,8 +162,8 @@ public class SelfServiceUserAdminApiResource {
   /**
    * Changes the state of the transaction PIN of a visible self-service user: {@code
    * command=requireReset} (unusable until the user recovers it), {@code disable} (the user cannot
-   * recover it either) or {@code enable} (lifts a disable; the user must still recover it). The user
-   * is told about every change. Staff can never see or set a PIN.
+   * recover it either) or {@code enable} (lifts a disable; the user must still recover it). The
+   * user is told about every change. Staff can never see or set a PIN.
    *
    * @param userId self-service user identifier
    * @param command {@code requireReset}, {@code disable} or {@code enable}

@@ -69,7 +69,8 @@ class SelfServiceUserAdminApiResourceTest {
   @Test
   void administerTransactionPin_checksPermissionAndVisibility_thenTellsTheUser() {
     final AppSelfServiceUser user = mock(AppSelfServiceUser.class);
-    final TransactionPinAdminResultData result = new TransactionPinAdminResultData("DISABLED", true);
+    final TransactionPinAdminResultData result =
+        new TransactionPinAdminResultData("DISABLED", true);
     when(staffUser.getId()).thenReturn(1L);
     when(readPlatformService.retrieveSelfServiceUserDomainForAdmin(10L)).thenReturn(user);
     when(pinService.administer(10L, TransactionPinAdminCommand.DISABLE, 1L)).thenReturn(result);

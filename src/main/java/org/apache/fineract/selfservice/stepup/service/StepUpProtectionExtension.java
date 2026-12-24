@@ -9,8 +9,8 @@ package org.apache.fineract.selfservice.stepup.service;
 import org.apache.fineract.selfservice.stepup.domain.StepUpAction;
 
 /**
- * Lets another security domain (for example the transaction authorization framework) use step-up
- * as a verification factor without step-up knowing about it.
+ * Lets another security domain (for example the transaction authorization framework) use step-up as
+ * a verification factor without step-up knowing about it.
  *
  * <p>Step-up itself only protects the actions of its own tenant configuration. An extension adds:
  *

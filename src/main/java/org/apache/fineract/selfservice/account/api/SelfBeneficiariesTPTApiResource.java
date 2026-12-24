@@ -446,7 +446,9 @@ public class SelfBeneficiariesTPTApiResource {
   private static Map<String, String> payloadValues(
       final StepUpAction action, final Long beneficiaryId, final String body) {
     final JsonObject json =
-        StringUtils.isBlank(body) ? new JsonObject() : JsonParser.parseString(body).getAsJsonObject();
+        StringUtils.isBlank(body)
+            ? new JsonObject()
+            : JsonParser.parseString(body).getAsJsonObject();
     if (beneficiaryId != null) {
       json.addProperty("beneficiaryId", beneficiaryId);
     }

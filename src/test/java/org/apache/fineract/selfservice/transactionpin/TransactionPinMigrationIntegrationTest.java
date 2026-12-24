@@ -95,8 +95,11 @@ class TransactionPinMigrationIntegrationTest {
       assertThatThrownBy(() -> jdbc.update(challenge)).isInstanceOf(DataAccessException.class);
       assertThatThrownBy(() -> jdbc.update(grant)).isInstanceOf(DataAccessException.class);
       assertThatThrownBy(
-              () -> jdbc.update(grant.replace("VALUES (" + challengeId, "VALUES (999999")
-                  .replace("'g-1'", "'g-2'")))
+              () ->
+                  jdbc.update(
+                      grant
+                          .replace("VALUES (" + challengeId, "VALUES (999999")
+                          .replace("'g-1'", "'g-2'")))
           .isInstanceOf(DataAccessException.class);
       // Defaults: a grant starts without the additional factor.
       assertThat(
@@ -209,8 +212,7 @@ class TransactionPinMigrationIntegrationTest {
               + " name = 'protectedActions'");
       migrate(dataSource, "099-transaction-pin-beneficiary-actions.xml");
       migrate(dataSource, "100-transaction-pin-remittance-action.xml");
-      assertThat(jdbc.queryForObject(read, String.class))
-          .isEqualTo("TPT_TRANSFER,ADD_BENEFICIARY");
+      assertThat(jdbc.queryForObject(read, String.class)).isEqualTo("TPT_TRANSFER,ADD_BENEFICIARY");
     }
   }
 
@@ -224,7 +226,8 @@ class TransactionPinMigrationIntegrationTest {
       migrate(dataSource, "101-transaction-pin-password-attempt.xml");
       migrate(dataSource, "101-transaction-pin-password-attempt.xml");
 
-      jdbc.update("INSERT INTO m_selfservice_transaction_pin_password_attempt (appuser_id) VALUES (7)");
+      jdbc.update(
+          "INSERT INTO m_selfservice_transaction_pin_password_attempt (appuser_id) VALUES (7)");
 
       assertThat(
               jdbc.queryForObject(

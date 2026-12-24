@@ -63,7 +63,8 @@ class OfficeGeolocationMigrationIntegrationTest {
       jdbc.update(
           "INSERT INTO "
               + GEOLOCATION
-              + " (office_id, latitude, longitude) VALUES (1, 22.1234567890123, -98.8157849987458)");
+              + " (office_id, latitude, longitude) VALUES (1, 22.1234567890123,"
+              + " -98.8157849987458)");
       assertCoordinate(jdbc, "latitude", "22.1234567890123");
       assertCoordinate(jdbc, "longitude", "-98.8157849987458");
     }

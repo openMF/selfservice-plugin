@@ -61,7 +61,9 @@ public class TransactionPinPasswordAttempt extends AbstractPersistableCustom<Lon
     }
   }
 
-  /** @return {@code true} when this failure locked the re-authentication */
+  /**
+   * @return {@code true} when this failure locked the re-authentication
+   */
   public boolean registerFailure(
       final LocalDateTime now, final int maxAttempts, final int lockoutSeconds) {
     failedAttempts++;

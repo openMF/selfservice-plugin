@@ -44,8 +44,7 @@ class SelfSavingsDataValidatorTest {
   @NullAndEmptySource
   @ValueSource(strings = {"   ", "[]", "[{}]", "null", "true", "123", "\"text\""})
   void validateSavingsApplication_shouldRejectNonObjectJson(String json) {
-    assertThrows(
-        InvalidJsonException.class, () -> validator.validateSavingsApplication(json));
+    assertThrows(InvalidJsonException.class, () -> validator.validateSavingsApplication(json));
   }
 
   @Test

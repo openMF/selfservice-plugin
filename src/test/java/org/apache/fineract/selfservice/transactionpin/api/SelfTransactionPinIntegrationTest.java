@@ -142,8 +142,7 @@ class SelfTransactionPinIntegrationTest extends SelfServiceIntegrationTestBase {
     assertEquals(200, done.statusCode(), done.asString());
     assertError(confirm(user, transfer, token), 409, AUTHORIZATION_ERROR + "consumed");
 
-    assertEquals(
-        0, before.subtract(new BigDecimal("100.00")).compareTo(balance(user.account())));
+    assertEquals(0, before.subtract(new BigDecimal("100.00")).compareTo(balance(user.account())));
   }
 
   @Test

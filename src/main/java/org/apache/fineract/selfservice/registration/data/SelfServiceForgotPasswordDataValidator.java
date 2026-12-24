@@ -75,8 +75,8 @@ public class SelfServiceForgotPasswordDataValidator {
   }
 
   /**
-   * Optional delivery channel of the reset / activation code requested with {@code
-   * POST /self/password/request}: {@code authenticationMode} = {@code email} or {@code mobile} ({@code
+   * Optional delivery channel of the reset / activation code requested with {@code POST
+   * /self/password/request}: {@code authenticationMode} = {@code email} or {@code mobile} ({@code
    * sms} and {@code whatsapp} are accepted as mobile). Used by the app to resend an enrollment
    * activation code to the channel the person chooses.
    *

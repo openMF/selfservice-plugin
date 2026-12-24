@@ -30,11 +30,11 @@ import org.springframework.transaction.annotation.Transactional;
  * Asks for the account password again before the transaction PIN is set up or changed, so a stolen
  * session (even with a verification code) cannot plant a PIN of its own.
  *
- * <p>The password is checked by the same provider as the login, so the hashing and the account rules
- * are the same. It is never kept, logged or put in an event. Wrong passwords are counted per user in
- * the database under a row lock and lock the check for a while, so this cannot be used to guess the
- * password. The check runs before the one-time verification grant is consumed, so a typo never burns
- * the user's SMS or e-mail code.
+ * <p>The password is checked by the same provider as the login, so the hashing and the account
+ * rules are the same. It is never kept, logged or put in an event. Wrong passwords are counted per
+ * user in the database under a row lock and lock the check for a while, so this cannot be used to
+ * guess the password. The check runs before the one-time verification grant is consumed, so a typo
+ * never burns the user's SMS or e-mail code.
  */
 @Slf4j
 @Service
@@ -49,8 +49,7 @@ public class TransactionPinPasswordService {
 
   public TransactionPinPasswordService(
       final TransactionPinService pinService,
-      @Qualifier("selfServiceAuthenticationProvider")
-          final AuthenticationProvider authenticationProvider,
+      @Qualifier("selfServiceAuthenticationProvider") final AuthenticationProvider authenticationProvider,
       final TransactionPinPasswordAttemptRepository attemptRepository,
       final TransactionPinPasswordAttemptInitializer initializer,
       final TransactionDateUtil transactionDateUtil,
@@ -99,7 +98,9 @@ public class TransactionPinPasswordService {
             now, settings.passwordMaxAttempts(), settings.passwordLockoutSeconds());
     attemptRepository.saveAndFlush(attempt);
     publish(
-        locked ? TransactionPinEvent.Type.PASSWORD_LOCKED : TransactionPinEvent.Type.PASSWORD_REJECTED,
+        locked
+            ? TransactionPinEvent.Type.PASSWORD_LOCKED
+            : TransactionPinEvent.Type.PASSWORD_REJECTED,
         userId,
         "password.mismatch",
         now,
@@ -164,6 +165,7 @@ public class TransactionPinPasswordService {
       final String reason,
       final LocalDateTime now,
       final String ipAddress) {
-    eventPublisher.publishEvent(new TransactionPinEvent(type, userId, null, reason, now, ipAddress));
+    eventPublisher.publishEvent(
+        new TransactionPinEvent(type, userId, null, reason, now, ipAddress));
   }
 }

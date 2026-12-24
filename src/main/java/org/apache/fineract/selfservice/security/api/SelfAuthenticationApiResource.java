@@ -155,7 +155,9 @@ public class SelfAuthenticationApiResource {
   @ApiResponse(
       responseCode = "400",
       description = "Invalid or missing request body, or blank username/password")
-  @ApiResponse(responseCode = "403", description = "Password reset required")
+  @ApiResponse(
+      responseCode = "403",
+      description = "Password reset required, or user locked (error.msg.user.locked)")
   public String authenticate(
       @Parameter(hidden = true) final String apiRequestBodyAsJson,
       @QueryParam("returnClientList") @DefaultValue("true") boolean returnClientList,

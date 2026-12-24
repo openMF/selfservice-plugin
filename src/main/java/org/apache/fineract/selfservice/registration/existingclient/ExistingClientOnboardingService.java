@@ -71,10 +71,11 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
  *   <li>{@code verify}: birth date (person) or constitution date (entity). On a match a code is
  *       sent to the email or the mobile number on file, never to a value typed by the caller.
  *   <li>{@code resend}: new code, with a cooldown and a maximum.
- *   <li>{@code confirm}: checks the code and opens the completion window (biometrics happen in
- *       the app meanwhile).
+ *   <li>{@code confirm}: checks the code and opens the completion window (biometrics happen in the
+ *       app meanwhile).
  *   <li>{@code complete}: sets username (the 10-digit mobile number) and password and creates the
- *       self-service user through {@link SelfServiceRegistrationWritePlatformService#createSelfServiceUser}.
+ *       self-service user through {@link
+ *       SelfServiceRegistrationWritePlatformService#createSelfServiceUser}.
  * </ol>
  */
 @Slf4j
@@ -554,7 +555,8 @@ public class ExistingClientOnboardingService {
   }
 
   private String encode(String raw) {
-    return platformPasswordEncoder.encode(new BasicPasswordEncodablePlatformUser().setPassword(raw));
+    return platformPasswordEncoder.encode(
+        new BasicPasswordEncodablePlatformUser().setPassword(raw));
   }
 
   private LocalDateTime now() {
@@ -609,7 +611,8 @@ public class ExistingClientOnboardingService {
   }
 
   private static String channel(String value) {
-    String channel = value == null ? CHANNEL_EMAIL : value.trim().toLowerCase(java.util.Locale.ROOT);
+    String channel =
+        value == null ? CHANNEL_EMAIL : value.trim().toLowerCase(java.util.Locale.ROOT);
     if (!CHANNEL_EMAIL.equals(channel) && !CHANNEL_MOBILE.equals(channel)) {
       throw invalid("channel");
     }
@@ -651,9 +654,7 @@ public class ExistingClientOnboardingService {
 
   private static ExistingClientOnboardingException notFound() {
     return new ExistingClientOnboardingException(
-        404,
-        ExistingClientOnboardingException.NOT_FOUND,
-        "No client matches the data provided.");
+        404, ExistingClientOnboardingException.NOT_FOUND, "No client matches the data provided.");
   }
 
   private static ExistingClientOnboardingException sessionExpired() {

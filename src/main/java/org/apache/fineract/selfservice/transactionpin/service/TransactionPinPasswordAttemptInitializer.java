@@ -16,8 +16,8 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * Creates the per-user attempt row in its own transaction. Two first requests of one user can race
  * on the unique key; on PostgreSQL that aborts the surrounding transaction, so the insert must not
- * share it. The loser's failure is thrown out of this transaction, so that it rolls back cleanly; the
- * caller then finds the row the winner created.
+ * share it. The loser's failure is thrown out of this transaction, so that it rolls back cleanly;
+ * the caller then finds the row the winner created.
  */
 @Component
 @RequiredArgsConstructor

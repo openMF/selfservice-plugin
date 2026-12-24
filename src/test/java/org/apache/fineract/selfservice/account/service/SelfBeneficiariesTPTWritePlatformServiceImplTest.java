@@ -232,8 +232,7 @@ class SelfBeneficiariesTPTWritePlatformServiceImplTest {
             service.add(
                 command(
                     sameBank(
-                        2,
-                        ",\"accountNumber\":\"000000012\",\"officeName\":\"Head Office\""))));
+                        2, ",\"accountNumber\":\"000000012\",\"officeName\":\"Head Office\""))));
     verify(repository, never()).saveAndFlush(any());
   }
 
@@ -313,7 +312,8 @@ class SelfBeneficiariesTPTWritePlatformServiceImplTest {
 
   @Test
   void createUpdateAndDeleteDoNotLogTheBeneficiaryName() {
-    Logger logger = (Logger) LoggerFactory.getLogger(SelfBeneficiariesTPTWritePlatformServiceImpl.class);
+    Logger logger =
+        (Logger) LoggerFactory.getLogger(SelfBeneficiariesTPTWritePlatformServiceImpl.class);
     ListAppender<ILoggingEvent> logAppender = new ListAppender<>();
     logAppender.start();
     logger.addAppender(logAppender);

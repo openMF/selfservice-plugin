@@ -49,6 +49,7 @@ public class TransactionPinDataValidator {
   static final Set<String> RESET_PARAMETERS = Set.of(NEW_PIN, CONFIRM_PIN);
   static final Set<String> VERIFY_PARAMETERS = Set.of(PIN);
   static final Set<String> CHALLENGE_PARAMETERS = Set.of("operationType", "payload", "details");
+
   /** Display-only keys a client may send; anything else is refused. */
   static final Set<String> DETAILS_KEYS =
       Set.of("amount", "currency", "fee", "destinationLabel", "reference");

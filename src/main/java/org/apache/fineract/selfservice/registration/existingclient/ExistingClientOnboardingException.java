@@ -20,8 +20,8 @@ import java.util.Map;
 
 /**
  * Error of the existing-client onboarding API. The messages are deliberately generic: a wrong
- * CURP/RFC, a wrong client number and an inactive client all answer the same 404, so the API
- * cannot be used to find out which of them exists.
+ * CURP/RFC, a wrong client number and an inactive client all answer the same 404, so the API cannot
+ * be used to find out which of them exists.
  */
 public class ExistingClientOnboardingException extends RuntimeException {
 

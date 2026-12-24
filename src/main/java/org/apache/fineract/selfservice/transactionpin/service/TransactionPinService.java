@@ -558,9 +558,9 @@ public class TransactionPinService {
   // ---------------------------------------------------------------------------------------------
 
   /**
-   * Changes the state of a user's PIN for a staff member. Every change voids the open challenges and
-   * unused grants. It works while the tenant has the PIN switched off, so a compromised PIN can be
-   * blocked at any time. The event carries the staff member, never their address.
+   * Changes the state of a user's PIN for a staff member. Every change voids the open challenges
+   * and unused grants. It works while the tenant has the PIN switched off, so a compromised PIN can
+   * be blocked at any time. The event carries the staff member, never their address.
    *
    * @throws TransactionPinException {@code not.enrolled} without a PIN, or {@code disabled} when a
    *     reset is required of a disabled PIN (enable it first)

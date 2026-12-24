@@ -32,8 +32,8 @@ import org.apache.fineract.selfservice.security.guard.SelfServiceOwnershipGuard;
 import org.apache.fineract.selfservice.security.service.PlatformSelfServiceSecurityContext;
 import org.glassfish.jersey.media.multipart.FormDataBodyPart;
 import org.glassfish.jersey.media.multipart.FormDataParam;
-import org.springframework.context.annotation.Conditional;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.stereotype.Component;
 
 /**
@@ -46,7 +46,9 @@ import org.springframework.stereotype.Component;
  */
 @Path("/v1/self/clients/{clientId}/documents")
 @Component
-@Tag(name = "Self Client KYC Documents", description = "Identity documents, selfie, liveness video and evidence")
+@Tag(
+    name = "Self Client KYC Documents",
+    description = "Identity documents, selfie, liveness video and evidence")
 @Conditional(SelfServiceModuleIsEnabledCondition.class)
 public class SelfClientDocumentsApiResource {
 
@@ -92,9 +94,10 @@ public class SelfClientDocumentsApiResource {
       summary = "Upload a KYC file for the authenticated user's client",
       description =
           "Multipart fields: file (required), type (SELFIE | ID_FRONT | ID_BACK | PASSPORT |"
-              + " LIVENESS_VIDEO | LIVENESS_EVIDENCE | PROOF_OF_ADDRESS | INCORPORATION_DEED), sha256 (optional, hex of"
-              + " the file computed by the app; rejected on mismatch), sessionId (optional, groups"
-              + " the files of one onboarding), description (optional).")
+              + " LIVENESS_VIDEO | LIVENESS_EVIDENCE | PROOF_OF_ADDRESS | INCORPORATION_DEED),"
+              + " sha256 (optional, hex of the file computed by the app; rejected on mismatch),"
+              + " sessionId (optional, groups the files of one onboarding), description"
+              + " (optional).")
   @ApiResponse(responseCode = "200", description = "Stored: resourceId, type, sha256, size")
   @ApiResponse(responseCode = "400", description = "Invalid type, media type, content or size")
   @ApiResponse(responseCode = "403", description = "Not the owner of the client / no permission")
@@ -120,7 +123,8 @@ public class SelfClientDocumentsApiResource {
 
     final String stamp = STAMP.format(clock.instant());
     final String name = KycDocumentType.NAME_PREFIX + document.type().name() + "_" + stamp;
-    final String fileName = document.type().name().toLowerCase(Locale.ROOT) + "-" + stamp + "." + document.extension();
+    final String fileName =
+        document.type().name().toLowerCase(Locale.ROOT) + "-" + stamp + "." + document.extension();
     final Long resourceId =
         store.save(clientId, name, fileName, document, describe(document, sessionId, description));
 
@@ -140,7 +144,8 @@ public class SelfClientDocumentsApiResource {
       summary = "List the KYC files of the authenticated user's client",
       description = "Only documents created through this API (name starting with KYC_).")
   @ApiResponse(responseCode = "200", description = "OK")
-  public String list(@PathParam("clientId") @Parameter(description = "clientId") final Long clientId) {
+  public String list(
+      @PathParam("clientId") @Parameter(description = "clientId") final Long clientId) {
     ownershipGuard.validateClientOwnership(clientId);
     context.validateHasReadPermission(DOCUMENT_PERMISSION);
     final JsonArray array = new JsonArray();
@@ -156,7 +161,10 @@ public class SelfClientDocumentsApiResource {
   static String describe(
       final ValidatedKycDocument document, final String sessionId, final String note) {
     final StringBuilder text =
-        new StringBuilder("sha256=").append(document.sha256()).append(";type=").append(document.type());
+        new StringBuilder("sha256=")
+            .append(document.sha256())
+            .append(";type=")
+            .append(document.type());
     final String session = clean(sessionId);
     if (!session.isEmpty()) {
       text.append(";session=").append(StringUtils.left(session, 64));
