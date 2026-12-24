@@ -135,6 +135,10 @@ public class AppSelfServiceUser extends AbstractPersistableCustom<Long>
   @Column(name = "password_reset_required", nullable = false)
   private boolean passwordResetRequired;
 
+  /** True from the moment staff inactivate the user until staff activate the user again. */
+  @Column(name = "inactivated_by_staff", nullable = false)
+  private boolean inactivatedByStaff;
+
   public boolean isPasswordResetRequired() {
     return this.passwordResetRequired;
   }
@@ -435,6 +439,22 @@ public class AppSelfServiceUser extends AbstractPersistableCustom<Long>
 
   public void disable() {
     this.enabled = false;
+  }
+
+  /** Disables the user until staff activate the user again with {@link #activateByStaff()}. */
+  public void inactivateByStaff() {
+    disable();
+    this.inactivatedByStaff = true;
+  }
+
+  /** Enables the user and ends an earlier inactivation by staff. */
+  public void activateByStaff() {
+    enable();
+    this.inactivatedByStaff = false;
+  }
+
+  public boolean isInactivatedByStaff() {
+    return this.inactivatedByStaff;
   }
 
   public boolean isDeleted() {

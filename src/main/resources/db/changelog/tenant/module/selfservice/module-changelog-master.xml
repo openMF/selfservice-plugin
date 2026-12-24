@@ -124,4 +124,5 @@
   <include file="parts/106-transaction-pin-authenticator-always.xml" relativeToChangelogFile="true"/>
   <include file="parts/107-support-requests.xml" relativeToChangelogFile="true"/>
   <include file="parts/108-chat.xml" relativeToChangelogFile="true"/>
+  <include file="parts/109-user-inactivated-by-staff.xml" relativeToChangelogFile="true"/>
 </databaseChangeLog>
