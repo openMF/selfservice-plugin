@@ -14,6 +14,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import org.apache.fineract.selfservice.support.SupportRequests;
 import org.apache.fineract.selfservice.support.domain.SupportRequest;
+import org.apache.fineract.selfservice.support.domain.SupportTopic;
 import org.junit.jupiter.api.Test;
 
 class CrmEventTest {
@@ -31,6 +32,30 @@ class CrmEventTest {
     assertEquals("UNE", event.get("topic").getAsString());
     assertEquals("No lo reconozco", event.get("message").getAsString());
     assertEquals("ana@example.org", event.getAsJsonObject("person").get("email").getAsString());
+  }
+
+  @Test
+  void aChatHasItsOwnEventAndNoMessage() {
+    final SupportRequest chat =
+        new SupportRequest(
+            2L,
+            "CHAT-20261224-7K3M9Q",
+            "id-000001",
+            5L,
+            9L,
+            SupportTopic.CHAT,
+            "MOBILE",
+            "es",
+            "Chat",
+            "",
+            REQUEST.contact(),
+            REQUEST.createdAt(),
+            REQUEST.createdAtUtc());
+    final JsonObject event =
+        JsonParser.parseString(CrmEvent.toJson(chat, "default", true, 42L)).getAsJsonObject();
+    assertEquals("chat.conversation.started", event.get("event").getAsString());
+    assertEquals(42, event.get("conversationId").getAsInt());
+    assertTrue(event.get("message").isJsonNull());
   }
 
   @Test

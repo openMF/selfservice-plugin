@@ -182,6 +182,16 @@ class ActivityDetailsTest {
   }
 
   @Test
+  void aChat_keepsOnlyItsFolio() {
+    final Map<String, Object> source = transferContext();
+    source.put("folio", "CHAT-20261224-7K3M9Q");
+    source.put("conversationUrl", "https://chat.example.org/contacts/abc");
+    assertEquals(
+        "{\"folio\":\"CHAT-20261224-7K3M9Q\"}",
+        ActivityDetails.toJson(ActivityType.CHAT_STARTED, source));
+  }
+
+  @Test
   void typesWithoutDetails_neverStoreAnything() {
     for (final ActivityType type :
         new ActivityType[] {

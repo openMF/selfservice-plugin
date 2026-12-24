@@ -18,6 +18,7 @@ import java.util.Map;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import org.apache.fineract.selfservice.support.domain.SupportRequest;
+import org.apache.fineract.selfservice.support.domain.SupportTopic;
 
 /**
  * The event a CRM receives for a request. The format is ours and versioned, not the one of a given
@@ -26,6 +27,7 @@ import org.apache.fineract.selfservice.support.domain.SupportRequest;
 public final class CrmEvent {
 
   public static final String TYPE = "support.request.created";
+  public static final String CHAT_TYPE = "chat.conversation.started";
   public static final int VERSION = 1;
 
   private static final Gson GSON =
@@ -35,6 +37,18 @@ public final class CrmEvent {
 
   public static String toJson(
       final SupportRequest request, final String tenant, final boolean includeMessage) {
+    return toJson(request, tenant, includeMessage, null);
+  }
+
+  /**
+   * @param conversationId number of the conversation in Chatwoot, only for a chat
+   */
+  public static String toJson(
+      final SupportRequest request,
+      final String tenant,
+      final boolean includeMessage,
+      final Long conversationId) {
+    final boolean chat = request.topic() == SupportTopic.CHAT;
     final SupportRequest.Contact contact = request.contact();
 
     final Map<String, Object> person = new LinkedHashMap<>();
@@ -46,7 +60,7 @@ public final class CrmEvent {
     person.put("accountNumber", contact.accountNumber());
 
     final Map<String, Object> event = new LinkedHashMap<>();
-    event.put("event", TYPE);
+    event.put("event", chat ? CHAT_TYPE : TYPE);
     event.put("version", VERSION);
     event.put("id", request.folio());
     event.put(
@@ -59,7 +73,10 @@ public final class CrmEvent {
     event.put("channel", request.channel());
     event.put("language", request.language());
     event.put("subject", request.subject());
-    event.put("message", includeMessage ? request.message() : null);
+    event.put("message", includeMessage && !chat ? request.message() : null);
+    if (chat) {
+      event.put("conversationId", conversationId);
+    }
     event.put("person", person);
     return GSON.toJson(event);
   }
