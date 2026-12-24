@@ -60,6 +60,8 @@ import org.apache.fineract.selfservice.registration.domain.SelfServiceRegistrati
 import org.apache.fineract.selfservice.registration.domain.SelfServiceRequestType;
 import org.apache.fineract.selfservice.registration.exception.SelfServiceEnrollmentConflictException;
 import org.apache.fineract.selfservice.registration.exception.SelfServiceRegistrationNotFoundException;
+import org.apache.fineract.selfservice.registration.exception.SelfServiceUserInactivatedException;
+import org.apache.fineract.selfservice.registration.exception.SelfServiceUserNotFoundException;
 import org.apache.fineract.selfservice.security.service.SelfServiceDeviceFingerprintService;
 import org.apache.fineract.selfservice.security.util.DeviceFingerprintUtil;
 import org.apache.fineract.selfservice.security.util.DeviceFingerprintUtil.DeviceSignals;
@@ -736,6 +738,8 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
    *   <li>{@link SelfServiceRequestType#PASSWORD_RESET} — only if the user is still disabled
    * </ul>
    *
+   * <p>A user inactivated by staff is never activated here, whatever the token type.
+   *
    * <p>For PASSWORD_RESET the endpoint only activates the user; it does not change the password.
    * Use {@code /self/password/renew} to set a new password for an already-activated user.
    */
@@ -759,14 +763,26 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
       throw new PlatformApiDataValidationException(dataValidationErrors);
     }
 
-    AppSelfServiceUser appUser =
+    AppSelfServiceUser userByUsername =
         this.appSelfServiceUserRepository.findAppSelfServiceUserByName(request.getUsername());
-    if (appUser == null) {
+    if (userByUsername == null) {
       throw new PlatformDataIntegrityException(
           "error.msg.user.notfound.username",
           "User with username " + request.getUsername() + " not found.",
           SelfServiceApiConstants.usernameParamName,
           request.getUsername());
+    }
+
+    // Locked so staff can't inactivate the user between this check and the activation below.
+    AppSelfServiceUser appUser =
+        this.appSelfServiceUserRepository
+            .findByIdForUpdate(userByUsername.getId())
+            .filter(user -> !user.isDeleted())
+            .orElseThrow(() -> new SelfServiceUserNotFoundException(request.getUsername()));
+
+    // Only staff can activate a user they inactivated. Checked before the token is consumed.
+    if (appUser.isInactivatedByStaff()) {
+      throw new SelfServiceUserInactivatedException();
     }
 
     // PASSWORD_RESET is only valid on this endpoint when the user has not been activated yet
