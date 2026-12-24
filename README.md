@@ -303,7 +303,7 @@ Everything is configured **per tenant** in the external service `SELF_SERVICE_ST
    | `lockoutSeconds` | `900` | how long a locked user/action must wait |
    | `resendCooldownSeconds` / `maxResends` | `60` / `3` | resend limits |
    | `grantTtlSeconds` | `120` (30-600) | validity of the token returned after verification |
-   | `challengeRateLimit` / `challengeRateWindowSeconds` | `5` / `900` | challenges per user per window |
+   | `challengeRateLimit` / `challengeRateWindowSeconds` | `5` / `900` | challenges per user per window; one completed with a correct authenticator code does not count |
    | `retentionDays` | `30` | challenges are kept this long (audit trail) |
    | `invalidateSessionsOnPasswordChange` | follows `enabled` | revoke all sessions after a password change |
 

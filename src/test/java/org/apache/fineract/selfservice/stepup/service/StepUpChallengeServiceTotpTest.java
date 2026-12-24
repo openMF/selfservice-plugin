@@ -102,7 +102,7 @@ class StepUpChallengeServiceTotpTest {
     when(repository.saveAndFlush(any(StepUpChallenge.class))).thenAnswer(i -> i.getArgument(0));
     when(repository.findByUserActionAndStatusIn(any(), any(), anyList())).thenReturn(List.of());
     when(repository.findActiveLockouts(any(), any(), any(), any())).thenReturn(List.of());
-    when(repository.countCreatedSince(any(), any())).thenReturn(0L);
+    when(repository.countForRateLimit(any(), any())).thenReturn(0L);
     when(totpService.hasActive(USER)).thenReturn(true);
     when(totpService.lockedSeconds(USER)).thenReturn(Optional.empty());
     service = newService(crypto);
@@ -252,7 +252,7 @@ class StepUpChallengeServiceTotpTest {
 
   @Test
   void create_totp_isStillRateLimited() {
-    when(repository.countCreatedSince(any(), any())).thenReturn(5L);
+    when(repository.countForRateLimit(any(), any())).thenReturn(5L);
     assertCode(
         "rate.limited", assertThrows(StepUpException.class, () -> create(StepUpChannel.TOTP)));
   }

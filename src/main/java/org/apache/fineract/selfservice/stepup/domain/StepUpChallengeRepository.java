@@ -49,11 +49,18 @@ public interface StepUpChallengeRepository extends JpaRepository<StepUpChallenge
       @Param("locked") StepUpStatus locked,
       @Param("now") LocalDateTime now);
 
-  /** Number of challenges created by a user since {@code since} (creation rate limit). */
+  /**
+   * Number of challenges of a user since {@code since} that count towards the creation rate limit.
+   *
+   * <p>An authenticator challenge that was completed with a correct code is left out: nothing was
+   * sent and nothing was guessed. {@code verifiedAt} is used and not the status, because a verified
+   * challenge later becomes consumed or superseded.
+   */
   @Query(
       "SELECT COUNT(c) FROM StepUpChallenge c WHERE c.appUserId = :userId AND c.createdAt >"
-          + " :since")
-  long countCreatedSince(@Param("userId") Long userId, @Param("since") LocalDateTime since);
+          + " :since AND (c.verifiedAt IS NULL OR c.channel <>"
+          + " org.apache.fineract.selfservice.stepup.domain.StepUpChannel.TOTP)")
+  long countForRateLimit(@Param("userId") Long userId, @Param("since") LocalDateTime since);
 
   Optional<StepUpChallenge> findByGrantHash(String grantHash);
 

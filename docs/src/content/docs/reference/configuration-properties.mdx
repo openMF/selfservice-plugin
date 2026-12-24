@@ -26,7 +26,7 @@ Step-up OTP and authenticator configuration.
 | `resendCooldownSeconds` | `60` | Resend cooldown |
 | `maxResends` | `3` | Max resends |
 | `grantTtlSeconds` | `120` (30–600) | Step-up token validity |
-| `challengeRateLimit` | `5` | Challenges per user per window |
+| `challengeRateLimit` | `5` | Challenges per user per window. A challenge completed with a correct authenticator code does not count |
 | `challengeRateWindowSeconds` | `900` | Rate window (seconds) |
 | `retentionDays` | `30` | Challenge retention |
 | `invalidateSessionsOnPasswordChange` | follows `enabled` | Revoke sessions on password change |

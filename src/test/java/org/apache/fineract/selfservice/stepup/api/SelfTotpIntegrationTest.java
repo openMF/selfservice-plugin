@@ -428,6 +428,51 @@ class SelfTotpIntegrationTest extends SelfServiceIntegrationTestBase {
   }
 
   // ---------------------------------------------------------------------------------------------
+  // rate limit
+  // ---------------------------------------------------------------------------------------------
+
+  @Test
+  @DisplayName("rate limit: completed authenticator challenges do not count, unfinished ones do")
+  void rateLimit_countsOnlyUnfinishedAuthenticatorChallenges() {
+    Paired paired = pair(newUser());
+    Session session = paired.session();
+    // the e-mail challenge of the pairing is the first of the three
+    setStepUpProperty("challengeRateLimit", "3");
+
+    // recovery codes, because a code of the app can be used only once per 30 seconds
+    for (String recovery : paired.recoveryCodes().subList(0, 5)) {
+      long id = challengeId(challenge(session, "CHANGE_PASSWORD", "TOTP"));
+      Response verified =
+          given(sessionSpec(session))
+              .body(Map.of("recoveryCode", recovery))
+              .post(STEPUP + "/challenges/" + id + "/verify");
+      assertEquals(200, verified.statusCode(), verified.asString());
+    }
+
+    // a wrong code and an abandoned challenge use up what is left
+    long wrong = challengeId(challenge(session, "CHANGE_PASSWORD", "TOTP"));
+    assertEquals(
+        400,
+        given(sessionSpec(session))
+            .body(Map.of("otp", wrongCode(paired.secret())))
+            .post(STEPUP + "/challenges/" + wrong + "/verify")
+            .statusCode());
+    challengeId(challenge(session, "CHANGE_PASSWORD", "TOTP"));
+    assertRateLimited(challenge(session, "CHANGE_PASSWORD", "TOTP"));
+  }
+
+  @Test
+  @DisplayName("rate limit: completed e-mail challenges still count, because a message was sent")
+  void rateLimit_countsCompletedEmailChallenges() {
+    Session session = newUser();
+    setStepUpProperty("challengeRateLimit", "2");
+
+    approvedToken(session, "CHANGE_PASSWORD", "EMAIL", null);
+    approvedToken(session, "CHANGE_PASSWORD", "EMAIL", null);
+    assertRateLimited(challenge(session, "CHANGE_PASSWORD", "EMAIL"));
+  }
+
+  // ---------------------------------------------------------------------------------------------
   // recovery codes
   // ---------------------------------------------------------------------------------------------
 
@@ -708,6 +753,12 @@ class SelfTotpIntegrationTest extends SelfServiceIntegrationTestBase {
   private static long challengeId(Response created) {
     assertEquals(201, created.statusCode(), created.asString());
     return created.jsonPath().getLong("challengeId");
+  }
+
+  private static void assertRateLimited(Response response) {
+    assertEquals(429, response.statusCode(), response.asString());
+    assertEquals(
+        "error.msg.selfservice.stepup.rate.limited", response.path("userMessageGlobalisationCode"));
   }
 
   private static Response challenge(Session session, String action, String channel) {

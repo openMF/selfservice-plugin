@@ -102,7 +102,7 @@ class StepUpChallengeServiceTest {
     when(repository.saveAndFlush(any(StepUpChallenge.class))).thenAnswer(i -> i.getArgument(0));
     when(repository.findByUserActionAndStatusIn(any(), any(), anyList())).thenReturn(List.of());
     when(repository.findActiveLockouts(any(), any(), any(), any())).thenReturn(List.of());
-    when(repository.countCreatedSince(any(), any())).thenReturn(0L);
+    when(repository.countForRateLimit(any(), any())).thenReturn(0L);
     service = newService(crypto);
   }
 
@@ -230,7 +230,7 @@ class StepUpChallengeServiceTest {
 
   @Test
   void create_beyondTheRateLimit_isRejected() {
-    when(repository.countCreatedSince(eq(USER), any())).thenReturn(5L);
+    when(repository.countForRateLimit(eq(USER), any())).thenReturn(5L);
     final StepUpException ex = assertThrows(StepUpException.class, this::create);
     assertCode("rate.limited", ex);
     assertEquals(429, ex.getHttpStatus());

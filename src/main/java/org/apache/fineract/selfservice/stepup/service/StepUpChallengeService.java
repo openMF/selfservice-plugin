@@ -144,7 +144,7 @@ public class StepUpChallengeService {
         throw StepUpException.locked(authenticatorLock.get());
       }
     }
-    if (repository.countCreatedSince(
+    if (repository.countForRateLimit(
             userId, now.minusSeconds(settings.challengeRateWindowSeconds()))
         >= settings.challengeRateLimit()) {
       throw StepUpException.rateLimited(settings.challengeRateWindowSeconds());

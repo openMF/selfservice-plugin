@@ -78,8 +78,9 @@ It applies to every client. The server cannot trust a request that says it comes
 Before switching it on:
 
 1. enable the authenticator (`totpEnabled`, `totpEncryptionKey`) in `SELF_SERVICE_STEP_UP`;
-2. raise `challengeRateLimit` there: each operation creates one step-up challenge and the default allows only 5 every
-   15 minutes per user (the maximum is 50);
+2. check `challengeRateLimit` there: each operation creates one step-up challenge. The ones completed with a correct
+   authenticator code do not count, but abandoned or failed ones do, and the default allows 5 of those every 15 minutes
+   per user (the maximum is 50);
 3. publish the client versions that support it, and let users pair their app first.
 
 A user whose password **must** be renewed cannot create challenges, so with this policy that user has to go through the
