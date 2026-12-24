@@ -105,10 +105,11 @@ class TransactionPinHasherTest {
     assertFalse(h.matches("284719", BINDING, "plain-text", 1));
     assertFalse(h.matches("284719", BINDING, "$argon2id$v=19$m=64,t=1$x$y", 1));
     assertFalse(h.matches("284719", BINDING, encoded.replace("t=1", "t=2"), 1));
+    final int last = encoded.length() - 1;
     final String flipped =
-        encoded.substring(0, encoded.length() - 2)
-            + (encoded.endsWith("A") ? "B" : "A")
-            + encoded.charAt(encoded.length() - 1);
+        encoded.substring(0, last - 1)
+            + (encoded.charAt(last - 1) == 'A' ? "B" : "A")
+            + encoded.charAt(last);
     assertFalse(h.matches("284719", BINDING, flipped, 1));
   }
 
