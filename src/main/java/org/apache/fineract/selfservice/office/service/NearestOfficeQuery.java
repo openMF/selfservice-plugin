@@ -93,13 +93,18 @@ record NearestOfficeQuery(String sql, List<Object> args) {
       sql.append(" AND o.external_id = ?");
       args.add(search.externalId());
     }
-    if (search.city() != null) {
-      sql.append(" AND LOWER(a.city) = ?");
-      args.add(search.city().toLowerCase(Locale.ROOT));
-    }
-    if (search.state() != null) {
-      sql.append(" AND LOWER(sp.code_value) = ?");
-      args.add(search.state().toLowerCase(Locale.ROOT));
+    if (!addressTableAvailable && (search.city() != null || search.state() != null)) {
+      // Address filters cannot match when the address tables are unavailable.
+      sql.append(" AND 1=0");
+    } else {
+      if (search.city() != null) {
+        sql.append(" AND LOWER(a.city) = ?");
+        args.add(search.city().toLowerCase(Locale.ROOT));
+      }
+      if (search.state() != null) {
+        sql.append(" AND LOWER(sp.code_value) = ?");
+        args.add(search.state().toLowerCase(Locale.ROOT));
+      }
     }
     if (code != null) {
       if (!schema.canReadLinkedServices()) sql.append(" AND 1=0");
