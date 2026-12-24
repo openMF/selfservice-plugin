@@ -163,6 +163,44 @@ class SelfTransactionPinIntegrationTest extends SelfServiceIntegrationTestBase {
   }
 
   @Test
+  @DisplayName("the PIN can be changed after wrong tries, which are then forgotten")
+  void change_worksAfterWrongPins() {
+    Session user = enrolledUser();
+    Map<String, Object> transfer = transfer(user, "10.00");
+    assertError(verifyPin(user, challenge(user, transfer), WRONG_PIN), 403, PIN_ERROR + "invalid");
+    Response wrongCurrent = change(user, WRONG_PIN);
+    assertError(wrongCurrent, 403, PIN_ERROR + "invalid");
+    assertEquals(3, (int) wrongCurrent.path("attemptsRemaining"));
+
+    Response changed = change(user, PIN);
+    assertEquals(200, changed.statusCode(), changed.asString());
+
+    assertEquals(5, (int) pinStatus(user).path("attemptsRemaining"));
+    assertError(verifyPin(user, challenge(user, transfer), PIN), 403, PIN_ERROR + "invalid");
+    assertEquals(
+        "AUTHORIZED", verifyPin(user, challenge(user, transfer), NEW_PIN).path("status"));
+  }
+
+  @Test
+  @DisplayName("the PIN can be changed once a temporary lock has ended")
+  void change_worksAfterALockHasEnded() {
+    Session user = enrolledUser();
+    String challenge = challenge(user, transfer(user, "10.00"));
+    for (int i = 0; i < 5; i++) {
+      verifyPin(user, challenge, WRONG_PIN);
+    }
+    assertError(change(user, PIN), 429, PIN_ERROR + "locked");
+    executeSqlInPostgres(
+        "UPDATE m_selfservice_transaction_pin SET locked_until = '2020-01-01' WHERE appuser_id ="
+            + " %s;",
+        user.userId());
+
+    Response changed = change(user, PIN);
+    assertEquals(200, changed.statusCode(), changed.asString());
+    assertEquals("ACTIVE", pinStatus(user).path("status"));
+  }
+
+  @Test
   @DisplayName("the transfer that reaches the daily total also needs a one-time code")
   void dailyTotal_asksForTheAdditionalFactor() {
     setPinPolicy("additionalFactorDailyThreshold", "150");
@@ -261,6 +299,23 @@ class SelfTransactionPinIntegrationTest extends SelfServiceIntegrationTestBase {
         .header("X-Step-Up-Token", stepUpToken)
         .body(Map.of("pin", PIN, "confirmPin", PIN, "password", password))
         .post(PIN_API + "/enroll");
+  }
+
+  /** Changes the PIN to {@link #NEW_PIN} with a new verification code. */
+  private static Response change(Session user, String currentPin) {
+    return given(sessionSpec(user))
+        .header("X-Step-Up-Token", stepUpToken(user, "MANAGE_TRANSACTION_PIN", Map.of()))
+        .body(
+            Map.of(
+                "currentPin",
+                currentPin,
+                "newPin",
+                NEW_PIN,
+                "confirmPin",
+                NEW_PIN,
+                "password",
+                "password"))
+        .post(PIN_API + "/change");
   }
 
   private static Response recover(Session user, String stepUpToken) {

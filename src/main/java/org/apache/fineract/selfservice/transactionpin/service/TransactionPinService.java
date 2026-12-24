@@ -448,7 +448,7 @@ public class TransactionPinService {
     final LocalDateTime now = now();
     validateCandidate(
         userId, newPin, confirmation, now, ipAddress, TransactionPinEvent.Type.CHANGE_REJECTED);
-    final TransactionPinCredential credential =
+    TransactionPinCredential credential =
         credentialRepository
             .findByAppUserIdForUpdate(userId)
             .orElseThrow(TransactionPinException::notEnrolled);
@@ -463,6 +463,12 @@ public class TransactionPinService {
       throw TransactionPinException.misconfigured();
     }
     authorize.run();
+    // Consuming the verification code clears the persistence context. The PIN is loaded again, under
+    // the lock this transaction already holds, so both saves below work on its current version.
+    credential =
+        credentialRepository
+            .findByAppUserIdForUpdate(userId)
+            .orElseThrow(TransactionPinException::notEnrolled);
     final String binding = bindingResolver.forUser(userId);
     final boolean currentOk =
         TransactionPinStrengthPolicy.isWellFormed(currentPin)
