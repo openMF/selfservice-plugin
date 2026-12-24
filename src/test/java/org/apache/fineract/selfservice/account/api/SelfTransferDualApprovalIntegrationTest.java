@@ -10,6 +10,7 @@ import static io.restassured.RestAssured.given;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.restassured.response.Response;
@@ -291,6 +292,197 @@ class SelfTransferDualApprovalIntegrationTest extends SelfServiceIntegrationTest
     assertEquals("REJECTED", approvalStatus(approvalId));
     assertEquals(0, senderBefore.compareTo(balance(company.account())));
     assertEquals(0, transferCount(company.account()));
+  }
+
+  @Test
+  @DisplayName("a decision waits for a revoke in progress and is refused once it commits")
+  void rejectDuringRevoke_isRefused() throws Exception {
+    Company company = newCompany();
+    long approvalId = holdSameBank(company, "100.00");
+
+    // The sleep keeps the revoke uncommitted while the decision is sent.
+    CompletableFuture<Void> revoke =
+        CompletableFuture.runAsync(
+            () ->
+                executeSqlInPostgres(
+                    "UPDATE m_selfservice_entity_signatory SET is_active = false"
+                        + " WHERE client_id = %s AND appuser_id = %s; SELECT pg_sleep(5);",
+                    company.account().clientId(), company.approver().userId()));
+    awaitBackend("wait_event = 'PgSleep'");
+    Response response =
+        given(sessionSpec(company.approver()))
+            .post(APPROVALS + "/" + approvalId + "?command=reject");
+    revoke.get(30, TimeUnit.SECONDS);
+
+    assertEquals(400, response.statusCode(), response.asString());
+    assertEquals("validation.msg.transferapproval.approvalId.not.found", errorCode(response));
+    assertEquals("PENDING", approvalStatus(approvalId));
+  }
+
+  @Test
+  @DisplayName("a revoke waits for a decision in progress")
+  void revokeDuringReject_waits() throws Exception {
+    Company company = newCompany();
+    long approvalId = holdSameBank(company, "100.00");
+
+    // Locking the approval row stalls the decision after its signatory check.
+    CompletableFuture<Void> stall =
+        CompletableFuture.runAsync(
+            () ->
+                executeSqlInPostgres(
+                    "SELECT id FROM m_selfservice_transfer_approval WHERE id = %s FOR UPDATE;"
+                        + " SELECT pg_sleep(8);",
+                    approvalId));
+    awaitBackend("wait_event = 'PgSleep'");
+    CompletableFuture<Response> reject =
+        CompletableFuture.supplyAsync(
+            () ->
+                given(sessionSpec(company.approver()))
+                    .post(APPROVALS + "/" + approvalId + "?command=reject"));
+    awaitBackend("wait_event_type = 'Lock'");
+
+    assertThrows(
+        RuntimeException.class,
+        () ->
+            executeSqlInPostgres(
+                "SET LOCAL lock_timeout = '1s';"
+                    + " UPDATE m_selfservice_entity_signatory SET is_active = false"
+                    + " WHERE client_id = %s AND appuser_id = %s;",
+                company.account().clientId(), company.approver().userId()));
+
+    stall.get(30, TimeUnit.SECONDS);
+    assertEquals(200, reject.get(30, TimeUnit.SECONDS).statusCode());
+  }
+
+  @Test
+  @DisplayName("a signer with ALL_FUNCTIONS_READ may decide, so nothing is stranded")
+  void signatoryWithAllFunctionsRead_isApprover() {
+    Company company = newCompany();
+    holdSameBank(company, "100.00");
+    String role = "read-all-" + company.approver().userId();
+    executeSqlInPostgres(
+        "INSERT INTO m_role (name, description) VALUES (%s, %s);"
+            + " INSERT INTO m_role_permission (role_id, permission_id)"
+            + " SELECT r.id, p.id FROM m_role r, m_permission p"
+            + " WHERE r.name = %s AND p.code = 'ALL_FUNCTIONS_READ';"
+            + " UPDATE m_appselfservice_user_role"
+            + " SET role_id = (SELECT id FROM m_role WHERE name = %s) WHERE appuser_id = %s;",
+        role, role, role, role, company.approver().userId());
+
+    Response response = setSignatoryActive(company, company.approver(), true);
+
+    assertEquals(0, response.jsonPath().getInt("changes.pendingApprovalsWithoutApprover"));
+  }
+
+  @Test
+  @DisplayName("a held transfer counts as stranded when the other signer may not transfer")
+  void signatoryWithoutTransferPermission_isNoApprover() {
+    Company company = newCompany();
+    holdSameBank(company, "100.00");
+    String role = "no-transfer-" + company.approver().userId();
+    executeSqlInPostgres(
+        "INSERT INTO m_role (name, description) VALUES (%s, %s);"
+            + " UPDATE m_appselfservice_user_role"
+            + " SET role_id = (SELECT id FROM m_role WHERE name = %s) WHERE appuser_id = %s;",
+        role, role, role, company.approver().userId());
+
+    Response response = setSignatoryActive(company, company.approver(), true);
+
+    assertEquals(1, response.jsonPath().getInt("changes.pendingApprovalsWithoutApprover"));
+    Response refused = confirmSameBank(company, "100.00");
+    assertEquals(400, refused.statusCode(), refused.asString());
+    assertEquals(
+        "validation.msg.transferapproval.approvalId.no.other.signatory", errorCode(refused));
+  }
+
+  @Test
+  @DisplayName("two revokes at once: the second one reports the stranded transfer")
+  void concurrentRevokes_reportTheStrandedTransfer() throws Exception {
+    Company company = newCompany();
+    Session second = newPersonUser();
+    executeSqlInPostgres(
+        "INSERT INTO m_selfservice_entity_signatory (client_id, appuser_id, is_active, created_at)"
+            + " VALUES (%s, %s, true, CURRENT_TIMESTAMP);",
+        company.account().clientId(), second.userId());
+    holdSameBank(company, "100.00");
+
+    // Locking the approval table keeps the first revoke open while the second is sent.
+    CompletableFuture<Void> stall =
+        CompletableFuture.runAsync(
+            () ->
+                executeSqlInPostgres(
+                    "LOCK TABLE m_selfservice_transfer_approval IN EXCLUSIVE MODE;"
+                        + " SELECT pg_sleep(8);"));
+    awaitBackend("wait_event = 'PgSleep'");
+    CompletableFuture<Response> first =
+        CompletableFuture.supplyAsync(() -> setSignatoryActive(company, company.approver(), false));
+    awaitBackend("wait_event_type = 'Lock'");
+    CompletableFuture<Response> other =
+        CompletableFuture.supplyAsync(() -> setSignatoryActive(company, second, false));
+    awaitBackend(
+        "wait_event_type = 'Lock' AND query LIKE 'SELECT id FROM m_selfservice_entity_signatory%'");
+
+    stall.get(30, TimeUnit.SECONDS);
+    String stranded = "changes.pendingApprovalsWithoutApprover";
+    assertEquals(0, first.get(30, TimeUnit.SECONDS).jsonPath().getInt(stranded));
+    assertEquals(1, other.get(30, TimeUnit.SECONDS).jsonPath().getInt(stranded));
+  }
+
+  @Test
+  @DisplayName("a revoke waits for a transfer being held and then reports it")
+  void revokeDuringConfirm_reportsTheNewHold() throws Exception {
+    Company company = newCompany();
+    Map<String, Object> body = sameBankConfirm(company, "100.00");
+    String token = confirmToken(company.initiator(), body);
+
+    // Locking the approval table stalls the confirm after its signatory check.
+    CompletableFuture<Void> stall =
+        CompletableFuture.runAsync(
+            () ->
+                executeSqlInPostgres(
+                    "LOCK TABLE m_selfservice_transfer_approval IN EXCLUSIVE MODE;"
+                        + " SELECT pg_sleep(8);"));
+    awaitBackend("wait_event = 'PgSleep'");
+    CompletableFuture<Response> confirm =
+        CompletableFuture.supplyAsync(
+            () ->
+                given(withToken(company.initiator(), token))
+                    .body(body)
+                    .post(TRANSFERS + "/confirm"));
+    awaitBackend("wait_event_type = 'Lock'");
+    CompletableFuture<Response> revoke =
+        CompletableFuture.supplyAsync(() -> setSignatoryActive(company, company.approver(), false));
+    awaitBackend(
+        "wait_event_type = 'Lock' AND query LIKE 'SELECT id FROM m_selfservice_entity_signatory%'");
+
+    stall.get(30, TimeUnit.SECONDS);
+    assertEquals("PENDING_APPROVAL", confirm.get(30, TimeUnit.SECONDS).path("status"));
+    assertEquals(
+        1,
+        revoke
+            .get(30, TimeUnit.SECONDS)
+            .jsonPath()
+            .getInt("changes.pendingApprovalsWithoutApprover"));
+  }
+
+  private static Response setSignatoryActive(Company company, Session signatory, boolean active) {
+    String id =
+        querySingleValueInPostgres(
+            "SELECT id FROM m_selfservice_entity_signatory WHERE client_id = "
+                + company.account().clientId()
+                + " AND appuser_id = "
+                + signatory.userId());
+    Response response =
+        given(admin())
+            .body(Map.of("active", active))
+            .put(
+                CP
+                    + "/dualapproval/clients/"
+                    + company.account().clientId()
+                    + "/signatories/"
+                    + id);
+    assertEquals(200, response.statusCode(), response.asString());
+    return response;
   }
 
   @Test

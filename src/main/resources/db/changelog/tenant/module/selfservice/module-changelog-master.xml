@@ -128,4 +128,5 @@
   <include file="parts/110-request-failed-attempts.xml" relativeToChangelogFile="true"/>
   <include file="parts/111-transaction-profile.xml" relativeToChangelogFile="true"/>
   <include file="parts/112-transaction-profile-catalogs.xml" relativeToChangelogFile="true"/>
+  <include file="parts/113-add-dual-approval-admin-permissions.xml" relativeToChangelogFile="true"/>
 </databaseChangeLog>

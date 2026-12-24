@@ -1,0 +1,20 @@
+info:
+  name: 05. STAFF - LIST SIGNATORIES
+  type: http
+  seq: 5
+
+http:
+  method: GET
+  url: http://localhost:8080/fineract-provider/api/v1/dualapproval/clients/{{entityClientId}}/signatories
+  headers:
+    - name: Fineract-Platform-TenantId
+      value: default
+    - name: Authorization
+      value: Basic {{adminBasicAuth}}
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5

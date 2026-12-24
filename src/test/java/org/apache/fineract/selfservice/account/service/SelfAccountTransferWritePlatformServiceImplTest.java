@@ -83,6 +83,7 @@ import org.apache.fineract.selfservice.account.domain.SelfServiceTransferAudit;
 import org.apache.fineract.selfservice.account.domain.SelfServiceTransferAuditRepository;
 import org.apache.fineract.selfservice.account.exception.BeneficiaryTransferLimitExceededException;
 import org.apache.fineract.selfservice.account.exception.DailyTPTTransactionAmountLimitExceededException;
+import org.apache.fineract.selfservice.dualapproval.service.DualApprovalSettingsService;
 import org.apache.fineract.selfservice.notification.NotificationCooldownCache;
 import org.apache.fineract.selfservice.notification.SelfServiceNotificationEvent;
 import org.apache.fineract.selfservice.notification.util.NotificationDeliveryModeUtil;
@@ -152,6 +153,7 @@ class SelfAccountTransferWritePlatformServiceImplTest {
   @Mock private PinExternalTransferService pinExternalTransferService;
   @Mock private SelfServiceAccountForFeesRepository externalServicePropertiesRepository;
   @Mock private JdbcTemplate jdbcTemplate;
+  @Mock private DualApprovalSettingsService dualApprovalSettingsService;
   @Mock private SavingsAccountAssembler savingsAccountAssembler;
   @Mock private LoanAssembler loanAssembler;
   @Mock private SavingsAccountRepositoryWrapper savingsAccountRepositoryWrapper;
@@ -1763,17 +1765,11 @@ class SelfAccountTransferWritePlatformServiceImplTest {
     return ownSavings;
   }
 
-  /** Active signatories of the own client other than the initiator. */
+  /** Signatories of the own client who can decide, besides the initiator. */
   private void otherActiveSignatories(Long count) {
     lenient()
-        .when(
-            jdbcTemplate.queryForObject(
-                contains("m_selfservice_entity_signatory"),
-                eq(Long.class),
-                eq(OWN_CLIENT_ID),
-                eq(USER_ID),
-                eq(true)))
-        .thenReturn(count);
+        .when(dualApprovalSettingsService.lockSigners(OWN_CLIENT_ID))
+        .thenReturn(count == 0 ? List.of(USER_ID) : List.of(USER_ID, USER_ID + count));
   }
 
   /** Values of the tenant's SELF_SERVICE_DUAL_APPROVAL.enabled property (empty = no row). */
@@ -2045,13 +2041,13 @@ class SelfAccountTransferWritePlatformServiceImplTest {
   private void callerIsActiveSignatory(boolean isSignatory) {
     lenient()
         .when(
-            jdbcTemplate.queryForObject(
+            jdbcTemplate.queryForList(
                 contains("m_selfservice_entity_signatory"),
-                eq(Integer.class),
+                eq(Long.class),
                 eq(OWN_CLIENT_ID),
                 eq(USER_ID),
                 eq(true)))
-        .thenReturn(isSignatory ? 1 : 0);
+        .thenReturn(isSignatory ? List.of(1L) : List.of());
   }
 
   private AppSelfServiceUser initiator(boolean enabled) {

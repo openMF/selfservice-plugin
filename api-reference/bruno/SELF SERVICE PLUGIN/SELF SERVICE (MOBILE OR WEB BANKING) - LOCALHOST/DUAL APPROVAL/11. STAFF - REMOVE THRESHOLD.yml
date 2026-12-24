@@ -1,0 +1,20 @@
+info:
+  name: 11. STAFF - REMOVE THRESHOLD
+  type: http
+  seq: 11
+
+http:
+  method: DELETE
+  url: http://localhost:8080/fineract-provider/api/v1/dualapproval/clients/{{entityClientId}}/thresholds/{{thresholdId}}
+  headers:
+    - name: Fineract-Platform-TenantId
+      value: default
+    - name: Authorization
+      value: Basic {{adminBasicAuth}}
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5

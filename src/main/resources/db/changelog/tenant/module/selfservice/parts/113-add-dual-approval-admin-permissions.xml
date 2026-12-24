@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Copyright since 2026 Mifos Initiative
+    This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+    If a copy of the MPL was not distributed with this file, You can obtain one at
+    http://mozilla.org/MPL/2.0/.
+-->
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+    <!--
+        MX-504: staff permissions for the signatory and threshold API of dual approval (087).
+        Not granted to any role. Super users have them through ALL_FUNCTIONS.
+    -->
+    <changeSet author="fineract" id="ss-0113-1">
+        <preConditions onFail="MARK_RAN">
+            <tableExists tableName="m_permission"/>
+        </preConditions>
+        <sql>
+            INSERT INTO m_permission (grouping, code, entity_name, action_name, can_maker_checker)
+            SELECT 'dualapproval', 'READ_SSSIGNATORY', 'SSSIGNATORY', 'READ', false
+            WHERE NOT EXISTS (SELECT 1 FROM m_permission WHERE code = 'READ_SSSIGNATORY');
+
+            INSERT INTO m_permission (grouping, code, entity_name, action_name, can_maker_checker)
+            SELECT 'dualapproval', 'CREATE_SSSIGNATORY', 'SSSIGNATORY', 'CREATE', false
+            WHERE NOT EXISTS (SELECT 1 FROM m_permission WHERE code = 'CREATE_SSSIGNATORY');
+
+            INSERT INTO m_permission (grouping, code, entity_name, action_name, can_maker_checker)
+            SELECT 'dualapproval', 'UPDATE_SSSIGNATORY', 'SSSIGNATORY', 'UPDATE', false
+            WHERE NOT EXISTS (SELECT 1 FROM m_permission WHERE code = 'UPDATE_SSSIGNATORY');
+
+            INSERT INTO m_permission (grouping, code, entity_name, action_name, can_maker_checker)
+            SELECT 'dualapproval', 'READ_SSAPPROVALTHRESHOLD', 'SSAPPROVALTHRESHOLD', 'READ', false
+            WHERE NOT EXISTS (SELECT 1 FROM m_permission WHERE code = 'READ_SSAPPROVALTHRESHOLD');
+
+            INSERT INTO m_permission (grouping, code, entity_name, action_name, can_maker_checker)
+            SELECT 'dualapproval', 'CREATE_SSAPPROVALTHRESHOLD', 'SSAPPROVALTHRESHOLD', 'CREATE', false
+            WHERE NOT EXISTS (SELECT 1 FROM m_permission WHERE code = 'CREATE_SSAPPROVALTHRESHOLD');
+
+            INSERT INTO m_permission (grouping, code, entity_name, action_name, can_maker_checker)
+            SELECT 'dualapproval', 'UPDATE_SSAPPROVALTHRESHOLD', 'SSAPPROVALTHRESHOLD', 'UPDATE', false
+            WHERE NOT EXISTS (SELECT 1 FROM m_permission WHERE code = 'UPDATE_SSAPPROVALTHRESHOLD');
+
+            INSERT INTO m_permission (grouping, code, entity_name, action_name, can_maker_checker)
+            SELECT 'dualapproval', 'DELETE_SSAPPROVALTHRESHOLD', 'SSAPPROVALTHRESHOLD', 'DELETE', false
+            WHERE NOT EXISTS (SELECT 1 FROM m_permission WHERE code = 'DELETE_SSAPPROVALTHRESHOLD');
+
+            INSERT INTO m_permission (grouping, code, entity_name, action_name, can_maker_checker)
+            SELECT 'dualapproval', 'CREATE_SSSIGNATORY_CHECKER', 'SSSIGNATORY', 'CREATE_CHECKER', false
+            WHERE NOT EXISTS (SELECT 1 FROM m_permission WHERE code = 'CREATE_SSSIGNATORY_CHECKER');
+
+            INSERT INTO m_permission (grouping, code, entity_name, action_name, can_maker_checker)
+            SELECT 'dualapproval', 'UPDATE_SSSIGNATORY_CHECKER', 'SSSIGNATORY', 'UPDATE_CHECKER', false
+            WHERE NOT EXISTS (SELECT 1 FROM m_permission WHERE code = 'UPDATE_SSSIGNATORY_CHECKER');
+
+            INSERT INTO m_permission (grouping, code, entity_name, action_name, can_maker_checker)
+            SELECT 'dualapproval', 'CREATE_SSAPPROVALTHRESHOLD_CHECKER', 'SSAPPROVALTHRESHOLD', 'CREATE_CHECKER', false
+            WHERE NOT EXISTS (SELECT 1 FROM m_permission WHERE code = 'CREATE_SSAPPROVALTHRESHOLD_CHECKER');
+
+            INSERT INTO m_permission (grouping, code, entity_name, action_name, can_maker_checker)
+            SELECT 'dualapproval', 'UPDATE_SSAPPROVALTHRESHOLD_CHECKER', 'SSAPPROVALTHRESHOLD', 'UPDATE_CHECKER', false
+            WHERE NOT EXISTS (SELECT 1 FROM m_permission WHERE code = 'UPDATE_SSAPPROVALTHRESHOLD_CHECKER');
+
+            INSERT INTO m_permission (grouping, code, entity_name, action_name, can_maker_checker)
+            SELECT 'dualapproval', 'DELETE_SSAPPROVALTHRESHOLD_CHECKER', 'SSAPPROVALTHRESHOLD', 'DELETE_CHECKER', false
+            WHERE NOT EXISTS (SELECT 1 FROM m_permission WHERE code = 'DELETE_SSAPPROVALTHRESHOLD_CHECKER');
+        </sql>
+    </changeSet>
+
+</databaseChangeLog>
