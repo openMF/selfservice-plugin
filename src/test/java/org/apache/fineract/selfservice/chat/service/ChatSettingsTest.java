@@ -33,6 +33,9 @@ class ChatSettingsTest {
     assertFalse(with("inboxIdentifier", "").enabled());
     assertFalse(with("inboxIdentifier", "../accounts").enabled());
     assertFalse(with("apiUrl", "http://gateway.example.org").enabled());
+    assertFalse(with("apiUrl", "https://gateway.example.org/chat#fragment").enabled());
+    assertFalse(with("apiUrl", "https://user:secret@gateway.example.org/chat").enabled());
+    assertFalse(with("apiUrl", "https://gateway.example.org/chat?key=secret").enabled());
     assertFalse(with("apiUrl", "").enabled());
     assertFalse(with("apiKey", "two\nlines").enabled());
   }
@@ -50,5 +53,7 @@ class ChatSettingsTest {
   void theKeysAreNeverPrinted() {
     assertFalse(with("hmacToken", "fake-key").toString().contains("fake-key"));
     assertFalse(with("apiKey", "fake-key").toString().contains("fake-key"));
+    assertFalse(
+        with("apiUrl", "https://user:secret@gateway.example.org").toString().contains("secret"));
   }
 }

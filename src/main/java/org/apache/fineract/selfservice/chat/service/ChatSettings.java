@@ -61,7 +61,7 @@ public record ChatSettings(
   /** Never prints the keys. */
   @Override
   public String toString() {
-    return "ChatSettings[enabled=" + enabled + ", apiUrl=" + apiUrl + "]";
+    return "ChatSettings[enabled=" + enabled + "]";
   }
 
   /** What people write only travels over https; plain http is accepted on this machine. */
@@ -70,7 +70,9 @@ public record ChatSettings(
       final URI uri = URI.create(url);
       final boolean local = "localhost".equals(uri.getHost()) || "127.0.0.1".equals(uri.getHost());
       return uri.getHost() != null
+          && uri.getRawUserInfo() == null
           && uri.getQuery() == null
+          && uri.getFragment() == null
           && ("https".equalsIgnoreCase(uri.getScheme())
               || (local && "http".equalsIgnoreCase(uri.getScheme())));
     } catch (IllegalArgumentException e) {
