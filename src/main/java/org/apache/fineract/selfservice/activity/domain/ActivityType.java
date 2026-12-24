@@ -49,5 +49,10 @@ public enum ActivityType {
   /** A message to an area of the institution; the details carry its folio. */
   SUPPORT_REQUEST_SENT,
   /** A chat with the institution; the details carry its folio, never what was said. */
-  CHAT_STARTED
+  CHAT_STARTED,
+  /** The transaction profile changed; the details carry only the folio, never the values. */
+  TRANSACTION_PROFILE_UPDATED,
+  /** The new profile waits for a review. */
+  TRANSACTION_PROFILE_IN_REVIEW,
+  TRANSACTION_PROFILE_REJECTED
 }

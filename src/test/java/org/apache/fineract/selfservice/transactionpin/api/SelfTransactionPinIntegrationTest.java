@@ -177,8 +177,7 @@ class SelfTransactionPinIntegrationTest extends SelfServiceIntegrationTestBase {
 
     assertEquals(5, (int) pinStatus(user).path("attemptsRemaining"));
     assertError(verifyPin(user, challenge(user, transfer), PIN), 403, PIN_ERROR + "invalid");
-    assertEquals(
-        "AUTHORIZED", verifyPin(user, challenge(user, transfer), NEW_PIN).path("status"));
+    assertEquals("AUTHORIZED", verifyPin(user, challenge(user, transfer), NEW_PIN).path("status"));
   }
 
   @Test

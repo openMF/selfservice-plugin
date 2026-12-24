@@ -277,4 +277,35 @@ class StepUpPayloadHasherTest {
             REMITTANCE.replace("\"savingsAccountId\":5", "\"savingsAccountId\":6")));
     assertEquals("amount", StepUpAction.SEND_REMITTANCE.amountField());
   }
+
+  @Test
+  void transactionProfileUpdate_bindsEveryDeclaredValue() {
+    final String profile =
+        "{\"economicActivity\":\"EMPLOYEE\",\"sourceOfFunds\":\"SALARY\",\"monthlyIncome\":10000,"
+            + "\"accountPurpose\":\"PAYROLL\",\"monthlyDepositCount\":4,"
+            + "\"monthlyDepositAmount\":12000,\"monthlyWithdrawalCount\":10,"
+            + "\"monthlyWithdrawalAmount\":8000,\"cashOperations\":true,"
+            + "\"internationalTransfers\":false}";
+    final String base = hashOf(StepUpAction.UPDATE_TRANSACTION_PROFILE, profile);
+    assertEquals(
+        base,
+        hashOf(StepUpAction.UPDATE_TRANSACTION_PROFILE, profile.replace("10000,", "10000.00,")));
+    for (final String[] change :
+        new String[][] {
+          {"EMPLOYEE", "STUDENT"},
+          {"SALARY", "LOAN"},
+          {"10000,", "10001,"},
+          {"PAYROLL", "SAVINGS"},
+          {"Count\":4", "Count\":5"},
+          {"12000", "13000"},
+          {"Count\":10", "Count\":11"},
+          {"8000", "8001"},
+          {"true", "false"},
+          {"Transfers\":false", "Transfers\":true"}
+        }) {
+      assertNotEquals(
+          base,
+          hashOf(StepUpAction.UPDATE_TRANSACTION_PROFILE, profile.replace(change[0], change[1])));
+    }
+  }
 }

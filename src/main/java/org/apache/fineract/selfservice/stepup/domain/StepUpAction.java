@@ -90,7 +90,23 @@ public enum StepUpAction {
    * is paid from, the amount and everything that decides who receives it and how. {@code amount} is
    * its amount.
    */
-  SEND_REMITTANCE(remittanceFields());
+  SEND_REMITTANCE(remittanceFields()),
+  /**
+   * Updating the transaction profile: {@code PUT /v1/self/transaction-profile}. Bound to every
+   * declared value, so what the person confirmed is what is stored.
+   */
+  UPDATE_TRANSACTION_PROFILE(
+      List.of(
+          PayloadField.required("economicActivity", FieldKind.TEXT),
+          PayloadField.required("sourceOfFunds", FieldKind.TEXT),
+          PayloadField.required("monthlyIncome", FieldKind.AMOUNT),
+          PayloadField.required("accountPurpose", FieldKind.TEXT),
+          PayloadField.required("monthlyDepositCount", FieldKind.ID),
+          PayloadField.required("monthlyDepositAmount", FieldKind.AMOUNT),
+          PayloadField.required("monthlyWithdrawalCount", FieldKind.ID),
+          PayloadField.required("monthlyWithdrawalAmount", FieldKind.AMOUNT),
+          PayloadField.required("cashOperations", FieldKind.TEXT),
+          PayloadField.required("internationalTransfers", FieldKind.TEXT)));
 
   /** Every field of the beneficiary create request except the locale. */
   private static List<PayloadField> beneficiaryFields() {

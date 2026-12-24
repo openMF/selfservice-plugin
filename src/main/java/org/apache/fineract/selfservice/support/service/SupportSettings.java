@@ -97,7 +97,7 @@ public record SupportSettings(
   }
 
   /** Personal data only travels over https; plain http is accepted for a CRM on this machine. */
-  private static Optional<URI> usableUrl(final String raw) {
+  public static Optional<URI> usableUrl(final String raw) {
     try {
       final URI uri = URI.create(raw);
       final boolean local = "localhost".equals(uri.getHost()) || "127.0.0.1".equals(uri.getHost());

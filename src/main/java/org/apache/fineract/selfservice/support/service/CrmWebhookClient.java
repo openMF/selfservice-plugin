@@ -58,7 +58,7 @@ public class CrmWebhookClient {
         request.header(crm.apiKeyHeader(), (bearer ? "Bearer " : "") + crm.apiKey());
       } catch (IllegalArgumentException e) {
         // The original message repeats the value: it would end in the log and in the database.
-        throw new IOException("crmApiKeyHeader or crmApiKey has characters that are not allowed");
+        throw new IOException("The API key or its header has characters that are not allowed");
       }
     }
     if (!crm.secret().isEmpty()) {
@@ -67,7 +67,7 @@ public class CrmWebhookClient {
     final int status =
         http.send(request.build(), HttpResponse.BodyHandlers.discarding()).statusCode();
     if (status < 200 || status > 299) {
-      throw new IOException("The CRM answered HTTP " + status);
+      throw new IOException("The webhook answered HTTP " + status);
     }
   }
 }

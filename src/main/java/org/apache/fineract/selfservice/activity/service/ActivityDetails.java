@@ -60,7 +60,14 @@ public final class ActivityDetails {
       ALLOWED.put(type, List.of("action"));
     }
     ALLOWED.put(ActivityType.SUPPORT_REQUEST_SENT, List.of("folio", "topic"));
-    ALLOWED.put(ActivityType.CHAT_STARTED, List.of("folio"));
+    for (final ActivityType type :
+        List.of(
+            ActivityType.CHAT_STARTED,
+            ActivityType.TRANSACTION_PROFILE_UPDATED,
+            ActivityType.TRANSACTION_PROFILE_IN_REVIEW,
+            ActivityType.TRANSACTION_PROFILE_REJECTED)) {
+      ALLOWED.put(type, List.of("folio"));
+    }
   }
 
   private ActivityDetails() {}
@@ -95,7 +102,11 @@ public final class ActivityDetails {
         put(out, "folio", folio(source.get("folio")));
         put(out, "topic", actionCode(source.get("topic")));
       }
-      case CHAT_STARTED -> put(out, "folio", folio(source.get("folio")));
+      case CHAT_STARTED,
+          TRANSACTION_PROFILE_UPDATED,
+          TRANSACTION_PROFILE_IN_REVIEW,
+          TRANSACTION_PROFILE_REJECTED ->
+          put(out, "folio", folio(source.get("folio")));
       default -> {
         // no details for the other types
       }
