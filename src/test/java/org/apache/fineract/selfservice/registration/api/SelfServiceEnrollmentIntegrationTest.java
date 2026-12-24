@@ -32,6 +32,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Supplier;
 import org.apache.fineract.selfservice.testing.support.SelfServiceIntegrationTestBase;
 import org.apache.fineract.selfservice.testing.support.SelfServiceTestUtils;
 import org.junit.jupiter.api.DisplayName;
@@ -594,6 +595,86 @@ public class SelfServiceEnrollmentIntegrationTest extends SelfServiceIntegration
     confirmEnrollment(requestPasswordResetToken(username)).then().statusCode(200);
 
     assertEquals("t", userFlag("enabled", username));
+  }
+
+  /** Staff inactivate the user while the confirmation is running: the user stays inactive. */
+  @Test
+  @DisplayName("A confirmation waits for a staff inactivation in progress and is refused")
+  void testConfirmationWaitsForAStaffInactivationInProgress() throws Exception {
+    String id = numericId();
+    String username = "owner_" + id;
+    enrollClientWithUser(id);
+    String token = queryEnrollmentToken(username);
+
+    Response response =
+        whileUserIsChanged(
+            username, "inactivated_by_staff = true", () -> confirmEnrollment(token));
+
+    response
+        .then()
+        .statusCode(403)
+        .body(
+            "errors[0].userMessageGlobalisationCode",
+            equalTo("error.msg.self.service.user.inactivated"));
+    assertEquals("f", userFlag("enabled", username));
+    assertEquals("t", userFlag("inactivated_by_staff", username));
+  }
+
+  /** The user is activated while staff inactivate them: the user ends up inactive. */
+  @Test
+  @DisplayName("A staff inactivation waits for a confirmation in progress and disables the user")
+  void testStaffInactivationWaitsForAConfirmationInProgress() throws Exception {
+    String id = numericId();
+    String username = "owner_" + id;
+    enrollClientWithUser(id);
+
+    whileUserIsChanged(
+        username,
+        "enabled = true",
+        () -> {
+          staffCommand(username, "inactivate");
+          return null;
+        });
+
+    assertEquals("f", userFlag("enabled", username));
+    assertEquals("t", userFlag("inactivated_by_staff", username));
+  }
+
+  /**
+   * Changes the user in an open transaction, starts the request, and commits once the request waits
+   * for that transaction.
+   */
+  private <T> T whileUserIsChanged(String username, String change, Supplier<T> request)
+      throws Exception {
+    try (Connection connection =
+            DriverManager.getConnection(
+                postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
+        PreparedStatement update =
+            connection.prepareStatement(
+                "UPDATE m_appselfservice_user SET " + change + " WHERE username = ?")) {
+      connection.setAutoCommit(false);
+      String pid;
+      try (ResultSet resultSet =
+          connection.createStatement().executeQuery("SELECT pg_backend_pid()")) {
+        resultSet.next();
+        pid = resultSet.getString(1);
+      }
+      update.setString(1, username);
+      assertEquals(1, update.executeUpdate());
+
+      CompletableFuture<T> result = CompletableFuture.supplyAsync(request);
+      long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+      while (queryCount(
+              "SELECT count(*) FROM pg_stat_activity WHERE ?::int = ANY(pg_blocking_pids(pid))",
+              pid)
+          == 0) {
+        assertFalse(result.isDone(), "The request must wait for the open transaction");
+        assertTrue(System.nanoTime() < deadline, "The request never reached the user row");
+        Thread.sleep(50);
+      }
+      connection.commit();
+      return result.get(30, TimeUnit.SECONDS);
+    }
   }
 
   /** Reads a boolean column of the user as PostgreSQL prints it: "t" or "f". */

@@ -61,6 +61,7 @@ import org.apache.fineract.selfservice.registration.domain.SelfServiceRequestTyp
 import org.apache.fineract.selfservice.registration.exception.SelfServiceEnrollmentConflictException;
 import org.apache.fineract.selfservice.registration.exception.SelfServiceRegistrationNotFoundException;
 import org.apache.fineract.selfservice.registration.exception.SelfServiceUserInactivatedException;
+import org.apache.fineract.selfservice.registration.exception.SelfServiceUserNotFoundException;
 import org.apache.fineract.selfservice.security.service.SelfServiceDeviceFingerprintService;
 import org.apache.fineract.selfservice.security.util.DeviceFingerprintUtil;
 import org.apache.fineract.selfservice.security.util.DeviceFingerprintUtil.DeviceSignals;
@@ -762,15 +763,22 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
       throw new PlatformApiDataValidationException(dataValidationErrors);
     }
 
-    AppSelfServiceUser appUser =
+    AppSelfServiceUser userByUsername =
         this.appSelfServiceUserRepository.findAppSelfServiceUserByName(request.getUsername());
-    if (appUser == null) {
+    if (userByUsername == null) {
       throw new PlatformDataIntegrityException(
           "error.msg.user.notfound.username",
           "User with username " + request.getUsername() + " not found.",
           SelfServiceApiConstants.usernameParamName,
           request.getUsername());
     }
+
+    // Locked so staff can't inactivate the user between this check and the activation below.
+    AppSelfServiceUser appUser =
+        this.appSelfServiceUserRepository
+            .findByIdForUpdate(userByUsername.getId())
+            .filter(user -> !user.isDeleted())
+            .orElseThrow(() -> new SelfServiceUserNotFoundException(request.getUsername()));
 
     // Only staff can activate a user they inactivated. Checked before the token is consumed.
     if (appUser.isInactivatedByStaff()) {

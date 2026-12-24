@@ -15,6 +15,7 @@ import org.apache.fineract.portfolio.client.domain.ClientRepositoryWrapper;
 import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUser;
 import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUserClientMappingRepository;
 import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUserRepository;
+import org.apache.fineract.useradministration.exception.UserNotFoundException;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.transaction.annotation.Transactional;
@@ -35,7 +36,7 @@ public class SelfServiceUserAdminWritePlatformServiceImpl
   @Override
   @Transactional
   public CommandProcessingResult activate(Long userId) {
-    AppSelfServiceUser user = findUser(userId);
+    AppSelfServiceUser user = findUserForUpdate(userId);
     user.activateByStaff();
     userRepository.saveAndFlush(user);
     return CommandProcessingResult.withChanges(userId, Map.of("enabled", true));
@@ -44,7 +45,7 @@ public class SelfServiceUserAdminWritePlatformServiceImpl
   @Override
   @Transactional
   public CommandProcessingResult inactivate(Long userId) {
-    AppSelfServiceUser user = findUser(userId);
+    AppSelfServiceUser user = findUserForUpdate(userId);
     user.inactivateByStaff();
     userRepository.saveAndFlush(user);
     return CommandProcessingResult.withChanges(userId, Map.of("enabled", false));
@@ -105,6 +106,18 @@ public class SelfServiceUserAdminWritePlatformServiceImpl
 
   private AppSelfServiceUser findUser(Long userId) {
     return readPlatformService.retrieveSelfServiceUserDomainForAdmin(userId);
+  }
+
+  /**
+   * Locks the user before its state changes, so a confirmation running at the same time is either
+   * finished or has not read the user yet.
+   */
+  private AppSelfServiceUser findUserForUpdate(Long userId) {
+    findUser(userId);
+    return userRepository
+        .findByIdForUpdate(userId)
+        .filter(user -> !user.isDeleted())
+        .orElseThrow(() -> new UserNotFoundException(userId));
   }
 
   private String hierarchySearchString() {

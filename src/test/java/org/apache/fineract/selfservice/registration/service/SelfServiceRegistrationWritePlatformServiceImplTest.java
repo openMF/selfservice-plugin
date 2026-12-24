@@ -407,6 +407,8 @@ class SelfServiceRegistrationWritePlatformServiceImplTest {
                 "123456", type))
         .thenReturn(request);
     when(appSelfServiceUserRepository.findAppSelfServiceUserByName("maria")).thenReturn(user);
+    when(user.getId()).thenReturn(7L);
+    when(appSelfServiceUserRepository.findByIdForUpdate(7L)).thenReturn(Optional.of(user));
     String body = "{\"externalAuthenticationToken\":\"123456\"}";
 
     assertThrows(
