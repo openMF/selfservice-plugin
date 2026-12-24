@@ -26,6 +26,9 @@ public record TransactionPinEvent(
     LocalDateTime occurredAt,
     String ipAddress) {
 
+  /** {@code reason} of a {@link Type#CHANGE_REJECTED} because the current PIN was wrong. */
+  public static final String CURRENT_PIN_MISMATCH = "current.pin.mismatch";
+
   public enum Type {
     ENROLLED,
     ENROLLMENT_REJECTED,

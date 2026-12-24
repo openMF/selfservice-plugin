@@ -18,6 +18,7 @@ import org.apache.fineract.selfservice.activity.domain.ActivityType;
 import org.apache.fineract.selfservice.notification.SelfServiceNotificationEvent;
 import org.apache.fineract.selfservice.stepup.event.StepUpEvent;
 import org.apache.fineract.selfservice.stepup.event.TotpEvent;
+import org.apache.fineract.selfservice.transactionpin.event.TransactionPinEvent;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
@@ -118,6 +119,54 @@ public class ActivityEventListener {
     } catch (Exception e) {
       log.warn("Could not turn authenticator event {} into an activity: {}", event.type(), e);
     }
+  }
+
+  /**
+   * The transaction PIN: what the user or the staff did with it, wrong PINs and the lock. A correct
+   * PIN is left out on purpose: the operation it authorized is listed already.
+   */
+  @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
+  public void onTransactionPinEvent(final TransactionPinEvent event) {
+    try {
+      final Optional<Mapped> mapped = mapTransactionPin(event.type(), event.reason());
+      if (mapped.isEmpty() || event.userId() == null) {
+        return;
+      }
+      switch (event.type()) {
+        case RESET_REQUIRED_BY_STAFF, DISABLED_BY_STAFF, ENABLED_BY_STAFF ->
+            activityLogService.recordWithoutAddress(
+                mapped.get().type(), mapped.get().outcome(), event.userId(), null, Map.of());
+        default ->
+            activityLogService.record(
+                mapped.get().type(), mapped.get().outcome(), event.userId(), null, Map.of());
+      }
+    } catch (Exception e) {
+      log.warn("Could not turn transaction PIN event {} into an activity: {}", event.type(), e);
+    }
+  }
+
+  static Optional<Mapped> mapTransactionPin(
+      final TransactionPinEvent.Type type, final String reason) {
+    if (type == null) {
+      return Optional.empty();
+    }
+    return switch (type) {
+      case ENROLLED -> of(ActivityType.TRANSACTION_PIN_CREATED, ActivityOutcome.SUCCESS);
+      case CHANGED -> of(ActivityType.TRANSACTION_PIN_CHANGED, ActivityOutcome.SUCCESS);
+      case RECOVERED -> of(ActivityType.TRANSACTION_PIN_RECOVERED, ActivityOutcome.SUCCESS);
+      case VERIFICATION_FAILED -> of(ActivityType.TRANSACTION_PIN_FAILED, ActivityOutcome.FAILURE);
+      // a change is also refused for a weak or repeated new PIN, which is not a wrong PIN
+      case CHANGE_REJECTED ->
+          TransactionPinEvent.CURRENT_PIN_MISMATCH.equals(reason)
+              ? of(ActivityType.TRANSACTION_PIN_FAILED, ActivityOutcome.FAILURE)
+              : Optional.empty();
+      case LOCKED -> of(ActivityType.TRANSACTION_PIN_LOCKED, ActivityOutcome.FAILURE);
+      case RESET_REQUIRED_BY_STAFF ->
+          of(ActivityType.TRANSACTION_PIN_RESET_REQUIRED, ActivityOutcome.SUCCESS);
+      case DISABLED_BY_STAFF -> of(ActivityType.TRANSACTION_PIN_DISABLED, ActivityOutcome.SUCCESS);
+      case ENABLED_BY_STAFF -> of(ActivityType.TRANSACTION_PIN_ENABLED, ActivityOutcome.SUCCESS);
+      default -> Optional.empty();
+    };
   }
 
   static Optional<Mapped> mapTotp(final TotpEvent.Type type) {

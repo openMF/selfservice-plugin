@@ -252,6 +252,67 @@ class SelfTransactionPinIntegrationTest extends SelfServiceIntegrationTestBase {
   }
 
   @Test
+  @DisplayName("the activity history shows wrong PINs and the change, never a correct PIN")
+  void activity_listsWrongPinsAndTheChange() {
+    Session user = enrolledUser();
+    Map<String, Object> transfer = transfer(user, "10.00");
+    authorize(user, transfer);
+    verifyPin(user, challenge(user, transfer), WRONG_PIN);
+    assertEquals(403, change(user, WRONG_PIN).statusCode());
+    assertEquals(200, change(user, PIN).statusCode());
+
+    assertEquals(
+        List.of(
+            "TRANSACTION_PIN_CHANGED SUCCESS",
+            "TRANSACTION_PIN_FAILED FAILURE",
+            "TRANSACTION_PIN_FAILED FAILURE",
+            "TRANSACTION_PIN_CREATED SUCCESS"),
+        pinActivity(user));
+    assertEquals(
+        "0",
+        querySingleValueInPostgres(
+            "SELECT COUNT(*) FROM m_selfservice_activity WHERE activity_type LIKE"
+                + " 'TRANSACTION_PIN_%' AND details IS NOT NULL"));
+  }
+
+  @Test
+  @DisplayName("the activity history shows the lock, what the staff did and the recovery")
+  void activity_listsTheLockTheStaffCommandsAndTheRecovery() {
+    Session user = enrolledUser();
+    String challenge = challenge(user, transfer(user, "10.00"));
+    for (int i = 0; i < 6; i++) {
+      verifyPin(user, challenge, WRONG_PIN);
+    }
+    staff(user, "requireReset");
+    staff(user, "disable");
+    staff(user, "enable");
+    staff(user, "enable");
+    String recovery = stepUpToken(user, "RESET_TRANSACTION_PIN", Map.of());
+    assertEquals(200, recover(user, recovery).statusCode());
+
+    assertEquals(
+        List.of(
+            "TRANSACTION_PIN_RECOVERED SUCCESS",
+            "TRANSACTION_PIN_ENABLED SUCCESS",
+            "TRANSACTION_PIN_DISABLED SUCCESS",
+            "TRANSACTION_PIN_RESET_REQUIRED SUCCESS",
+            "TRANSACTION_PIN_LOCKED FAILURE",
+            "TRANSACTION_PIN_FAILED FAILURE",
+            "TRANSACTION_PIN_FAILED FAILURE",
+            "TRANSACTION_PIN_FAILED FAILURE",
+            "TRANSACTION_PIN_FAILED FAILURE",
+            "TRANSACTION_PIN_CREATED SUCCESS"),
+        pinActivity(user));
+    assertEquals(
+        "3",
+        querySingleValueInPostgres(
+            "SELECT COUNT(*) FROM m_selfservice_activity WHERE activity_type LIKE"
+                + " 'TRANSACTION_PIN_%' AND ip_masked IS NULL AND appuser_id = "
+                + user.userId()),
+        "the address of the staff is not kept");
+  }
+
+  @Test
   @DisplayName("only staff can use the staff endpoint, with a known command and an enrolled user")
   void staffCommands_areRefusedOtherwise() {
     Session user = enrolledUser();
@@ -327,6 +388,17 @@ class SelfTransactionPinIntegrationTest extends SelfServiceIntegrationTestBase {
 
   private static Response pinStatus(Session user) {
     return given(sessionSpec(user)).get(PIN_API + "/status");
+  }
+
+  /** Type and outcome of the PIN entries in the user's activity history, newest first. */
+  private static List<String> pinActivity(Session user) {
+    Response feed = given(sessionSpec(user)).get(CP + "/self/activity?limit=100");
+    assertEquals(200, feed.statusCode(), feed.asString());
+    List<Map<String, Object>> items = feed.path("pageItems");
+    return items.stream()
+        .map(item -> item.get("type") + " " + item.get("outcome"))
+        .filter(entry -> entry.startsWith("TRANSACTION_PIN_"))
+        .toList();
   }
 
   private static Response staff(Session user, String command) {

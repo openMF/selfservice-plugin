@@ -27,6 +27,7 @@ import org.apache.fineract.selfservice.stepup.domain.StepUpAction;
 import org.apache.fineract.selfservice.stepup.domain.StepUpChannel;
 import org.apache.fineract.selfservice.stepup.event.StepUpEvent;
 import org.apache.fineract.selfservice.stepup.event.TotpEvent;
+import org.apache.fineract.selfservice.transactionpin.event.TransactionPinEvent;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -346,6 +347,85 @@ class ActivityEventListenerTest {
 
     assertDoesNotThrow(() -> listener.onTotpEvent(totp(TotpEvent.Type.REMOVED, 7L)));
     assertDoesNotThrow(() -> listener.onTotpEvent(totp(TotpEvent.Type.RESET_BY_STAFF, 7L)));
+  }
+
+  // ---- transaction PIN ------------------------------------------------------------------------
+
+  private static TransactionPinEvent pin(
+      final TransactionPinEvent.Type type, final Long userId, final String reason) {
+    return new TransactionPinEvent(
+        type, userId, 11L, reason, LocalDateTime.of(2026, 12, 24, 12, 0), "10.0.0.1");
+  }
+
+  @Test
+  void pin_onlyTheEventsOfTheHistoryAreMapped_everythingElseIsLeftOut() {
+    final Map<TransactionPinEvent.Type, ActivityType> expected =
+        new EnumMap<>(TransactionPinEvent.Type.class);
+    expected.put(TransactionPinEvent.Type.ENROLLED, ActivityType.TRANSACTION_PIN_CREATED);
+    expected.put(TransactionPinEvent.Type.CHANGED, ActivityType.TRANSACTION_PIN_CHANGED);
+    expected.put(TransactionPinEvent.Type.RECOVERED, ActivityType.TRANSACTION_PIN_RECOVERED);
+    expected.put(TransactionPinEvent.Type.VERIFICATION_FAILED, ActivityType.TRANSACTION_PIN_FAILED);
+    expected.put(TransactionPinEvent.Type.LOCKED, ActivityType.TRANSACTION_PIN_LOCKED);
+    expected.put(
+        TransactionPinEvent.Type.RESET_REQUIRED_BY_STAFF,
+        ActivityType.TRANSACTION_PIN_RESET_REQUIRED);
+    expected.put(TransactionPinEvent.Type.DISABLED_BY_STAFF, ActivityType.TRANSACTION_PIN_DISABLED);
+    expected.put(TransactionPinEvent.Type.ENABLED_BY_STAFF, ActivityType.TRANSACTION_PIN_ENABLED);
+
+    for (final TransactionPinEvent.Type type : TransactionPinEvent.Type.values()) {
+      assertEquals(
+          expected.get(type),
+          ActivityEventListener.mapTransactionPin(type, null)
+              .map(ActivityEventListener.Mapped::type)
+              .orElse(null),
+          type.name());
+    }
+  }
+
+  @Test
+  void pin_aRefusedChangeIsListedOnlyWhenTheCurrentPinWasWrong() {
+    listener.onTransactionPinEvent(
+        pin(TransactionPinEvent.Type.CHANGE_REJECTED, 7L, "same.as.current"));
+    verify(activityLogService, never()).record(any(), any(), any(), any(), any());
+
+    listener.onTransactionPinEvent(
+        pin(
+            TransactionPinEvent.Type.CHANGE_REJECTED,
+            7L,
+            TransactionPinEvent.CURRENT_PIN_MISMATCH));
+    verify(activityLogService)
+        .record(
+            eq(ActivityType.TRANSACTION_PIN_FAILED),
+            eq(ActivityOutcome.FAILURE),
+            eq(7L),
+            isNull(),
+            eq(Map.of()));
+  }
+
+  @Test
+  void pin_whatTheStaffDid_isRecordedWithoutAnAddress() {
+    listener.onTransactionPinEvent(pin(TransactionPinEvent.Type.DISABLED_BY_STAFF, 7L, "staff.1"));
+
+    verify(activityLogService)
+        .recordWithoutAddress(
+            eq(ActivityType.TRANSACTION_PIN_DISABLED),
+            eq(ActivityOutcome.SUCCESS),
+            eq(7L),
+            isNull(),
+            eq(Map.of()));
+    verify(activityLogService, never()).record(any(), any(), any(), any(), any());
+  }
+
+  @Test
+  void pin_anEventWithoutAUser_isIgnored_andAFailureNeverReachesThePublisher() {
+    listener.onTransactionPinEvent(pin(TransactionPinEvent.Type.CHANGED, null, null));
+    verify(activityLogService, never()).record(any(), any(), any(), any(), any());
+
+    doThrow(new IllegalStateException("boom"))
+        .when(activityLogService)
+        .record(any(), any(), any(), any(), any());
+    assertDoesNotThrow(
+        () -> listener.onTransactionPinEvent(pin(TransactionPinEvent.Type.CHANGED, 7L, null)));
   }
 
   @Test

@@ -482,7 +482,7 @@ public class TransactionPinService {
           locked ? TransactionPinEvent.Type.LOCKED : TransactionPinEvent.Type.CHANGE_REJECTED,
           userId,
           null,
-          "current.pin.mismatch",
+          TransactionPinEvent.CURRENT_PIN_MISMATCH,
           now,
           ipAddress);
       if (locked) {
