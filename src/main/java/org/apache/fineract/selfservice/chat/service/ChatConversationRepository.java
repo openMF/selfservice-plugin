@@ -58,6 +58,21 @@ public class ChatConversationRepository {
         Timestamp.valueOf(utc));
   }
 
+  /**
+   * Removes the chats of the user that were stored before {@code utc} and never opened, because the
+   * node stopped in between.
+   */
+  public void deleteUnopened(final Long userId, final LocalDateTime utc) {
+    jdbcTemplate.update(
+        "DELETE FROM m_selfservice_support_request"
+            + " WHERE appuser_id = ? AND topic = 'CHAT' AND created_at_utc < ?"
+            + " AND NOT EXISTS (SELECT 1 FROM m_selfservice_chat_conversation c"
+            + " WHERE c.support_request_id = m_selfservice_support_request.id)",
+        userId,
+        Timestamp.valueOf(utc));
+  }
+
+  /** Chats started after {@code utc}, with those that are being opened right now. */
   public int countSince(final Long userId, final LocalDateTime utc) {
     final Integer count =
         jdbcTemplate.queryForObject(
