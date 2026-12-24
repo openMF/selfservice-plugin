@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Copyright since 2026 Mifos Initiative
+    This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+    If a copy of the MPL was not distributed with this file, You can obtain one at
+    http://mozilla.org/MPL/2.0/.
+-->
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.24.xsd">
+
+    <!--
+        Chats (POST /v1/self/chat/conversations). The folio, the owner and the CRM event of a chat are
+        those of a row of m_selfservice_support_request with topic CHAT; here is only where it lives in
+        Chatwoot. The messages are never stored in this database.
+        source_id opens the conversation: treat it as a credential.
+    -->
+    <changeSet id="ss-0108-1" author="fineract">
+        <preConditions onFail="MARK_RAN">
+            <not>
+                <tableExists tableName="m_selfservice_chat_conversation"/>
+            </not>
+        </preConditions>
+        <comment>Conversation of Chatwoot of each chat.</comment>
+        <createTable tableName="m_selfservice_chat_conversation">
+            <column name="id" type="BIGINT" autoIncrement="true">
+                <constraints primaryKey="true" nullable="false"/>
+            </column>
+            <column name="support_request_id" type="BIGINT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="inbox_identifier" type="VARCHAR(100)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="source_id" type="VARCHAR(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="conversation_id" type="BIGINT">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+        <addUniqueConstraint tableName="m_selfservice_chat_conversation" columnNames="support_request_id" constraintName="uq_ss_chat_request"/>
+        <addForeignKeyConstraint baseTableName="m_selfservice_chat_conversation" baseColumnNames="support_request_id" constraintName="fk_ss_chat_request" referencedTableName="m_selfservice_support_request" referencedColumnNames="id"/>
+    </changeSet>
+
+    <!--
+        Per-tenant configuration (ChatSettings). Seeded OFF, and off until inboxIdentifier is set.
+
+          enabled           true|false                                          (false)
+          apiUrl            https address of Chatwoot, or of the gateway in front of it
+          inboxIdentifier   identifier of the API inbox of Chatwoot
+          hmacToken         HMAC token of that inbox, to prove who the contact is
+          apiKey            subscription key of the gateway, empty = none. It reaches the phone:
+                            never an access token of Chatwoot
+          apiKeyHeader      header of apiKey                                    (X-Gravitee-Api-Key)
+          resumeHours       how long a recent chat is offered again, 1..720     (24)
+          maxPerHour        chats per user and hour, 1..100                     (10)
+
+        The CRM is the one of SELF_SERVICE_SUPPORT.
+    -->
+    <changeSet id="ss-0108-2" author="fineract">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM c_external_service WHERE name = 'SELF_SERVICE_CHAT'
+            </sqlCheck>
+        </preConditions>
+        <insert tableName="c_external_service">
+            <column name="name" value="SELF_SERVICE_CHAT"/>
+        </insert>
+    </changeSet>
+
+    <changeSet id="ss-0108-3" author="fineract">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM c_external_service_properties esp
+                WHERE esp.external_service_id = (SELECT id FROM c_external_service WHERE name = 'SELF_SERVICE_CHAT')
+            </sqlCheck>
+        </preConditions>
+        <insert tableName="c_external_service_properties">
+            <column name="external_service_id" valueComputed="(SELECT id FROM c_external_service WHERE name='SELF_SERVICE_CHAT')"/>
+            <column name="name" value="enabled"/>
+            <column name="value" value="false"/>
+        </insert>
+        <insert tableName="c_external_service_properties">
+            <column name="external_service_id" valueComputed="(SELECT id FROM c_external_service WHERE name='SELF_SERVICE_CHAT')"/>
+            <column name="name" value="apiUrl"/>
+            <column name="value" value="https://apis.mifos.community/1.0/chat"/>
+        </insert>
+        <insert tableName="c_external_service_properties">
+            <column name="external_service_id" valueComputed="(SELECT id FROM c_external_service WHERE name='SELF_SERVICE_CHAT')"/>
+            <column name="name" value="inboxIdentifier"/>
+            <column name="value" value=""/>
+        </insert>
+        <insert tableName="c_external_service_properties">
+            <column name="external_service_id" valueComputed="(SELECT id FROM c_external_service WHERE name='SELF_SERVICE_CHAT')"/>
+            <column name="name" value="hmacToken"/>
+            <column name="value" value=""/>
+        </insert>
+        <insert tableName="c_external_service_properties">
+            <column name="external_service_id" valueComputed="(SELECT id FROM c_external_service WHERE name='SELF_SERVICE_CHAT')"/>
+            <column name="name" value="apiKey"/>
+            <column name="value" value=""/>
+        </insert>
+        <insert tableName="c_external_service_properties">
+            <column name="external_service_id" valueComputed="(SELECT id FROM c_external_service WHERE name='SELF_SERVICE_CHAT')"/>
+            <column name="name" value="apiKeyHeader"/>
+            <column name="value" value="X-Gravitee-Api-Key"/>
+        </insert>
+        <insert tableName="c_external_service_properties">
+            <column name="external_service_id" valueComputed="(SELECT id FROM c_external_service WHERE name='SELF_SERVICE_CHAT')"/>
+            <column name="name" value="resumeHours"/>
+            <column name="value" value="24"/>
+        </insert>
+        <insert tableName="c_external_service_properties">
+            <column name="external_service_id" valueComputed="(SELECT id FROM c_external_service WHERE name='SELF_SERVICE_CHAT')"/>
+            <column name="name" value="maxPerHour"/>
+            <column name="value" value="10"/>
+        </insert>
+    </changeSet>
+</databaseChangeLog>

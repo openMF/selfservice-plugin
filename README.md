@@ -249,6 +249,8 @@ All endpoints live under `/v1/self/`. Here's a summary of the available resource
 | `/v1/self/stepup` | Step-up (OTP) authentication for sensitive operations | `GET`, `POST` |
 | `/v1/self/activity` | Activity history of the logged-in user (logins, transfers, beneficiary / profile / password changes, step-up) | `GET` |
 | `/v1/self/faq` | Help section: frequently asked questions per channel (`MOBILE`, `WEB`) from `m_template`, and anonymous usage events | `GET`, `POST` |
+| `/v1/self/support` | Contact requests to the areas of the institution (UNE, ARCO, customer service): e-mail, CRM webhook and folio | `GET`, `POST` |
+| `/v1/self/chat` | Chat with an AI assistant and handover to a person, kept in Chatwoot | `GET`, `POST` |
 | `/v1/self/beneficiaries/tpt` | Third-Party Transfer Beneficiaries | `GET`, `POST`, `PUT`, `DELETE` |
 | `/v1/self/loanproducts` | Loan Products Catalog | `GET` |
 | `/v1/self/savingsproducts` | Savings Products Catalog | `GET` |
@@ -472,6 +474,16 @@ GET  /v1/selfservice/faq/stats?channel=MOBILE&days=30&limit=10      (permission 
 - `key` must be a published question; `query` is required for `SEARCH`. Unknown questions, empty phrases and more than 60 events per user in 10 minutes are silently not counted (the answer is still `204`).
 - The statistics list the most opened questions (with their «Was this helpful?» answers), the most searched phrases and the searches that found nothing: the candidates for new questions. Events older than 400 days are deleted.
 
+## Contact requests
+
+`POST /v1/self/support/requests` sends a message to an area of the institution (`UNE`, `ARCO` or `CUSTOMER_SERVICE`) by e-mail, through the SMTP server of the tenant, and returns a folio. The request is stored first and retried until it goes out. It appears in the activity history as `SUPPORT_REQUEST_SENT`, `CHAT_STARTED`, and an event identified by the e-mail of the person can be posted to a CRM webhook, such as a Twenty workflow.
+
+It is **off** until the tenant reviews the mailboxes and sets `enabled` to `true` in the external service `SELF_SERVICE_SUPPORT` (Liquibase `107`). Endpoints, properties, the event and its signature: [Contact requests](docs/src/content/docs/user-guide/configuration/support-requests.mdx).
+
+## Chat
+
+`POST /v1/self/chat/conversations` opens a conversation in Chatwoot for the user and returns its folio and address; the messages go straight from the app to Chatwoot. The start appears in the activity history as `CHAT_STARTED` and is sent to the CRM of the contact requests. It is **off** until the external service `SELF_SERVICE_CHAT` is configured (Liquibase `108`): [Chat](docs/src/content/docs/user-guide/configuration/chat.mdx).
+
 ## Activity history
 
 A client can see the logins and sensitive actions of their own account and spot unauthorised use (US-E12-05).
@@ -482,7 +494,7 @@ GET /v1/self/activity?limit=20&offset=0&type=LOGIN,TRANSFER_CONFIRMED
 
 - Newest first, only the **logged-in user's own** events. There is no user id parameter.
 - `limit` defaults to 20 and is capped by the tenant setting `maxPageSize`. `type` is an optional list. The answer is `{ "totalFilteredRecords": n, "pageItems": [ { "id", "type", "outcome", "occurredAt", "ipAddress", "details" } ] }`.
-- `type`: `LOGIN`, `LOGIN_FAILED`, `LOGIN_NEW_DEVICE`, `LOGOUT`, `PASSWORD_CHANGED`, `PASSWORD_RESET`, `TRANSFER_CONFIRMED`, `BENEFICIARY_ADDED`, `BENEFICIARY_UPDATED`, `BENEFICIARY_DELETED`, `PROFILE_IMAGE_CHANGED`, `PROFILE_IMAGE_REMOVED`, `SINPE_SUBSCRIPTION_CHANGED`, `STEP_UP_REQUESTED`, `STEP_UP_VERIFIED`, `STEP_UP_LOCKED`, `AUTHENTICATOR_ENROLLED`, `AUTHENTICATOR_REMOVED`, `AUTHENTICATOR_RESET`, `AUTHENTICATOR_LOCKED`, `RECOVERY_CODES_REGENERATED`, `RECOVERY_CODE_USED`. The client translates the code; no text is stored.
+- `type`: `LOGIN`, `LOGIN_FAILED`, `LOGIN_NEW_DEVICE`, `LOGOUT`, `PASSWORD_CHANGED`, `PASSWORD_RESET`, `TRANSFER_CONFIRMED`, `BENEFICIARY_ADDED`, `BENEFICIARY_UPDATED`, `BENEFICIARY_DELETED`, `PROFILE_IMAGE_CHANGED`, `PROFILE_IMAGE_REMOVED`, `SINPE_SUBSCRIPTION_CHANGED`, `STEP_UP_REQUESTED`, `STEP_UP_VERIFIED`, `STEP_UP_LOCKED`, `AUTHENTICATOR_ENROLLED`, `AUTHENTICATOR_REMOVED`, `AUTHENTICATOR_RESET`, `AUTHENTICATOR_LOCKED`, `RECOVERY_CODES_REGENERATED`, `RECOVERY_CODE_USED`, `SUPPORT_REQUEST_SENT`. The client translates the code; no text is stored.
 - **Where the address comes from:** the address of the connection (`getRemoteAddr()`). The plugin never reads `X-Forwarded-For` itself, because any client can write anything in that header and the history exists to show where an action really came from. Behind a reverse proxy, configure the trusted proxies of the server (for example `server.forward-headers-strategy=native` and `server.tomcat.remoteip.internal-proxies=<your proxies>`); then `getRemoteAddr()` is the real client. Without a trusted proxy the address of the proxy is shown. The same rule applies to the address kept with step-up challenges.
 - **Privacy:** the IP address is stored and returned **masked** (`203.0.x.x`, IPv6 `2001:db8:x:x:x:x:x:x`); the full address is never kept. `details` is built from a whitelist per type (for a transfer: amount, currency when known, destination name, last 4 digits of the destination account). A password, OTP, token, e-mail, phone number or full account number never reaches the history.
 - A wrong-password login is recorded at most **once per minute per user**, so a guessing attack cannot flood the feed. Wrong step-up codes are not listed one by one; the request, the successful verification and a lock-out are.

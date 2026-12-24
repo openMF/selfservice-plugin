@@ -20,7 +20,7 @@
         Disabled users without any recorded sign-in stay unmarked and can still confirm.
     -->
 
-    <changeSet id="ss-0107-1" author="fineract">
+    <changeSet id="ss-0109-1" author="fineract">
         <preConditions onFail="MARK_RAN">
             <not>
                 <columnExists tableName="m_appselfservice_user" columnName="inactivated_by_staff"/>
@@ -33,7 +33,7 @@
         </addColumn>
     </changeSet>
 
-    <changeSet id="ss-0107-2" author="fineract">
+    <changeSet id="ss-0109-2" author="fineract">
         <preConditions onFail="MARK_RAN">
             <tableExists tableName="m_selfservice_activity"/>
         </preConditions>
@@ -44,7 +44,7 @@
         </update>
     </changeSet>
 
-    <changeSet id="ss-0107-3" author="fineract">
+    <changeSet id="ss-0109-3" author="fineract">
         <preConditions onFail="MARK_RAN">
             <tableExists tableName="self_service_auth_token"/>
         </preConditions>
@@ -55,7 +55,7 @@
         </update>
     </changeSet>
 
-    <changeSet id="ss-0107-4" author="fineract">
+    <changeSet id="ss-0109-4" author="fineract">
         <preConditions onFail="MARK_RAN">
             <tableExists tableName="m_selfservice_device_fingerprint"/>
         </preConditions>

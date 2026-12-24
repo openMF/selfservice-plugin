@@ -33,5 +33,9 @@ public enum ActivityType {
   AUTHENTICATOR_RESET,
   AUTHENTICATOR_LOCKED,
   RECOVERY_CODES_REGENERATED,
-  RECOVERY_CODE_USED
+  RECOVERY_CODE_USED,
+  /** A message to an area of the institution; the details carry its folio. */
+  SUPPORT_REQUEST_SENT,
+  /** A chat with the institution; the details carry its folio, never what was said. */
+  CHAT_STARTED
 }

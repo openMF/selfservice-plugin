@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
 import org.apache.fineract.selfservice.activity.domain.ActivityType;
+import org.apache.fineract.selfservice.support.domain.SupportFolio;
 
 /**
  * Builds the {@code details} JSON of an activity from a <b>whitelist per activity type</b>. The raw
@@ -58,6 +59,8 @@ public final class ActivityDetails {
             ActivityType.STEP_UP_LOCKED)) {
       ALLOWED.put(type, List.of("action"));
     }
+    ALLOWED.put(ActivityType.SUPPORT_REQUEST_SENT, List.of("folio", "topic"));
+    ALLOWED.put(ActivityType.CHAT_STARTED, List.of("folio"));
   }
 
   private ActivityDetails() {}
@@ -88,6 +91,11 @@ public final class ActivityDetails {
       case SINPE_SUBSCRIPTION_CHANGED -> put(out, "action", action(source.get("action")));
       case STEP_UP_REQUESTED, STEP_UP_VERIFIED, STEP_UP_LOCKED ->
           put(out, "action", actionCode(source.get("action")));
+      case SUPPORT_REQUEST_SENT -> {
+        put(out, "folio", folio(source.get("folio")));
+        put(out, "topic", actionCode(source.get("topic")));
+      }
+      case CHAT_STARTED -> put(out, "folio", folio(source.get("folio")));
       default -> {
         // no details for the other types
       }
@@ -131,10 +139,15 @@ public final class ActivityDetails {
     return ACTION.matcher(value).matches() ? value : null;
   }
 
-  /** The protected action a step-up was for, for example {@code TPT_TRANSFER}. */
+  /** A code such as the protected action a step-up was for ({@code TPT_TRANSFER}). */
   private static String actionCode(final Object raw) {
     final String value = raw == null ? "" : raw.toString().trim();
     return ACTION_CODE.matcher(value).matches() ? value : null;
+  }
+
+  private static String folio(final Object raw) {
+    final String value = raw == null ? "" : raw.toString().trim();
+    return SupportFolio.isValid(value) ? value : null;
   }
 
   /** Only the last four digits of an account number or phone number, never the whole value. */

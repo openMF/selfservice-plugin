@@ -18,11 +18,11 @@ import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
 
-/** Runs changelog 107 (users inactivated by staff) on PostgreSQL and MariaDB. */
+/** Runs changelog 109 (users inactivated by staff) on PostgreSQL and MariaDB. */
 class UserInactivatedByStaffMigrationIntegrationTest {
 
   private static final String ROOT = "classpath:/db/changelog/tenant/module/selfservice/parts/";
-  private static final String CHANGELOG = "107-user-inactivated-by-staff.xml";
+  private static final String CHANGELOG = "109-user-inactivated-by-staff.xml";
 
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
