@@ -9,6 +9,7 @@ package org.apache.fineract.selfservice.registration.service;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import lombok.RequiredArgsConstructor;
@@ -59,6 +60,9 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class SelfServiceForgotPasswordWritePlatformServiceImpl
     implements SelfServiceForgotPasswordWritePlatformService {
+
+  /** Wrong codes after which the user has to request a new one. */
+  static final int MAX_CODE_ATTEMPTS = 5;
 
   private final SelfServiceForgotPasswordDataValidator dataValidator;
   private final AppSelfServiceUserRepository appSelfServiceUserRepository;
@@ -188,8 +192,9 @@ public class SelfServiceForgotPasswordWritePlatformServiceImpl
   // Renew password
   // -------------------------------------------------------------------------
 
+  /** A refused code still commits, so that the wrong attempt is counted. */
   @Override
-  @Transactional
+  @Transactional(noRollbackFor = SelfServicePasswordResetTokenException.class)
   public CommandProcessingResult renewPassword(final String apiRequestBodyAsJson) {
 
     // Fineract-style validation → PlatformApiDataValidationException on failure
@@ -199,9 +204,12 @@ public class SelfServiceForgotPasswordWritePlatformServiceImpl
         passwordValidationPolicyRepository.findActivePasswordValidationPolicy();
     dataValidator.validatePasswordAgainstPolicy(data.password(), policy);
 
+    // Older clients do not send the username: the code alone identifies the request.
     final SelfServiceRegistration request =
-        selfServiceRegistrationRepository.getRequestByExternalAuthorizationToken(
-            data.externalAuthenticationToken(), SelfServiceRequestType.PASSWORD_RESET);
+        StringUtils.isBlank(data.username())
+            ? selfServiceRegistrationRepository.getRequestByExternalAuthorizationToken(
+                data.externalAuthenticationToken(), SelfServiceRequestType.PASSWORD_RESET)
+            : findRequestOfUser(data.username(), data.externalAuthenticationToken());
 
     if (request == null) {
       throw SelfServicePasswordResetTokenException.invalid();
@@ -209,7 +217,8 @@ public class SelfServiceForgotPasswordWritePlatformServiceImpl
     if (request.isConsumed()) {
       throw SelfServicePasswordResetTokenException.consumed();
     }
-    if (request.isExpired(transactionDateUtil.getCurrentTenantLocalDateTime())) {
+    if (request.isExpired(transactionDateUtil.getCurrentTenantLocalDateTime())
+        || request.getFailedAttempts() >= MAX_CODE_ATTEMPTS) {
       throw SelfServicePasswordResetTokenException.expired();
     }
 
@@ -278,6 +287,35 @@ public class SelfServiceForgotPasswordWritePlatformServiceImpl
   // -------------------------------------------------------------------------
   // helpers
   // -------------------------------------------------------------------------
+
+  /**
+   * The request of {@code username} with this code. A wrong code is counted on every code the user
+   * can still use; once none is left the answer is "expired", which tells the user to request a new
+   * one.
+   */
+  private SelfServiceRegistration findRequestOfUser(final String username, final String code) {
+    final List<SelfServiceRegistration> requests =
+        selfServiceRegistrationRepository.findByUsernameForUpdate(
+            username, SelfServiceRequestType.PASSWORD_RESET);
+    for (final SelfServiceRegistration request : requests) {
+      if (code.equals(request.getExternalAuthorizationToken())) {
+        return request;
+      }
+    }
+
+    final LocalDateTime now = transactionDateUtil.getCurrentTenantLocalDateTime();
+    final List<SelfServiceRegistration> open =
+        requests.stream()
+            .filter(request -> !request.isConsumed() && !request.isExpired(now))
+            .toList();
+    open.forEach(SelfServiceRegistration::registerFailedAttempt);
+    selfServiceRegistrationRepository.saveAllAndFlush(open);
+    if (!open.isEmpty()
+        && open.stream().allMatch(request -> request.getFailedAttempts() >= MAX_CODE_ATTEMPTS)) {
+      throw SelfServicePasswordResetTokenException.expired();
+    }
+    return null;
+  }
 
   private void releasePasswordResetRequestedCooldown(final AppSelfServiceUser user) {
     try {

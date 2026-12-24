@@ -114,7 +114,7 @@ public class SelfServiceForgotPasswordDataValidator {
    * Validates the renew-password payload.
    *
    * @param json raw request body
-   * @return extracted values (password, repeatPassword, externalAuthenticationToken)
+   * @return extracted values (password, repeatPassword, externalAuthenticationToken, username)
    */
   public RenewPasswordData validateForRenew(final String json) {
     if (StringUtils.isBlank(json)) {
@@ -141,6 +141,9 @@ public class SelfServiceForgotPasswordDataValidator {
     final String externalToken =
         this.fromApiJsonHelper.extractStringNamed(
             SelfServiceApiConstants.externalAuthenticationTokenParamName, element);
+    final String username =
+        this.fromApiJsonHelper.extractStringNamed(
+            SelfServiceApiConstants.usernameParamName, element);
 
     baseDataValidator
         .reset()
@@ -172,7 +175,7 @@ public class SelfServiceForgotPasswordDataValidator {
     }
 
     throwExceptionIfValidationWarningsExist(dataValidationErrors);
-    return new RenewPasswordData(password, repeatPassword, externalToken);
+    return new RenewPasswordData(password, repeatPassword, externalToken, username);
   }
 
   /**
@@ -217,7 +220,13 @@ public class SelfServiceForgotPasswordDataValidator {
     }
   }
 
-  /** Immutable holder for validated renew-password fields. */
+  /**
+   * Immutable holder for validated renew-password fields. {@code username} is {@code null} or blank
+   * when the client does not send it.
+   */
   public record RenewPasswordData(
-      String password, String repeatPassword, String externalAuthenticationToken) {}
+      String password,
+      String repeatPassword,
+      String externalAuthenticationToken,
+      String username) {}
 }

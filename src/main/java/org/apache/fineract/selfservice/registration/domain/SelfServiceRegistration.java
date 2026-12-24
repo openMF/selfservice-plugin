@@ -92,6 +92,10 @@ public class SelfServiceRegistration extends AbstractPersistableCustom<Long> {
   @Column(name = "notification_dispatch_error", length = 500, nullable = true)
   private String notificationDispatchError;
 
+  /** Wrong codes entered while this one was valid. */
+  @Column(name = "failed_attempts", nullable = false)
+  private int failedAttempts;
+
   public SelfServiceRegistration() {}
 
   public SelfServiceRegistration(
@@ -415,6 +419,14 @@ public class SelfServiceRegistration extends AbstractPersistableCustom<Long> {
 
   public void markConsumed() {
     this.consumed = true;
+  }
+
+  public int getFailedAttempts() {
+    return this.failedAttempts;
+  }
+
+  public void registerFailedAttempt() {
+    this.failedAttempts++;
   }
 
   /**

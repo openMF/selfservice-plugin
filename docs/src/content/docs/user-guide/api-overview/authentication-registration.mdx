@@ -38,9 +38,28 @@ Login uses HTTP Basic Auth and returns a session token (`base64EncodedAuthentica
 
 ## Password Recovery
 
-1. Customer requests a password reset via `POST /v1/self/password`.
+1. Customer requests a password reset with `POST /v1/self/password/request`.
 2. A reset token is sent via email or SMS.
-3. Customer resets the password using the token.
+3. Customer sets the new password with `POST /v1/self/password/renew` and the token.
+
+```json
+{
+  "username": "jdoe",
+  "externalAuthenticationToken": "123456",
+  "password": "...",
+  "repeatPassword": "..."
+}
+```
+
+`username` is optional, and clients should send it. With it, the token must belong to that user, and after five wrong tokens the customer has to request a new one. Clients that do not send it keep working as before.
+
+A refused token answers `403` with one of these codes:
+
+| Code | Meaning |
+|---|---|
+| `error.msg.self.service.password.renew.token.invalid` | Wrong token |
+| `error.msg.self.service.password.renew.token.expired` | The token expired or had five wrong attempts: request a new one |
+| `error.msg.self.service.password.renew.token.consumed` | The token was already used |
 
 ## Related
 

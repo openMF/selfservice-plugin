@@ -11,16 +11,24 @@ import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Properties;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicLong;
 import org.apache.fineract.selfservice.testing.support.SelfServiceIntegrationTestBase;
 import org.apache.fineract.selfservice.testing.support.SelfServiceTestUtils;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 class SelfForgotPasswordApiResourceIntegrationTest extends SelfServiceIntegrationTestBase {
 
+  private static final String NEW_PASSWORD = "Stronger#Def456";
   private static final AtomicLong UNIQUE_ID_SEQUENCE = new AtomicLong(System.nanoTime());
 
   private static String numericId() {
@@ -134,11 +142,6 @@ class SelfForgotPasswordApiResourceIntegrationTest extends SelfServiceIntegratio
 
   @Test
   @DisplayName("Forgot password request and renew resets the self-service password")
-  @Disabled(
-      "Pre-existing MX-371 defect, unrelated to pockets: renewing with an already-consumed reset"
-          + " token throws a raw IllegalArgumentException that maps to HTTP 500 instead of a clean"
-          + " 403. Surfaced once the integration-test container could boot. Re-enable when the"
-          + " renew flow maps token-validation failures to proper 4xx responses.")
   void requestAndRenewPassword_endToEnd() {
     String suffix = numericId();
     String username = "reset_user_" + suffix;
@@ -228,5 +231,94 @@ class SelfForgotPasswordApiResourceIntegrationTest extends SelfServiceIntegratio
         403,
         reuseResponse.getStatusCode(),
         "Consumed password-reset token must be rejected. Body: " + reuseResponse.body().asString());
+  }
+
+  @Test
+  @DisplayName("With the username only that user's code works, and five wrong codes end it")
+  void renewWithTheUsername_checksTheCodeOfThatUser() throws Exception {
+    String ana = enrolledUser();
+    String luis = enrolledUser();
+    String codeOfAna = requestCode(ana);
+    String codeOfLuis = requestCode(luis);
+
+    // a code of another user counts as a wrong one; simultaneous ones are all counted
+    List<Callable<Response>> wrong = Collections.nCopies(4, () -> renew(ana, codeOfLuis));
+    ExecutorService pool = Executors.newFixedThreadPool(4);
+    try {
+      for (Future<Response> response : pool.invokeAll(wrong)) {
+        assertRefused(response.get(), "invalid");
+      }
+    } finally {
+      pool.shutdownNow();
+    }
+    assertEquals("4", failedAttempts(ana));
+    assertEquals("0", failedAttempts(luis));
+
+    assertRefused(renew(ana, "wrong-code"), "expired");
+    assertRefused(renew(ana, codeOfAna), "expired");
+    assertRefused(renew(null, codeOfAna), "expired");
+
+    // a new code works, and so does the one of the other user without the username
+    String newCode = requestCode(ana);
+    assertEquals(200, renew(ana, newCode).getStatusCode());
+    assertRefused(renew(ana, newCode), "consumed");
+    assertEquals(200, renew(null, codeOfLuis).getStatusCode());
+    for (String username : List.of(ana, luis)) {
+      assertEquals(
+          200,
+          SelfServiceTestUtils.authenticate(getFineractPort(), username, NEW_PASSWORD)
+              .getStatusCode());
+    }
+  }
+
+  private String enrolledUser() {
+    String suffix = numericId();
+    String username = "reset_user_" + suffix;
+    enrollUser(username, "Strong#Abc123", "reset" + suffix + "@fineract.test", "555" + suffix);
+    return username;
+  }
+
+  private String requestCode(String username) {
+    Response response =
+        given(SelfServiceTestUtils.requestSpec(getFineractPort()))
+            .body(Map.of("username", username, "authenticationMode", "email"))
+            .post(SelfServiceTestUtils.SELF_PASSWORD_REQUEST_PATH);
+    assertEquals(200, response.getStatusCode(), response.asString());
+    return resetColumn("external_authorization_token", username);
+  }
+
+  private String failedAttempts(String username) {
+    return resetColumn("failed_attempts", username);
+  }
+
+  /** A column of the newest reset request of the user. */
+  private String resetColumn(String column, String username) {
+    return querySingleValue(
+        "select "
+            + column
+            + " from request_audit_table where username = ? and request_type = 'PASSWORD_RESET'"
+            + " order by id desc limit 1",
+        username);
+  }
+
+  private Response renew(String username, String code) {
+    Map<String, String> body = new HashMap<>();
+    body.put("externalAuthenticationToken", code);
+    body.put("password", NEW_PASSWORD);
+    body.put("repeatPassword", NEW_PASSWORD);
+    if (username != null) {
+      body.put("username", username);
+    }
+    return given(SelfServiceTestUtils.requestSpec(getFineractPort()))
+        .body(body)
+        .post(SelfServiceTestUtils.SELF_PASSWORD_RENEW_PATH);
+  }
+
+  private static void assertRefused(Response response, String reason) {
+    assertEquals(403, response.getStatusCode(), response.asString());
+    assertEquals(
+        "error.msg.self.service.password.renew.token." + reason,
+        response.path("errors[0].userMessageGlobalisationCode"),
+        response.asString());
   }
 }

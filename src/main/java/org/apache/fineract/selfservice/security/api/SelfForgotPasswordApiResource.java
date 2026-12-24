@@ -78,6 +78,9 @@ public class SelfForgotPasswordApiResource {
   /**
    * Renews the password using a valid reset token that was previously sent to the user.
    *
+   * <p>With the optional {@code username} the token must belong to that user, and after five wrong
+   * tokens the user has to request a new one.
+   *
    * @param apiRequestBodyAsJson JSON payload containing the reset token and the new password
    * @return the command processing result
    */
@@ -86,7 +89,10 @@ public class SelfForgotPasswordApiResource {
   @Produces({MediaType.APPLICATION_JSON})
   @Operation(
       summary = "Renew Password",
-      description = "Renews the password using a valid reset token.")
+      description =
+          "Renews the password using a valid reset token. With the optional 'username' the token"
+              + " must belong to that user, and after five wrong tokens the user has to request a"
+              + " new one.")
   @ApiResponses({
     @ApiResponse(responseCode = "200", description = "OK - Password renewed successfully"),
     @ApiResponse(responseCode = "400", description = "Bad Request - Token is invalid or expired")
