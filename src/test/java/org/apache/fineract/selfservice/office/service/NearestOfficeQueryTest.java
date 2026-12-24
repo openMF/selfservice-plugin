@@ -119,6 +119,23 @@ class NearestOfficeQueryTest {
   }
 
   @Test
+  void addressFiltersWithoutAddressTablesMatchNoOffices() {
+    for (String[] filters : List.of(new String[] {"Mexico City", null}, new String[] {null, "CDMX"},
+        new String[] {"Mexico City", "CDMX"})) {
+      final NearestOfficeQuery query =
+          NearestOfficeQuery.build(
+              search(null, List.of(), null, null, filters[0], filters[1]), HIERARCHY, false);
+
+      assertTrue(query.sql().contains("AND 1=0"));
+      assertFalse(query.sql().contains("a.city"));
+      assertFalse(query.sql().contains("sp.code_value"));
+      assertFalse(query.sql().contains("m_office_address"));
+      assertEquals(List.of(HIERARCHY), query.args());
+      assertEquals(query.args().size(), placeholders(query.sql()));
+    }
+  }
+
+  @Test
   void escapeLike_escapesWildcardsAndTheEscapeCharacter() {
     assertEquals("50!% off!_now!!", NearestOfficeQuery.escapeLike("50% off_now!"));
     assertEquals("plain", NearestOfficeQuery.escapeLike("plain"));
