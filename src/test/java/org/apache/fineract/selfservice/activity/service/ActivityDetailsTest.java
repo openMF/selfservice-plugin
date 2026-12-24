@@ -165,6 +165,23 @@ class ActivityDetailsTest {
   }
 
   @Test
+  void aSupportRequest_keepsItsFolioAndAreaButNotWhatWasWritten() {
+    final Map<String, Object> source = transferContext();
+    source.put("folio", "UNE-20261224-7K3M9Q");
+    source.put("topic", "UNE");
+    source.put("message", "private text");
+    final JsonObject details =
+        json(ActivityDetails.toJson(ActivityType.SUPPORT_REQUEST_SENT, source));
+    assertEquals("UNE-20261224-7K3M9Q", details.get("folio").getAsString());
+    assertEquals("UNE", details.get("topic").getAsString());
+    assertEquals(2, details.size());
+
+    source.put("folio", "<b>not a folio</b>");
+    source.put("topic", "une@example.org");
+    assertNull(ActivityDetails.toJson(ActivityType.SUPPORT_REQUEST_SENT, source));
+  }
+
+  @Test
   void typesWithoutDetails_neverStoreAnything() {
     for (final ActivityType type :
         new ActivityType[] {

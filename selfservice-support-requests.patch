@@ -1,0 +1,2864 @@
+diff --git a/README.md b/README.md
+index 3bc95f3..757aa56 100644
+--- a/README.md
++++ b/README.md
+@@ -249,6 +249,7 @@ All endpoints live under `/v1/self/`. Here's a summary of the available resource
+ | `/v1/self/stepup` | Step-up (OTP) authentication for sensitive operations | `GET`, `POST` |
+ | `/v1/self/activity` | Activity history of the logged-in user (logins, transfers, beneficiary / profile / password changes, step-up) | `GET` |
+ | `/v1/self/faq` | Help section: frequently asked questions per channel (`MOBILE`, `WEB`) from `m_template`, and anonymous usage events | `GET`, `POST` |
++| `/v1/self/support` | Contact requests to the areas of the institution (UNE, ARCO, customer service): e-mail, CRM webhook and folio | `GET`, `POST` |
+ | `/v1/self/beneficiaries/tpt` | Third-Party Transfer Beneficiaries | `GET`, `POST`, `PUT`, `DELETE` |
+ | `/v1/self/loanproducts` | Loan Products Catalog | `GET` |
+ | `/v1/self/savingsproducts` | Savings Products Catalog | `GET` |
+@@ -472,6 +473,12 @@ GET  /v1/selfservice/faq/stats?channel=MOBILE&days=30&limit=10      (permission
+ - `key` must be a published question; `query` is required for `SEARCH`. Unknown questions, empty phrases and more than 60 events per user in 10 minutes are silently not counted (the answer is still `204`).
+ - The statistics list the most opened questions (with their «Was this helpful?» answers), the most searched phrases and the searches that found nothing: the candidates for new questions. Events older than 400 days are deleted.
+ 
++## Contact requests
++
++`POST /v1/self/support/requests` sends a message to an area of the institution (`UNE`, `ARCO` or `CUSTOMER_SERVICE`) by e-mail, through the SMTP server of the tenant, and returns a folio. The request is stored first and retried until it goes out. It appears in the activity history as `SUPPORT_REQUEST_SENT`, and an event identified by the e-mail of the person can be posted to a CRM webhook, such as a Twenty workflow.
++
++It is **off** until the tenant reviews the mailboxes and sets `enabled` to `true` in the external service `SELF_SERVICE_SUPPORT` (Liquibase `107`). Endpoints, properties, the event and its signature: [Contact requests](docs/src/content/docs/user-guide/configuration/support-requests.mdx).
++
+ ## Activity history
+ 
+ A client can see the logins and sensitive actions of their own account and spot unauthorised use (US-E12-05).
+@@ -482,7 +489,7 @@ GET /v1/self/activity?limit=20&offset=0&type=LOGIN,TRANSFER_CONFIRMED
+ 
+ - Newest first, only the **logged-in user's own** events. There is no user id parameter.
+ - `limit` defaults to 20 and is capped by the tenant setting `maxPageSize`. `type` is an optional list. The answer is `{ "totalFilteredRecords": n, "pageItems": [ { "id", "type", "outcome", "occurredAt", "ipAddress", "details" } ] }`.
+-- `type`: `LOGIN`, `LOGIN_FAILED`, `LOGIN_NEW_DEVICE`, `LOGOUT`, `PASSWORD_CHANGED`, `PASSWORD_RESET`, `TRANSFER_CONFIRMED`, `BENEFICIARY_ADDED`, `BENEFICIARY_UPDATED`, `BENEFICIARY_DELETED`, `PROFILE_IMAGE_CHANGED`, `PROFILE_IMAGE_REMOVED`, `SINPE_SUBSCRIPTION_CHANGED`, `STEP_UP_REQUESTED`, `STEP_UP_VERIFIED`, `STEP_UP_LOCKED`, `AUTHENTICATOR_ENROLLED`, `AUTHENTICATOR_REMOVED`, `AUTHENTICATOR_RESET`, `AUTHENTICATOR_LOCKED`, `RECOVERY_CODES_REGENERATED`, `RECOVERY_CODE_USED`. The client translates the code; no text is stored.
++- `type`: `LOGIN`, `LOGIN_FAILED`, `LOGIN_NEW_DEVICE`, `LOGOUT`, `PASSWORD_CHANGED`, `PASSWORD_RESET`, `TRANSFER_CONFIRMED`, `BENEFICIARY_ADDED`, `BENEFICIARY_UPDATED`, `BENEFICIARY_DELETED`, `PROFILE_IMAGE_CHANGED`, `PROFILE_IMAGE_REMOVED`, `SINPE_SUBSCRIPTION_CHANGED`, `STEP_UP_REQUESTED`, `STEP_UP_VERIFIED`, `STEP_UP_LOCKED`, `AUTHENTICATOR_ENROLLED`, `AUTHENTICATOR_REMOVED`, `AUTHENTICATOR_RESET`, `AUTHENTICATOR_LOCKED`, `RECOVERY_CODES_REGENERATED`, `RECOVERY_CODE_USED`, `SUPPORT_REQUEST_SENT`. The client translates the code; no text is stored.
+ - **Where the address comes from:** the address of the connection (`getRemoteAddr()`). The plugin never reads `X-Forwarded-For` itself, because any client can write anything in that header and the history exists to show where an action really came from. Behind a reverse proxy, configure the trusted proxies of the server (for example `server.forward-headers-strategy=native` and `server.tomcat.remoteip.internal-proxies=<your proxies>`); then `getRemoteAddr()` is the real client. Without a trusted proxy the address of the proxy is shown. The same rule applies to the address kept with step-up challenges.
+ - **Privacy:** the IP address is stored and returned **masked** (`203.0.x.x`, IPv6 `2001:db8:x:x:x:x:x:x`); the full address is never kept. `details` is built from a whitelist per type (for a transfer: amount, currency when known, destination name, last 4 digits of the destination account). A password, OTP, token, e-mail, phone number or full account number never reaches the history.
+ - A wrong-password login is recorded at most **once per minute per user**, so a guessing attack cannot flood the feed. Wrong step-up codes are not listed one by one; the request, the successful verification and a lock-out are.
+diff --git a/docs/astro.config.mjs b/docs/astro.config.mjs
+index dcae2e1..d840ed2 100644
+--- a/docs/astro.config.mjs
++++ b/docs/astro.config.mjs
+@@ -55,6 +55,7 @@ export default defineConfig({
+                 { label: 'Notifications (Email / SMS)', slug: 'user-guide/configuration/notifications' },
+                 { label: 'Step-up OTP Authentication', slug: 'user-guide/configuration/stepup-otp' },
+                 { label: 'Help section (FAQ)', slug: 'user-guide/configuration/faq' },
++                { label: 'Contact requests', slug: 'user-guide/configuration/support-requests' },
+                 { label: 'Transaction PIN', slug: 'user-guide/configuration/transaction-pin' },
+                 { label: 'Transaction PIN Threat Model', slug: 'user-guide/configuration/transaction-pin-threat-model' },
+               ],
+diff --git a/docs/src/content/docs/user-guide/api-overview/activity-history.mdx b/docs/src/content/docs/user-guide/api-overview/activity-history.mdx
+index db47b4f..0d17326 100644
+--- a/docs/src/content/docs/user-guide/api-overview/activity-history.mdx
++++ b/docs/src/content/docs/user-guide/api-overview/activity-history.mdx
+@@ -47,7 +47,7 @@ GET /v1/self/activity?type=LOGIN_FAILED&outcome=FAILURE
+ 
+ ## Activity Types
+ 
+-`LOGIN`, `LOGIN_FAILED`, `LOGIN_NEW_DEVICE`, `LOGOUT`, `PASSWORD_CHANGED`, `PASSWORD_RESET`, `TRANSFER_CONFIRMED`, `BENEFICIARY_ADDED`, `BENEFICIARY_UPDATED`, `BENEFICIARY_DELETED`, `PROFILE_IMAGE_CHANGED`, `PROFILE_IMAGE_REMOVED`, `SINPE_SUBSCRIPTION_CHANGED`, `STEP_UP_REQUESTED`, `STEP_UP_VERIFIED`, `STEP_UP_LOCKED`, `AUTHENTICATOR_ENROLLED`, `AUTHENTICATOR_REMOVED`, `AUTHENTICATOR_RESET`, `AUTHENTICATOR_LOCKED`, `RECOVERY_CODES_REGENERATED`, `RECOVERY_CODE_USED`.
++`LOGIN`, `LOGIN_FAILED`, `LOGIN_NEW_DEVICE`, `LOGOUT`, `PASSWORD_CHANGED`, `PASSWORD_RESET`, `TRANSFER_CONFIRMED`, `BENEFICIARY_ADDED`, `BENEFICIARY_UPDATED`, `BENEFICIARY_DELETED`, `PROFILE_IMAGE_CHANGED`, `PROFILE_IMAGE_REMOVED`, `SINPE_SUBSCRIPTION_CHANGED`, `STEP_UP_REQUESTED`, `STEP_UP_VERIFIED`, `STEP_UP_LOCKED`, `AUTHENTICATOR_ENROLLED`, `AUTHENTICATOR_REMOVED`, `AUTHENTICATOR_RESET`, `AUTHENTICATOR_LOCKED`, `RECOVERY_CODES_REGENERATED`, `RECOVERY_CODE_USED`, `SUPPORT_REQUEST_SENT`.
+ 
+ ## Privacy
+ 
+diff --git a/docs/src/content/docs/user-guide/api-reference/endpoints-summary.mdx b/docs/src/content/docs/user-guide/api-reference/endpoints-summary.mdx
+index 3fb081b..08d7341 100644
+--- a/docs/src/content/docs/user-guide/api-reference/endpoints-summary.mdx
++++ b/docs/src/content/docs/user-guide/api-reference/endpoints-summary.mdx
+@@ -27,6 +27,7 @@ All endpoints live under `/v1/self/`. Full OpenAPI/Swagger documentation is avai
+ | `/v1/self/transaction-pin` | Transaction PIN: status, enrolment, change and recovery | `GET`, `POST` |
+ | `/v1/self/transaction-authorizations` | Authorising an operation with the PIN | `GET`, `POST` |
+ | `/v1/self/activity` | Activity history of the logged-in user | `GET` |
++| `/v1/self/support` | Contact requests to UNE, ARCO and customer service, with a folio | `GET`, `POST` |
+ | `/v1/self/beneficiaries/tpt` | Third-Party Transfer Beneficiaries | `GET`, `POST`, `PUT`, `DELETE` |
+ | `/v1/self/loanproducts` | Loan Products Catalog | `GET` |
+ | `/v1/self/savingsproducts` | Savings Products Catalog | `GET` |
+diff --git a/docs/src/content/docs/user-guide/configuration/support-requests.mdx b/docs/src/content/docs/user-guide/configuration/support-requests.mdx
+new file mode 100644
+index 0000000..3345317
+--- /dev/null
++++ b/docs/src/content/docs/user-guide/configuration/support-requests.mdx
+@@ -0,0 +1,108 @@
++---
++title: Contact requests
++description: Messages from the help section to the areas of the institution, by e-mail and to a CRM, with a folio
++---
++
++# Contact requests
++
++The help section of an app can send a message to one of three areas. Each request gets a folio, is sent by e-mail to the area through the tenant's own SMTP server, can be sent as an event to a CRM, and appears in the activity history of the person.
++
++| Topic | Area | Folio | Mailbox property |
++|---|---|---|---|
++| `CUSTOMER_SERVICE` | Customer service | `ATN-…` | `customerServiceEmail` |
++| `UNE` | Specialised unit for claims and queries (*Unidad Especializada de Atención a Usuarios*) | `UNE-…` | `uneEmail` |
++| `ARCO` | Personal data protection: access, rectification, cancellation, objection | `ARCO-…` | `arcoEmail` |
++
++## Endpoints
++
++All of them need a self-service session.
++
++```
++GET  /v1/self/support/topics?locale=es
++     → {"enabled":true,"topics":[{"key":"UNE","name":"…","email":"une@…"}],"replyTo":"a***@example.org"}
++
++POST /v1/self/support/requests
++     {"requestId":"UUID","topic":"UNE","subject":"3 to 80","message":"10 to 2000","channel":"MOBILE","locale":"es"}
++     → 201 {"folio":"UNE-20261224-7K3M9Q","topic":"UNE","status":"RECEIVED","createdAt":"2026-12-24T00:39"}
++
++GET  /v1/self/support/requests/{folio}
++     → the same plus subject and message; status is SENT once the e-mail reached the mail server
++```
++
++- `requestId` is chosen by the client. Sending it again returns the first folio, so a client that lost the answer can safely repeat the request.
++- The name, e-mail, phone and account number come from the records of the institution. The client cannot send them, nor choose the mailbox.
++- Errors: `400 error.msg.selfservice.support.unavailable` (off, or the area has no mailbox), `429 error.msg.selfservice.support.rate.limited` with `Retry-After`, `404 error.msg.selfservice.support.not.found` (also for the folio of another user).
++- The activity type is `SUPPORT_REQUEST_SENT`; its details are only `folio` and `topic`.
++
++## Configuration
++
++External service `SELF_SERVICE_SUPPORT` of each tenant (Liquibase `107`). It is seeded **off**: review the mailboxes first.
++
++| Property | Default | Meaning |
++|---|---|---|
++| `enabled` | `false` | Accept requests |
++| `uneEmail`, `arcoEmail`, `customerServiceEmail` | `une@`, `arco@`, `atencion@mifos.org` | Mailbox of each area; an empty or invalid one hides the area |
++| `acknowledgeCustomer` | `true` | E-mail the folio to the person |
++| `maxPerHour` | `5` | Requests per user and hour (1 to 100) |
++| `crmEnabled` | `false` | Send an event per request |
++| `crmUrl` | `https://apis.mifos.community/1.0/crm` | `https` only (plain `http` just for `localhost`) |
++| `crmApiKey` | empty | Credential of the webhook |
++| `crmApiKeyHeader` | `Authorization` | Header that carries it; `Bearer ` is added only for `Authorization` |
++| `crmSecret` | empty | Key of the signature; empty means not signed |
++| `crmIncludeMessage` | `true` | `false` sends the folio and the subject but not the text |
++
++```sql
++UPDATE c_external_service_properties SET value = 'true'
++WHERE name = 'enabled'
++  AND external_service_id = (SELECT id FROM c_external_service WHERE name = 'SELF_SERVICE_SUPPORT');
++```
++
++## E-mails
++
++Plain text. The one for the area has the folio in the subject and `Reply-To` set to the e-mail of the person, so the area answers from its usual mail client. The acknowledgement has `Reply-To` set to the area and does not repeat the message.
++
++## CRM event
++
++`POST` to `crmUrl`:
++
++```json
++{
++  "event": "support.request.created", "version": 1,
++  "id": "UNE-20261224-7K3M9Q", "occurredAt": "2026-12-24T06:39:00Z", "tenant": "default",
++  "folio": "UNE-20261224-7K3M9Q", "topic": "UNE", "topicName": "Unidad Especializada de Atención a Usuarios",
++  "channel": "MOBILE", "language": "es", "subject": "…", "message": "…",
++  "person": {"email": "ana@example.org", "firstName": "Ana", "lastName": "…", "phone": "…", "clientId": 9, "accountNumber": "000000009"}
++}
++```
++
++- Any `2xx` is a success. Redirects are not followed.
++- `X-Webhook-Id` is the folio and is the same in every attempt: use it to ignore an event you already have.
++- With `crmSecret`, `X-Webhook-Signature` is `sha256=` and the hex HMAC-SHA256 of the timestamp header, a dot and the body. Verify it, and reject timestamps older than a few minutes.
++
++### Twenty
++
++Create a workflow in Twenty with a webhook trigger (`POST`), and use the URL it gives, or the gateway address in front of it, as `crmUrl`. In the workflow: find or create the person whose e-mail is `person.email`, then create a note or a task with the folio, the topic, the subject and the message, linked to that person. The event is not in the format of the REST API of Twenty, so do not point `crmUrl` at `/rest/…`.
++
++## Delivery and follow-up
++
++The request and what is left to send are stored together, so a mail server or a CRM that is down never loses one. The first attempt is immediate; then the job retries every pending item after 2 min, 5 min, 15 min, 1 h, 4 h, 12 h and 24 h, on batch-enabled instances. After eight attempts it stays `FAILED`. In rare cases (a node that stops while sending) something can be sent twice, with the same folio.
++
++```sql
++-- what did not go out
++SELECT r.folio, d.target, d.status, d.attempts, d.last_error
++FROM m_selfservice_support_delivery d JOIN m_selfservice_support_request r ON r.id = d.support_request_id
++WHERE d.status <> 'SENT' ORDER BY r.id;
++
++-- try the failed ones again
++UPDATE m_selfservice_support_delivery SET status = 'PENDING', attempts = 0, next_attempt_at = '2000-01-01 00:00:00'
++WHERE status = 'FAILED';
++```
++
++| Environment property | Default | Meaning |
++|---|---|---|
++| `mifos.self.service.support.delivery.enabled` | `true` | Run the retry job |
++| `mifos.self.service.support.delivery.delay` | `60000` | Milliseconds between runs |
++
++## Privacy
++
++`m_selfservice_support_request` holds what customers wrote and their contact data. The plugin never deletes it: apply the retention period of the institution. The activity history has its own, shorter retention (90 days by default), so an old folio can leave the history while the request is still stored.
+diff --git a/src/main/java/org/apache/fineract/infrastructure/core/service/SelfServicePluginEmailService.java b/src/main/java/org/apache/fineract/infrastructure/core/service/SelfServicePluginEmailService.java
+index 5e0aeb6..7f6a62c 100644
+--- a/src/main/java/org/apache/fineract/infrastructure/core/service/SelfServicePluginEmailService.java
++++ b/src/main/java/org/apache/fineract/infrastructure/core/service/SelfServicePluginEmailService.java
+@@ -182,6 +182,40 @@ public class SelfServicePluginEmailService implements PlatformEmailService {
+     }
+   }
+ 
++  /**
++   * Sends a plain text email through the SMTP server of the tenant, with a reply address.
++   *
++   * @param to the recipient
++   * @param replyTo who gets the answers, or {@code null} for the sender
++   * @param subject the subject, in one line
++   * @param body the plain text body
++   * @throws PlatformEmailSendException if the email fails to send or SMTP is not configured
++   */
++  public void sendTextEmail(
++      final String to, final String replyTo, final String subject, final String body) {
++    try {
++      final SMTPCredentialsData smtpCredentialsData = resolveSmtpCredentials();
++      final JavaMailSenderImpl mailSender = configureMailSender(smtpCredentialsData);
++      // Without limits a mail server that hangs would keep the sending thread for ever.
++      final Properties props = mailSender.getJavaMailProperties();
++      props.put("mail.smtp.connectiontimeout", "10000");
++      props.put("mail.smtp.timeout", "20000");
++      props.put("mail.smtp.writetimeout", "20000");
++      final MimeMessage mimeMessage = mailSender.createMimeMessage();
++      final MimeMessageHelper message = new MimeMessageHelper(mimeMessage, "UTF-8");
++      message.setFrom(smtpCredentialsData.getFromEmail());
++      message.setTo(to);
++      if (StringUtils.isNotBlank(replyTo)) {
++        message.setReplyTo(replyTo);
++      }
++      message.setSubject(subject);
++      message.setText(body, false);
++      mailSender.send(mimeMessage);
++    } catch (Exception e) {
++      throw new PlatformEmailSendException(e);
++    }
++  }
++
+   /**
+    * Resolves SMTP credentials using a fallback chain:
+    *
+diff --git a/src/main/java/org/apache/fineract/selfservice/activity/domain/ActivityType.java b/src/main/java/org/apache/fineract/selfservice/activity/domain/ActivityType.java
+index 49baa49..0e6ac59 100644
+--- a/src/main/java/org/apache/fineract/selfservice/activity/domain/ActivityType.java
++++ b/src/main/java/org/apache/fineract/selfservice/activity/domain/ActivityType.java
+@@ -33,5 +33,7 @@ public enum ActivityType {
+   AUTHENTICATOR_RESET,
+   AUTHENTICATOR_LOCKED,
+   RECOVERY_CODES_REGENERATED,
+-  RECOVERY_CODE_USED
++  RECOVERY_CODE_USED,
++  /** A message to an area of the institution; the details carry its folio. */
++  SUPPORT_REQUEST_SENT
+ }
+diff --git a/src/main/java/org/apache/fineract/selfservice/activity/service/ActivityDetails.java b/src/main/java/org/apache/fineract/selfservice/activity/service/ActivityDetails.java
+index 89ee942..9130ffb 100644
+--- a/src/main/java/org/apache/fineract/selfservice/activity/service/ActivityDetails.java
++++ b/src/main/java/org/apache/fineract/selfservice/activity/service/ActivityDetails.java
+@@ -13,6 +13,7 @@ import java.util.List;
+ import java.util.Map;
+ import java.util.regex.Pattern;
+ import org.apache.fineract.selfservice.activity.domain.ActivityType;
++import org.apache.fineract.selfservice.support.domain.SupportFolio;
+ 
+ /**
+  * Builds the {@code details} JSON of an activity from a <b>whitelist per activity type</b>. The raw
+@@ -58,6 +59,7 @@ public final class ActivityDetails {
+             ActivityType.STEP_UP_LOCKED)) {
+       ALLOWED.put(type, List.of("action"));
+     }
++    ALLOWED.put(ActivityType.SUPPORT_REQUEST_SENT, List.of("folio", "topic"));
+   }
+ 
+   private ActivityDetails() {}
+@@ -88,6 +90,10 @@ public final class ActivityDetails {
+       case SINPE_SUBSCRIPTION_CHANGED -> put(out, "action", action(source.get("action")));
+       case STEP_UP_REQUESTED, STEP_UP_VERIFIED, STEP_UP_LOCKED ->
+           put(out, "action", actionCode(source.get("action")));
++      case SUPPORT_REQUEST_SENT -> {
++        put(out, "folio", folio(source.get("folio")));
++        put(out, "topic", actionCode(source.get("topic")));
++      }
+       default -> {
+         // no details for the other types
+       }
+@@ -131,12 +137,17 @@ public final class ActivityDetails {
+     return ACTION.matcher(value).matches() ? value : null;
+   }
+ 
+-  /** The protected action a step-up was for, for example {@code TPT_TRANSFER}. */
++  /** A code such as the protected action a step-up was for ({@code TPT_TRANSFER}). */
+   private static String actionCode(final Object raw) {
+     final String value = raw == null ? "" : raw.toString().trim();
+     return ACTION_CODE.matcher(value).matches() ? value : null;
+   }
+ 
++  private static String folio(final Object raw) {
++    final String value = raw == null ? "" : raw.toString().trim();
++    return SupportFolio.isValid(value) ? value : null;
++  }
++
+   /** Only the last four digits of an account number or phone number, never the whole value. */
+   private static String last4(final Object raw) {
+     if (raw == null) {
+diff --git a/src/main/java/org/apache/fineract/selfservice/support/api/SelfSupportApiResource.java b/src/main/java/org/apache/fineract/selfservice/support/api/SelfSupportApiResource.java
+new file mode 100644
+index 0000000..10f536f
+--- /dev/null
++++ b/src/main/java/org/apache/fineract/selfservice/support/api/SelfSupportApiResource.java
+@@ -0,0 +1,266 @@
++/**
++ * Copyright since 2026 Mifos Initiative
++ *
++ * <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
++ * of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
++ */
++package org.apache.fineract.selfservice.support.api;
++
++import com.google.gson.Gson;
++import com.google.gson.JsonElement;
++import com.google.gson.JsonObject;
++import com.google.gson.JsonParseException;
++import com.google.gson.JsonParser;
++import io.swagger.v3.oas.annotations.Operation;
++import io.swagger.v3.oas.annotations.Parameter;
++import io.swagger.v3.oas.annotations.responses.ApiResponse;
++import io.swagger.v3.oas.annotations.tags.Tag;
++import jakarta.ws.rs.Consumes;
++import jakarta.ws.rs.GET;
++import jakarta.ws.rs.POST;
++import jakarta.ws.rs.Path;
++import jakarta.ws.rs.PathParam;
++import jakarta.ws.rs.Produces;
++import jakarta.ws.rs.QueryParam;
++import jakarta.ws.rs.core.MediaType;
++import jakarta.ws.rs.core.Response;
++import java.util.ArrayList;
++import java.util.Arrays;
++import java.util.LinkedHashMap;
++import java.util.List;
++import java.util.Locale;
++import java.util.Map;
++import java.util.Objects;
++import java.util.Set;
++import java.util.regex.Pattern;
++import lombok.RequiredArgsConstructor;
++import org.apache.commons.lang3.StringUtils;
++import org.apache.fineract.infrastructure.core.data.ApiParameterError;
++import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidationException;
++import org.apache.fineract.portfolio.client.domain.Client;
++import org.apache.fineract.selfservice.security.service.PlatformSelfServiceSecurityContext;
++import org.apache.fineract.selfservice.stepup.domain.StepUpChannel;
++import org.apache.fineract.selfservice.stepup.service.StepUpContact;
++import org.apache.fineract.selfservice.support.domain.SupportRequest;
++import org.apache.fineract.selfservice.support.domain.SupportTopic;
++import org.apache.fineract.selfservice.support.service.SupportRequestService;
++import org.apache.fineract.selfservice.support.service.SupportSettings;
++import org.apache.fineract.selfservice.support.service.SupportSettingsProvider;
++import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUser;
++import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUserClientMapping;
++import org.springframework.stereotype.Component;
++
++/** Messages of a user to the areas of the institution (claims, personal data, customer service). */
++@Path("/v1/self/support")
++@Component
++@Tag(
++    name = "Self Support",
++    description =
++        "Contact requests: sent by e-mail to the area that answers them, to the CRM webhook, and"
++            + " kept in the activity history with a folio.")
++@RequiredArgsConstructor
++public class SelfSupportApiResource {
++
++  static final int MIN_SUBJECT = 3;
++  static final int MAX_SUBJECT = 80;
++  static final int MIN_MESSAGE = 10;
++  static final int MAX_MESSAGE = 2000;
++
++  private static final Gson GSON = new Gson();
++  private static final Set<String> PARAMS =
++      Set.of("requestId", "topic", "subject", "message", "channel", "locale");
++  private static final Pattern REQUEST_ID = Pattern.compile("[0-9A-Za-z-]{8,36}");
++  private static final Pattern CHANNEL = Pattern.compile("[A-Z]{2,20}");
++
++  private final PlatformSelfServiceSecurityContext context;
++  private final SupportRequestService requestService;
++  private final SupportSettingsProvider settingsProvider;
++
++  @GET
++  @Path("/topics")
++  @Produces({MediaType.APPLICATION_JSON})
++  @Operation(
++      summary = "Areas that receive requests",
++      description =
++          "The areas with a mailbox, and where the person will be answered (masked). `enabled` is"
++              + " false, with no topics, when the tenant has not switched this on.")
++  @ApiResponse(responseCode = "200", description = "OK")
++  public String topics(
++      @Parameter(description = "Language, e.g. es or en") @QueryParam("locale")
++          final String locale) {
++    final AppSelfServiceUser user = context.authenticatedSelfServiceUser();
++    final SupportSettings settings = settingsProvider.current();
++    final String language = language(locale);
++    final List<Map<String, Object>> topics =
++        Arrays.stream(SupportTopic.values())
++            .filter(topic -> settings.emailOf(topic).isPresent())
++            .map(
++                topic -> {
++                  final Map<String, Object> row = new LinkedHashMap<>();
++                  row.put("key", topic.name());
++                  row.put("name", topic.label(language));
++                  row.put("email", settings.emailOf(topic).orElseThrow());
++                  return row;
++                })
++            .toList();
++    final Map<String, Object> body = new LinkedHashMap<>();
++    body.put("enabled", !topics.isEmpty());
++    body.put("topics", topics);
++    body.put("replyTo", StepUpContact.from(user).maskedDestination(StepUpChannel.EMAIL));
++    return GSON.toJson(body);
++  }
++
++  @POST
++  @Path("/requests")
++  @Consumes({MediaType.APPLICATION_JSON})
++  @Produces({MediaType.APPLICATION_JSON})
++  @Operation(
++      summary = "Send a request to an area",
++      description =
++          "Body: {\"requestId\",\"topic\":\"UNE|ARCO|CUSTOMER_SERVICE\",\"subject\",\"message\","
++              + "\"channel\":\"MOBILE\",\"locale\":\"es\"}. `requestId` is chosen by the client:"
++              + " sending it again returns the same folio. The contact data comes from the"
++              + " institution's records, never from the body.")
++  @ApiResponse(responseCode = "201", description = "Stored: {folio, topic, status, createdAt}")
++  @ApiResponse(
++      responseCode = "400",
++      description = "Invalid body, or error.msg.selfservice.support.unavailable")
++  @ApiResponse(
++      responseCode = "429",
++      description = "error.msg.selfservice.support.rate.limited (see Retry-After)")
++  public Response create(@Parameter(hidden = true) final String body) {
++    final AppSelfServiceUser user = context.authenticatedSelfServiceUser();
++    final SupportRequestService.Draft draft = parse(body);
++    final Client client = clientOf(user);
++    final StepUpContact contact = StepUpContact.from(user);
++    final SupportRequest request =
++        requestService.submit(
++            user.getId(),
++            client == null ? null : client.getId(),
++            new SupportRequest.Contact(
++                contact.firstName(),
++                contact.lastName(),
++                contact.email(),
++                contact.mobile(),
++                client == null ? null : client.getAccountNumber()),
++            draft);
++    return Response.status(Response.Status.CREATED)
++        .type(MediaType.APPLICATION_JSON)
++        .entity(GSON.toJson(summary(request, false)))
++        .build();
++  }
++
++  @GET
++  @Path("/requests/{folio}")
++  @Produces({MediaType.APPLICATION_JSON})
++  @Operation(
++      summary = "A request by its folio",
++      description =
++          "Only the user's own. `status` is RECEIVED until the e-mail reaches the area, then SENT.")
++  @ApiResponse(responseCode = "200", description = "OK")
++  @ApiResponse(responseCode = "404", description = "error.msg.selfservice.support.not.found")
++  public String find(@PathParam("folio") final String folio) {
++    final Long userId = context.authenticatedSelfServiceUser().getId();
++    final SupportRequest request = requestService.find(userId, folio);
++    final Map<String, Object> body = summary(request, requestService.isDelivered(request));
++    body.put("subject", request.subject());
++    body.put("message", request.message());
++    return GSON.toJson(body);
++  }
++
++  private static Map<String, Object> summary(final SupportRequest request, final boolean sent) {
++    final Map<String, Object> body = new LinkedHashMap<>();
++    body.put("folio", request.folio());
++    body.put("topic", request.topic().name());
++    body.put("status", sent ? "SENT" : "RECEIVED");
++    body.put("createdAt", request.createdAt().toString());
++    return body;
++  }
++
++  private static Client clientOf(final AppSelfServiceUser user) {
++    return user.getAppUserClientMappings() == null
++        ? null
++        : user.getAppUserClientMappings().stream()
++            .map(AppSelfServiceUserClientMapping::getClient)
++            .filter(Objects::nonNull)
++            .findFirst()
++            .orElse(null);
++  }
++
++  static SupportRequestService.Draft parse(final String body) {
++    final JsonObject json = parseObject(body);
++    final List<ApiParameterError> errors = new ArrayList<>();
++    for (final String name : json.keySet()) {
++      if (!PARAMS.contains(name)) {
++        errors.add(error("unsupported", "Unsupported parameter '" + name + "'.", name));
++      }
++    }
++    final String requestId = string(json, "requestId");
++    if (!REQUEST_ID.matcher(requestId).matches()) {
++      errors.add(error("requestId.invalid", "Send a unique requestId (a UUID).", "requestId"));
++    }
++    final SupportTopic topic = SupportTopic.parse(string(json, "topic")).orElse(null);
++    if (topic == null) {
++      errors.add(error("topic.invalid", "Unknown area.", "topic"));
++    }
++    final String subject = string(json, "subject").replaceAll("\\p{Cntrl}+", " ").trim();
++    if (subject.length() < MIN_SUBJECT || subject.length() > MAX_SUBJECT) {
++      errors.add(
++          error(
++              "subject.length",
++              "The subject must have " + MIN_SUBJECT + " to " + MAX_SUBJECT + " characters.",
++              "subject"));
++    }
++    final String message = cleanMessage(string(json, "message"));
++    if (message.length() < MIN_MESSAGE || message.length() > MAX_MESSAGE) {
++      errors.add(
++          error(
++              "message.length",
++              "The message must have " + MIN_MESSAGE + " to " + MAX_MESSAGE + " characters.",
++              "message"));
++    }
++    final String channel =
++        StringUtils.defaultIfBlank(string(json, "channel"), "MOBILE").toUpperCase(Locale.ROOT);
++    if (!CHANNEL.matcher(channel).matches()) {
++      errors.add(error("channel.invalid", "Invalid channel.", "channel"));
++    }
++    if (!errors.isEmpty()) {
++      throw new PlatformApiDataValidationException(errors);
++    }
++    return new SupportRequestService.Draft(
++        requestId, topic, channel, language(string(json, "locale")), subject, message);
++  }
++
++  /** Keeps the line breaks of the person and drops every other control character. */
++  private static String cleanMessage(final String raw) {
++    return raw.replace("\r\n", "\n").replaceAll("[\\p{Cntrl}&&[^\n]]", " ").trim();
++  }
++
++  private static String language(final String locale) {
++    return StringUtils.startsWithIgnoreCase(StringUtils.trim(locale), "en") ? "en" : "es";
++  }
++
++  private static JsonObject parseObject(final String body) {
++    try {
++      final JsonElement el = StringUtils.isBlank(body) ? null : JsonParser.parseString(body);
++      if (el != null && el.isJsonObject()) {
++        return el.getAsJsonObject();
++      }
++    } catch (JsonParseException ignored) {
++      // reported below
++    }
++    throw new PlatformApiDataValidationException(
++        List.of(error("body.invalid", "The body must be a JSON object.", "body")));
++  }
++
++  private static String string(final JsonObject json, final String name) {
++    final JsonElement el = json.get(name);
++    return el == null || !el.isJsonPrimitive() ? "" : el.getAsString().trim();
++  }
++
++  private static ApiParameterError error(
++      final String code, final String message, final String parameter) {
++    return ApiParameterError.parameterError(
++        "validation.msg.selfservice.support." + code, message, parameter);
++  }
++}
+diff --git a/src/main/java/org/apache/fineract/selfservice/support/domain/SupportDelivery.java b/src/main/java/org/apache/fineract/selfservice/support/domain/SupportDelivery.java
+new file mode 100644
+index 0000000..d2e0de9
+--- /dev/null
++++ b/src/main/java/org/apache/fineract/selfservice/support/domain/SupportDelivery.java
+@@ -0,0 +1,52 @@
++/**
++ * Copyright since 2026 Mifos Initiative
++ *
++ * <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
++ * of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
++ */
++package org.apache.fineract.selfservice.support.domain;
++
++import java.time.Duration;
++import java.util.List;
++
++/**
++ * One thing to send for a request. Each target has its own row, attempts and result, so a CRM that
++ * is down never delays or repeats an e-mail.
++ */
++public record SupportDelivery(Long id, Long requestId, Target target, int attempts) {
++
++  public enum Target {
++    /** The message, to the mailbox of the area. */
++    AREA_EMAIL,
++    /** The acknowledgement with the folio, to the person. */
++    CUSTOMER_EMAIL,
++    /** The event, to the CRM webhook. */
++    CRM
++  }
++
++  public enum Status {
++    PENDING,
++    SENT,
++    /** Every attempt failed: somebody has to look at it. */
++    FAILED
++  }
++
++  /** Wait after each attempt; about two and a half days in total. */
++  private static final List<Duration> WAITS =
++      List.of(
++          Duration.ofMinutes(2),
++          Duration.ofMinutes(5),
++          Duration.ofMinutes(15),
++          Duration.ofHours(1),
++          Duration.ofHours(4),
++          Duration.ofHours(12),
++          Duration.ofHours(24),
++          Duration.ofHours(24));
++
++  public static final int MAX_ATTEMPTS = WAITS.size();
++
++  /** How long to wait before trying again after attempt number {@code attempt} (from 1). */
++  public static Duration waitAfter(final int attempt) {
++    return WAITS.get(Math.max(1, Math.min(attempt, MAX_ATTEMPTS)) - 1);
++  }
++}
+diff --git a/src/main/java/org/apache/fineract/selfservice/support/domain/SupportFolio.java b/src/main/java/org/apache/fineract/selfservice/support/domain/SupportFolio.java
+new file mode 100644
+index 0000000..56c465f
+--- /dev/null
++++ b/src/main/java/org/apache/fineract/selfservice/support/domain/SupportFolio.java
+@@ -0,0 +1,44 @@
++/**
++ * Copyright since 2026 Mifos Initiative
++ *
++ * <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
++ * of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
++ */
++package org.apache.fineract.selfservice.support.domain;
++
++import java.time.LocalDate;
++import java.time.format.DateTimeFormatter;
++import java.util.random.RandomGenerator;
++import java.util.regex.Pattern;
++
++/**
++ * Tracking number of a request, for example {@code UNE-20261224-7K3M9Q}: area, date and six random
++ * characters without the ones people confuse (I, L, O, U). It is not a sequence, so it does not
++ * reveal how many requests there are.
++ */
++public final class SupportFolio {
++
++  public static final Pattern FORMAT = Pattern.compile("[A-Z]{3,4}-\\d{8}-[0-9A-HJKMNP-TV-Z]{6}");
++
++  private static final String ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
++  private static final int RANDOM_LENGTH = 6;
++
++  private SupportFolio() {}
++
++  public static String next(
++      final SupportTopic topic, final LocalDate date, final RandomGenerator random) {
++    final StringBuilder folio =
++        new StringBuilder(topic.folioPrefix())
++            .append('-')
++            .append(date.format(DateTimeFormatter.BASIC_ISO_DATE))
++            .append('-');
++    for (int i = 0; i < RANDOM_LENGTH; i++) {
++      folio.append(ALPHABET.charAt(random.nextInt(ALPHABET.length())));
++    }
++    return folio.toString();
++  }
++
++  public static boolean isValid(final String folio) {
++    return folio != null && FORMAT.matcher(folio).matches();
++  }
++}
+diff --git a/src/main/java/org/apache/fineract/selfservice/support/domain/SupportRequest.java b/src/main/java/org/apache/fineract/selfservice/support/domain/SupportRequest.java
+new file mode 100644
+index 0000000..6220e8e
+--- /dev/null
++++ b/src/main/java/org/apache/fineract/selfservice/support/domain/SupportRequest.java
+@@ -0,0 +1,46 @@
++/**
++ * Copyright since 2026 Mifos Initiative
++ *
++ * <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
++ * of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
++ */
++package org.apache.fineract.selfservice.support.domain;
++
++import java.time.LocalDateTime;
++
++/**
++ * A message a user sent to an area of the institution. The contact data is a copy of what the
++ * institution had on file at that moment, never what the client application sent.
++ *
++ * @param requestId identifier the client chose, so a repeated request is not stored twice
++ * @param createdAt tenant clock, for people
++ * @param createdAtUtc the same moment in UTC, for other systems
++ */
++public record SupportRequest(
++    Long id,
++    String folio,
++    String requestId,
++    Long userId,
++    Long clientId,
++    SupportTopic topic,
++    String channel,
++    String language,
++    String subject,
++    String message,
++    Contact contact,
++    LocalDateTime createdAt,
++    LocalDateTime createdAtUtc) {
++
++  /** Who wrote. {@code email} and {@code phone} are {@code null} when there are none on file. */
++  public record Contact(
++      String firstName, String lastName, String email, String phone, String accountNumber) {
++
++    public String fullName() {
++      return (nullToEmpty(firstName) + " " + nullToEmpty(lastName)).trim();
++    }
++
++    private static String nullToEmpty(final String value) {
++      return value == null ? "" : value;
++    }
++  }
++}
+diff --git a/src/main/java/org/apache/fineract/selfservice/support/domain/SupportTopic.java b/src/main/java/org/apache/fineract/selfservice/support/domain/SupportTopic.java
+new file mode 100644
+index 0000000..fe97f06
+--- /dev/null
++++ b/src/main/java/org/apache/fineract/selfservice/support/domain/SupportTopic.java
+@@ -0,0 +1,62 @@
++/**
++ * Copyright since 2026 Mifos Initiative
++ *
++ * <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
++ * of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
++ */
++package org.apache.fineract.selfservice.support.domain;
++
++import java.util.Locale;
++import java.util.Optional;
++
++/** The area of the institution that answers a request. Each tenant sets the e-mail of each area. */
++public enum SupportTopic {
++  /** Specialised unit for claims and queries (UNE, required of Mexican financial institutions). */
++  UNE(
++      "UNE",
++      "uneEmail",
++      "Unidad Especializada de Atención a Usuarios",
++      "Specialised User Service Unit"),
++  /** Access, rectification, cancellation and objection rights over personal data. */
++  ARCO("ARCO", "arcoEmail", "Protección de datos personales", "Personal data protection"),
++  CUSTOMER_SERVICE("ATN", "customerServiceEmail", "Atención a clientes", "Customer service");
++
++  private final String folioPrefix;
++  private final String emailProperty;
++  private final String spanish;
++  private final String english;
++
++  SupportTopic(
++      final String folioPrefix,
++      final String emailProperty,
++      final String spanish,
++      final String english) {
++    this.folioPrefix = folioPrefix;
++    this.emailProperty = emailProperty;
++    this.spanish = spanish;
++    this.english = english;
++  }
++
++  public String folioPrefix() {
++    return folioPrefix;
++  }
++
++  /** Key of the external service property that holds the e-mail of the area. */
++  public String emailProperty() {
++    return emailProperty;
++  }
++
++  public String label(final String language) {
++    return "en".equals(language) ? english : spanish;
++  }
++
++  public static Optional<SupportTopic> parse(final String raw) {
++    try {
++      return raw == null
++          ? Optional.empty()
++          : Optional.of(valueOf(raw.trim().toUpperCase(Locale.ROOT)));
++    } catch (IllegalArgumentException e) {
++      return Optional.empty();
++    }
++  }
++}
+diff --git a/src/main/java/org/apache/fineract/selfservice/support/exception/SupportException.java b/src/main/java/org/apache/fineract/selfservice/support/exception/SupportException.java
+new file mode 100644
+index 0000000..8710877
+--- /dev/null
++++ b/src/main/java/org/apache/fineract/selfservice/support/exception/SupportException.java
+@@ -0,0 +1,47 @@
++/**
++ * Copyright since 2026 Mifos Initiative
++ *
++ * <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
++ * of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
++ */
++package org.apache.fineract.selfservice.support.exception;
++
++import java.util.Map;
++import org.apache.fineract.selfservice.stepup.exception.StepUpException;
++
++/**
++ * Errors of the contact requests ({@code error.msg.selfservice.support.*}). It is a {@link
++ * StepUpException} so the same mapper renders it: Fineract error body and {@code Retry-After} on
++ * 429.
++ */
++public final class SupportException extends StepUpException {
++
++  public static final String PREFIX = "error.msg.selfservice.support.";
++
++  private SupportException(
++      final String suffix,
++      final int status,
++      final String message,
++      final Map<String, Object> details) {
++    super(details, PREFIX + suffix, status, message);
++  }
++
++  /** Requests are off for the tenant, or this area has no mailbox. */
++  public static SupportException unavailable() {
++    return new SupportException(
++        "unavailable", 400, "This area does not receive requests from the app.", Map.of());
++  }
++
++  public static SupportException rateLimited(final long retryAfterSeconds) {
++    return new SupportException(
++        "rate.limited",
++        429,
++        "Too many requests. Try again later.",
++        Map.of("retryAfterSeconds", retryAfterSeconds));
++  }
++
++  /** Unknown folio, or one of another user: the answer is the same for both. */
++  public static SupportException notFound() {
++    return new SupportException("not.found", 404, "There is no request with that folio.", Map.of());
++  }
++}
+diff --git a/src/main/java/org/apache/fineract/selfservice/support/service/CrmEvent.java b/src/main/java/org/apache/fineract/selfservice/support/service/CrmEvent.java
+new file mode 100644
+index 0000000..ae00346
+--- /dev/null
++++ b/src/main/java/org/apache/fineract/selfservice/support/service/CrmEvent.java
+@@ -0,0 +1,79 @@
++/**
++ * Copyright since 2026 Mifos Initiative
++ *
++ * <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
++ * of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
++ */
++package org.apache.fineract.selfservice.support.service;
++
++import com.google.gson.Gson;
++import com.google.gson.GsonBuilder;
++import java.nio.charset.StandardCharsets;
++import java.security.GeneralSecurityException;
++import java.time.ZoneOffset;
++import java.time.format.DateTimeFormatter;
++import java.util.HexFormat;
++import java.util.LinkedHashMap;
++import java.util.Map;
++import javax.crypto.Mac;
++import javax.crypto.spec.SecretKeySpec;
++import org.apache.fineract.selfservice.support.domain.SupportRequest;
++
++/**
++ * The event a CRM receives for a request. The format is ours and versioned, not the one of a given
++ * CRM: the CRM maps it in its own workflow and finds the person by {@code person.email}.
++ */
++public final class CrmEvent {
++
++  public static final String TYPE = "support.request.created";
++  public static final int VERSION = 1;
++
++  private static final Gson GSON =
++      new GsonBuilder().serializeNulls().disableHtmlEscaping().create();
++
++  private CrmEvent() {}
++
++  public static String toJson(
++      final SupportRequest request, final String tenant, final boolean includeMessage) {
++    final SupportRequest.Contact contact = request.contact();
++
++    final Map<String, Object> person = new LinkedHashMap<>();
++    person.put("email", contact.email());
++    person.put("firstName", contact.firstName());
++    person.put("lastName", contact.lastName());
++    person.put("phone", contact.phone());
++    person.put("clientId", request.clientId());
++    person.put("accountNumber", contact.accountNumber());
++
++    final Map<String, Object> event = new LinkedHashMap<>();
++    event.put("event", TYPE);
++    event.put("version", VERSION);
++    event.put("id", request.folio());
++    event.put(
++        "occurredAt",
++        DateTimeFormatter.ISO_INSTANT.format(request.createdAtUtc().toInstant(ZoneOffset.UTC)));
++    event.put("tenant", tenant);
++    event.put("folio", request.folio());
++    event.put("topic", request.topic().name());
++    event.put("topicName", request.topic().label("es"));
++    event.put("channel", request.channel());
++    event.put("language", request.language());
++    event.put("subject", request.subject());
++    event.put("message", includeMessage ? request.message() : null);
++    event.put("person", person);
++    return GSON.toJson(event);
++  }
++
++  /** {@code sha256=<hex>} of {@code <timestamp>.<body>}, so an old event cannot be replayed. */
++  public static String signature(final String secret, final String timestamp, final String body) {
++    try {
++      final Mac mac = Mac.getInstance("HmacSHA256");
++      mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
++      return "sha256="
++          + HexFormat.of()
++              .formatHex(mac.doFinal((timestamp + "." + body).getBytes(StandardCharsets.UTF_8)));
++    } catch (GeneralSecurityException e) {
++      throw new IllegalStateException("HMAC-SHA256 is not available", e);
++    }
++  }
++}
+diff --git a/src/main/java/org/apache/fineract/selfservice/support/service/CrmWebhookClient.java b/src/main/java/org/apache/fineract/selfservice/support/service/CrmWebhookClient.java
+new file mode 100644
+index 0000000..e1620bf
+--- /dev/null
++++ b/src/main/java/org/apache/fineract/selfservice/support/service/CrmWebhookClient.java
+@@ -0,0 +1,73 @@
++/**
++ * Copyright since 2026 Mifos Initiative
++ *
++ * <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
++ * of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
++ */
++package org.apache.fineract.selfservice.support.service;
++
++import java.io.IOException;
++import java.net.http.HttpClient;
++import java.net.http.HttpRequest;
++import java.net.http.HttpResponse;
++import java.nio.charset.StandardCharsets;
++import java.time.Duration;
++import java.time.Instant;
++import org.springframework.stereotype.Component;
++
++/**
++ * Posts an event to the CRM webhook of the tenant. Redirects are not followed, so the credentials
++ * only reach the configured address. The event id is repeated in every attempt: the CRM can ignore
++ * an event it already has.
++ */
++@Component
++public class CrmWebhookClient {
++
++  static final String ID_HEADER = "X-Webhook-Id";
++  static final String TIMESTAMP_HEADER = "X-Webhook-Timestamp";
++  static final String SIGNATURE_HEADER = "X-Webhook-Signature";
++
++  private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
++  private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(15);
++
++  private final HttpClient http =
++      HttpClient.newBuilder()
++          .connectTimeout(CONNECT_TIMEOUT)
++          .followRedirects(HttpClient.Redirect.NEVER)
++          .build();
++
++  /**
++   * @throws IOException when the CRM does not answer or does not answer 2xx; the message never
++   *     holds the body or the credentials
++   */
++  public void send(final SupportSettings.Crm crm, final String eventId, final String body)
++      throws IOException, InterruptedException {
++    final String timestamp = String.valueOf(Instant.now().getEpochSecond());
++    final HttpRequest.Builder request =
++        HttpRequest.newBuilder(crm.url())
++            .timeout(REQUEST_TIMEOUT)
++            .header("Content-Type", "application/json; charset=utf-8")
++            .header("Accept", "application/json")
++            .header("User-Agent", "mifos-selfservice-plugin")
++            .header(ID_HEADER, eventId)
++            .header(TIMESTAMP_HEADER, timestamp)
++            .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8));
++    if (!crm.apiKey().isEmpty()) {
++      final boolean bearer = "Authorization".equalsIgnoreCase(crm.apiKeyHeader());
++      try {
++        request.header(crm.apiKeyHeader(), (bearer ? "Bearer " : "") + crm.apiKey());
++      } catch (IllegalArgumentException e) {
++        // The original message repeats the value: it would end in the log and in the database.
++        throw new IOException("crmApiKeyHeader or crmApiKey has characters that are not allowed");
++      }
++    }
++    if (!crm.secret().isEmpty()) {
++      request.header(SIGNATURE_HEADER, CrmEvent.signature(crm.secret(), timestamp, body));
++    }
++    final int status =
++        http.send(request.build(), HttpResponse.BodyHandlers.discarding()).statusCode();
++    if (status < 200 || status > 299) {
++      throw new IOException("The CRM answered HTTP " + status);
++    }
++  }
++}
+diff --git a/src/main/java/org/apache/fineract/selfservice/support/service/SupportDeliveryScheduler.java b/src/main/java/org/apache/fineract/selfservice/support/service/SupportDeliveryScheduler.java
+new file mode 100644
+index 0000000..083bd1a
+--- /dev/null
++++ b/src/main/java/org/apache/fineract/selfservice/support/service/SupportDeliveryScheduler.java
+@@ -0,0 +1,60 @@
++/**
++ * Copyright since 2026 Mifos Initiative
++ *
++ * <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
++ * of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
++ */
++package org.apache.fineract.selfservice.support.service;
++
++import lombok.RequiredArgsConstructor;
++import lombok.extern.slf4j.Slf4j;
++import org.apache.fineract.infrastructure.core.config.FineractProperties;
++import org.apache.fineract.infrastructure.core.domain.FineractPlatformTenant;
++import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
++import org.apache.fineract.infrastructure.core.service.tenant.TenantDetailsService;
++import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
++import org.springframework.scheduling.annotation.Scheduled;
++import org.springframework.stereotype.Component;
++
++/**
++ * Retries the e-mails and CRM events that could not be sent. Same pattern as the other jobs of the
++ * plugin: batch instances only, each tenant in its own {@code try/finally}, and a failure in one
++ * tenant never stops the others.
++ */
++@Component
++@Slf4j
++@RequiredArgsConstructor
++@ConditionalOnProperty(
++    name = "mifos.self.service.support.delivery.enabled",
++    havingValue = "true",
++    matchIfMissing = true)
++public class SupportDeliveryScheduler {
++
++  private final SupportDeliveryService deliveryService;
++  private final TenantDetailsService tenantDetailsService;
++  private final FineractProperties fineractProperties;
++
++  @Scheduled(
++      initialDelayString = "${mifos.self.service.support.delivery.delay:60000}",
++      fixedDelayString = "${mifos.self.service.support.delivery.delay:60000}")
++  public void deliverPending() {
++    if (!isBatchInstance()) {
++      return;
++    }
++    for (final FineractPlatformTenant tenant : tenantDetailsService.findAllTenants()) {
++      try {
++        ThreadLocalContextUtil.setTenant(tenant);
++        deliveryService.deliverDue();
++      } catch (Exception e) {
++        log.error("Support deliveries failed for tenant: {}", tenant.getTenantIdentifier(), e);
++      } finally {
++        ThreadLocalContextUtil.clearTenant();
++      }
++    }
++  }
++
++  private boolean isBatchInstance() {
++    final FineractProperties.FineractModeProperties mode = fineractProperties.getMode();
++    return mode != null && (mode.isBatchWorkerEnabled() || mode.isBatchManagerEnabled());
++  }
++}
+diff --git a/src/main/java/org/apache/fineract/selfservice/support/service/SupportDeliveryService.java b/src/main/java/org/apache/fineract/selfservice/support/service/SupportDeliveryService.java
+new file mode 100644
+index 0000000..febdc14
+--- /dev/null
++++ b/src/main/java/org/apache/fineract/selfservice/support/service/SupportDeliveryService.java
+@@ -0,0 +1,151 @@
++/**
++ * Copyright since 2026 Mifos Initiative
++ *
++ * <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
++ * of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
++ */
++package org.apache.fineract.selfservice.support.service;
++
++import java.io.IOException;
++import java.time.LocalDateTime;
++import java.time.ZoneOffset;
++import java.util.List;
++import lombok.RequiredArgsConstructor;
++import lombok.extern.slf4j.Slf4j;
++import org.apache.commons.lang3.StringUtils;
++import org.apache.fineract.infrastructure.core.service.SelfServicePluginEmailService;
++import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
++import org.apache.fineract.selfservice.support.domain.SupportDelivery;
++import org.apache.fineract.selfservice.support.domain.SupportRequest;
++import org.springframework.beans.factory.ObjectProvider;
++import org.springframework.scheduling.annotation.Async;
++import org.springframework.stereotype.Service;
++
++/**
++ * Sends what a request still owes: the e-mail to the area, the acknowledgement and the CRM event.
++ * Everything pending is in the database, so nothing is lost when a mail server or the CRM is down,
++ * or when this node restarts. A target can receive the same thing twice (never zero times): the
++ * folio identifies it.
++ */
++@Service
++@Slf4j
++@RequiredArgsConstructor
++public class SupportDeliveryService {
++
++  private static final int BATCH = 50;
++  private static final int MAX_ERROR = 200;
++
++  private final SupportRequestRepository repository;
++  private final SupportSettingsProvider settingsProvider;
++  private final ObjectProvider<SelfServicePluginEmailService> emailService;
++  private final CrmWebhookClient crmClient;
++
++  /** First attempt, right after the request was stored. The scheduler does the rest. */
++  @Async("notificationExecutor")
++  public void deliverSoon(final Long requestId) {
++    deliver(repository.dueOf(requestId, now()));
++  }
++
++  /** Everything due for the tenant bound to this thread. */
++  public int deliverDue() {
++    return deliver(repository.due(now(), BATCH));
++  }
++
++  private int deliver(final List<SupportDelivery> deliveries) {
++    int sent = 0;
++    for (final SupportDelivery delivery : deliveries) {
++      final int attempt = delivery.attempts() + 1;
++      if (!repository.claim(delivery, now().plus(SupportDelivery.waitAfter(attempt)))) {
++        continue; // another node has it
++      }
++      try {
++        send(delivery);
++        repository.markSent(delivery.id(), now());
++        sent++;
++      } catch (InterruptedException e) {
++        Thread.currentThread().interrupt();
++        return sent;
++      } catch (Exception e) {
++        fail(delivery, attempt, e);
++      }
++    }
++    return sent;
++  }
++
++  private void send(final SupportDelivery delivery) throws IOException, InterruptedException {
++    final SupportRequest request =
++        repository
++            .findById(delivery.requestId())
++            .orElseThrow(() -> new IllegalStateException("The request no longer exists"));
++    final SupportSettings settings = settingsProvider.current();
++    switch (delivery.target()) {
++      case AREA_EMAIL ->
++          email(
++              areaEmail(settings, request),
++              request.contact().email(),
++              SupportMessages.forArea(request));
++      case CUSTOMER_EMAIL ->
++          email(
++              request.contact().email(),
++              areaEmail(settings, request),
++              SupportMessages.forCustomer(request));
++      case CRM -> {
++        final SupportSettings.Crm crm =
++            settings
++                .crm()
++                .orElseThrow(() -> new IllegalStateException("The CRM is not configured"));
++        crmClient.send(
++            crm,
++            request.folio(),
++            CrmEvent.toJson(
++                request,
++                ThreadLocalContextUtil.getTenant().getTenantIdentifier(),
++                crm.includeMessage()));
++      }
++    }
++  }
++
++  private static String areaEmail(final SupportSettings settings, final SupportRequest request) {
++    return settings
++        .emailOf(request.topic())
++        .orElseThrow(() -> new IllegalStateException("The area has no mailbox"));
++  }
++
++  private void email(final String to, final String replyTo, final SupportMessages.Email email) {
++    final SelfServicePluginEmailService service = emailService.getIfAvailable();
++    if (service == null) {
++      throw new IllegalStateException("The e-mail service is disabled");
++    }
++    service.sendTextEmail(to, replyTo, email.subject(), email.body());
++  }
++
++  private void fail(final SupportDelivery delivery, final int attempt, final Exception e) {
++    final boolean last = attempt >= SupportDelivery.MAX_ATTEMPTS;
++    final Throwable cause = e.getCause() == null ? e : e.getCause();
++    final String error =
++        StringUtils.left(
++            SupportMessages.oneLine(cause.getClass().getSimpleName() + ": " + cause.getMessage()),
++            MAX_ERROR);
++    // The message of a mail server can hold addresses: it stays in the database, not in the log.
++    if (last) {
++      log.error(
++          "Support delivery {} ({}) failed for good after {} attempts: {}",
++          delivery.id(),
++          delivery.target(),
++          attempt,
++          cause.getClass().getSimpleName());
++    } else {
++      log.warn(
++          "Support delivery {} ({}) failed, attempt {}: {}",
++          delivery.id(),
++          delivery.target(),
++          attempt,
++          cause.getClass().getSimpleName());
++    }
++    repository.markError(delivery.id(), error, last);
++  }
++
++  private static LocalDateTime now() {
++    return LocalDateTime.now(ZoneOffset.UTC);
++  }
++}
+diff --git a/src/main/java/org/apache/fineract/selfservice/support/service/SupportMessages.java b/src/main/java/org/apache/fineract/selfservice/support/service/SupportMessages.java
+new file mode 100644
+index 0000000..abdf059
+--- /dev/null
++++ b/src/main/java/org/apache/fineract/selfservice/support/service/SupportMessages.java
+@@ -0,0 +1,108 @@
++/**
++ * Copyright since 2026 Mifos Initiative
++ *
++ * <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
++ * of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
++ */
++package org.apache.fineract.selfservice.support.service;
++
++import java.time.format.DateTimeFormatter;
++import java.util.ArrayList;
++import java.util.List;
++import org.apache.fineract.selfservice.support.domain.SupportRequest;
++
++/**
++ * The two e-mails of a request, as plain text: what a person typed is never rendered as HTML in the
++ * mailbox of the institution.
++ */
++public final class SupportMessages {
++
++  private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm");
++
++  /** Subject and body of an e-mail. */
++  public record Email(String subject, String body) {}
++
++  private SupportMessages() {}
++
++  /** For the staff of the area, always in Spanish. */
++  public static Email forArea(final SupportRequest request) {
++    final SupportRequest.Contact contact = request.contact();
++    final List<String> lines = new ArrayList<>();
++    lines.add("Folio: " + request.folio());
++    lines.add("Área: " + request.topic().label("es"));
++    lines.add("Fecha: " + request.createdAt().format(DATE));
++    lines.add("Canal: " + request.channel());
++    lines.add("");
++    lines.add("Cliente: " + known(contact.fullName()));
++    lines.add("Número de cliente: " + known(contact.accountNumber()));
++    lines.add("Correo: " + known(contact.email()));
++    lines.add("Celular: " + known(contact.phone()));
++    lines.add("");
++    lines.add("Asunto: " + oneLine(request.subject()));
++    lines.add("");
++    lines.add(request.message());
++    lines.add("");
++    lines.add("--");
++    lines.add(
++        contact.email() == null
++            ? "El cliente no tiene correo registrado: contáctalo por teléfono."
++            : "Responde a este correo para contestar al cliente. Conserva el folio en el asunto.");
++    return new Email(
++        "[" + request.folio() + "] " + oneLine(request.subject()), String.join("\n", lines));
++  }
++
++  /** The acknowledgement for the person. It does not repeat the message. */
++  public static Email forCustomer(final SupportRequest request) {
++    final boolean english = "en".equals(request.language());
++    final String name = oneLine(request.contact().firstName());
++    final String greeting = (english ? "Hello" : "Hola") + (name.isEmpty() ? "" : " " + name) + ",";
++    final List<String> lines =
++        english
++            ? List.of(
++                greeting,
++                "",
++                "We received your request. Keep this tracking number:",
++                "",
++                "    " + request.folio(),
++                "",
++                "Area: " + request.topic().label("en"),
++                "Subject: " + oneLine(request.subject()),
++                "Date: " + request.createdAt().format(DATE),
++                "",
++                "You can also see it in the app, in Activity.",
++                "To add something, reply to this e-mail without changing the subject.",
++                "",
++                "We will never ask you for your password, PIN or dynamic key.")
++            : List.of(
++                greeting,
++                "",
++                "Recibimos tu solicitud. Guarda este folio de seguimiento:",
++                "",
++                "    " + request.folio(),
++                "",
++                "Área: " + request.topic().label("es"),
++                "Asunto: " + oneLine(request.subject()),
++                "Fecha: " + request.createdAt().format(DATE),
++                "",
++                "También puedes consultarlo en la app, en Actividad.",
++                "Si quieres agregar algo, responde a este correo sin cambiar el asunto.",
++                "",
++                "Nunca te pediremos tu contraseña, tu NIP ni tu clave dinámica.");
++    return new Email(
++        "["
++            + request.folio()
++            + "] "
++            + (english ? "We received your request" : "Recibimos tu solicitud"),
++        String.join("\n", lines));
++  }
++
++  private static String known(final String value) {
++    final String clean = oneLine(value);
++    return clean.isEmpty() ? "No registrado" : clean;
++  }
++
++  /** Line breaks would let a person forge other fields, or headers in the subject. */
++  static String oneLine(final String value) {
++    return value == null ? "" : value.replaceAll("[\\p{Cntrl}\\u2028\\u2029]+", " ").trim();
++  }
++}
+diff --git a/src/main/java/org/apache/fineract/selfservice/support/service/SupportRequestRepository.java b/src/main/java/org/apache/fineract/selfservice/support/service/SupportRequestRepository.java
+new file mode 100644
+index 0000000..71e2f23
+--- /dev/null
++++ b/src/main/java/org/apache/fineract/selfservice/support/service/SupportRequestRepository.java
+@@ -0,0 +1,226 @@
++/**
++ * Copyright since 2026 Mifos Initiative
++ *
++ * <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
++ * of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
++ */
++package org.apache.fineract.selfservice.support.service;
++
++import java.sql.ResultSet;
++import java.sql.SQLException;
++import java.sql.Timestamp;
++import java.time.LocalDateTime;
++import java.util.Collection;
++import java.util.List;
++import java.util.Optional;
++import lombok.RequiredArgsConstructor;
++import org.apache.fineract.selfservice.support.domain.SupportDelivery;
++import org.apache.fineract.selfservice.support.domain.SupportDelivery.Status;
++import org.apache.fineract.selfservice.support.domain.SupportDelivery.Target;
++import org.apache.fineract.selfservice.support.domain.SupportRequest;
++import org.apache.fineract.selfservice.support.domain.SupportTopic;
++import org.springframework.jdbc.core.JdbcTemplate;
++import org.springframework.stereotype.Component;
++
++/**
++ * Requests ({@code m_selfservice_support_request}) and what is left to send for them ({@code
++ * m_selfservice_support_delivery}). Delivery times are UTC.
++ */
++@Component
++@RequiredArgsConstructor
++public class SupportRequestRepository {
++
++  private static final String REQUEST = "m_selfservice_support_request";
++  private static final String DELIVERY = "m_selfservice_support_delivery";
++  private static final String COLUMNS =
++      "id, folio, request_id, appuser_id, client_id, topic, channel, language_code, subject,"
++          + " message, contact_first_name, contact_last_name, contact_email, contact_phone,"
++          + " contact_account_no, created_at, created_at_utc";
++
++  private final JdbcTemplate jdbcTemplate;
++
++  /**
++   * Stores the request and one pending delivery per target. Call it in a transaction, so a request
++   * never exists without its deliveries.
++   *
++   * @return the id of the request
++   * @throws org.springframework.dao.DuplicateKeyException when the folio, or the request id of the
++   *     user, already exists
++   */
++  public Long insert(final SupportRequest request, final Collection<Target> targets) {
++    final SupportRequest.Contact contact = request.contact();
++    jdbcTemplate.update(
++        "INSERT INTO "
++            + REQUEST
++            + " (folio, request_id, appuser_id, client_id, topic, channel, language_code, subject,"
++            + " message, contact_first_name, contact_last_name, contact_email, contact_phone,"
++            + " contact_account_no, created_at, created_at_utc)"
++            + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
++        request.folio(),
++        request.requestId(),
++        request.userId(),
++        request.clientId(),
++        request.topic().name(),
++        request.channel(),
++        request.language(),
++        request.subject(),
++        request.message(),
++        contact.firstName(),
++        contact.lastName(),
++        contact.email(),
++        contact.phone(),
++        contact.accountNumber(),
++        Timestamp.valueOf(request.createdAt()),
++        Timestamp.valueOf(request.createdAtUtc()));
++    final Long id =
++        jdbcTemplate.queryForObject(
++            "SELECT id FROM " + REQUEST + " WHERE folio = ?", Long.class, request.folio());
++    for (final Target target : targets) {
++      jdbcTemplate.update(
++          "INSERT INTO "
++              + DELIVERY
++              + " (support_request_id, target, status, attempts, next_attempt_at)"
++              + " VALUES (?, ?, ?, 0, ?)",
++          id,
++          target.name(),
++          Status.PENDING.name(),
++          Timestamp.valueOf(request.createdAtUtc()));
++    }
++    return id;
++  }
++
++  public Optional<SupportRequest> findById(final Long id) {
++    return one("id = ?", id);
++  }
++
++  public Optional<SupportRequest> findByRequestId(final Long userId, final String requestId) {
++    return one("appuser_id = ? AND request_id = ?", userId, requestId);
++  }
++
++  /** Only a request of {@code userId}: a folio alone never opens somebody else's message. */
++  public Optional<SupportRequest> findByFolio(final Long userId, final String folio) {
++    return one("appuser_id = ? AND folio = ?", userId, folio);
++  }
++
++  public int countSince(final Long userId, final LocalDateTime utc) {
++    final Integer count =
++        jdbcTemplate.queryForObject(
++            "SELECT COUNT(*) FROM " + REQUEST + " WHERE appuser_id = ? AND created_at_utc > ?",
++            Integer.class,
++            userId,
++            Timestamp.valueOf(utc));
++    return count == null ? 0 : count;
++  }
++
++  /** {@code true} once the e-mail to the area left. */
++  public boolean isDelivered(final Long requestId) {
++    final Integer count =
++        jdbcTemplate.queryForObject(
++            "SELECT COUNT(*) FROM "
++                + DELIVERY
++                + " WHERE support_request_id = ? AND target = ? AND status = ?",
++            Integer.class,
++            requestId,
++            Target.AREA_EMAIL.name(),
++            Status.SENT.name());
++    return count != null && count > 0;
++  }
++
++  /** What has to be sent now, oldest first. */
++  public List<SupportDelivery> due(final LocalDateTime utc, final int limit) {
++    return deliveries("next_attempt_at <= ?", limit, Timestamp.valueOf(utc));
++  }
++
++  public List<SupportDelivery> dueOf(final Long requestId, final LocalDateTime utc) {
++    return deliveries(
++        "next_attempt_at <= ? AND support_request_id = ?",
++        Target.values().length,
++        Timestamp.valueOf(utc),
++        requestId);
++  }
++
++  /**
++   * Takes a delivery for this attempt and books the next one. Of two nodes that try at once only
++   * one gets {@code true}; if this node dies while sending, the booked attempt takes over.
++   */
++  public boolean claim(final SupportDelivery delivery, final LocalDateTime nextAttemptUtc) {
++    return jdbcTemplate.update(
++            "UPDATE "
++                + DELIVERY
++                + " SET attempts = attempts + 1, next_attempt_at = ?"
++                + " WHERE id = ? AND status = ? AND attempts = ?",
++            Timestamp.valueOf(nextAttemptUtc),
++            delivery.id(),
++            Status.PENDING.name(),
++            delivery.attempts())
++        == 1;
++  }
++
++  public void markSent(final Long deliveryId, final LocalDateTime utc) {
++    jdbcTemplate.update(
++        "UPDATE " + DELIVERY + " SET status = ?, sent_at = ?, last_error = NULL WHERE id = ?",
++        Status.SENT.name(),
++        Timestamp.valueOf(utc),
++        deliveryId);
++  }
++
++  public void markError(final Long deliveryId, final String error, final boolean last) {
++    jdbcTemplate.update(
++        "UPDATE " + DELIVERY + " SET status = ?, last_error = ? WHERE id = ?",
++        (last ? Status.FAILED : Status.PENDING).name(),
++        error,
++        deliveryId);
++  }
++
++  private Optional<SupportRequest> one(final String where, final Object... args) {
++    return jdbcTemplate
++        .query(
++            "SELECT " + COLUMNS + " FROM " + REQUEST + " WHERE " + where,
++            SupportRequestRepository::toRequest,
++            args)
++        .stream()
++        .findFirst();
++  }
++
++  private List<SupportDelivery> deliveries(
++      final String where, final int limit, final Object... args) {
++    return jdbcTemplate.query(
++        "SELECT id, support_request_id, target, attempts FROM "
++            + DELIVERY
++            + " WHERE status = 'PENDING' AND "
++            + where
++            + " ORDER BY next_attempt_at, id LIMIT "
++            + limit,
++        (rs, i) ->
++            new SupportDelivery(
++                rs.getLong("id"),
++                rs.getLong("support_request_id"),
++                Target.valueOf(rs.getString("target")),
++                rs.getInt("attempts")),
++        args);
++  }
++
++  private static SupportRequest toRequest(final ResultSet rs, final int row) throws SQLException {
++    final long clientId = rs.getLong("client_id");
++    final boolean noClient = rs.wasNull();
++    return new SupportRequest(
++        rs.getLong("id"),
++        rs.getString("folio"),
++        rs.getString("request_id"),
++        rs.getLong("appuser_id"),
++        noClient ? null : clientId,
++        SupportTopic.valueOf(rs.getString("topic")),
++        rs.getString("channel"),
++        rs.getString("language_code"),
++        rs.getString("subject"),
++        rs.getString("message"),
++        new SupportRequest.Contact(
++            rs.getString("contact_first_name"),
++            rs.getString("contact_last_name"),
++            rs.getString("contact_email"),
++            rs.getString("contact_phone"),
++            rs.getString("contact_account_no")),
++        rs.getTimestamp("created_at").toLocalDateTime(),
++        rs.getTimestamp("created_at_utc").toLocalDateTime());
++  }
++}
+diff --git a/src/main/java/org/apache/fineract/selfservice/support/service/SupportRequestService.java b/src/main/java/org/apache/fineract/selfservice/support/service/SupportRequestService.java
+new file mode 100644
+index 0000000..e5df5d1
+--- /dev/null
++++ b/src/main/java/org/apache/fineract/selfservice/support/service/SupportRequestService.java
+@@ -0,0 +1,154 @@
++/**
++ * Copyright since 2026 Mifos Initiative
++ *
++ * <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
++ * of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
++ */
++package org.apache.fineract.selfservice.support.service;
++
++import java.security.SecureRandom;
++import java.time.Duration;
++import java.time.LocalDateTime;
++import java.time.ZoneOffset;
++import java.time.temporal.ChronoUnit;
++import java.util.EnumSet;
++import java.util.Map;
++import java.util.Optional;
++import java.util.Set;
++import java.util.random.RandomGenerator;
++import lombok.RequiredArgsConstructor;
++import org.apache.fineract.infrastructure.core.util.TransactionDateUtil;
++import org.apache.fineract.selfservice.activity.domain.ActivityOutcome;
++import org.apache.fineract.selfservice.activity.domain.ActivityType;
++import org.apache.fineract.selfservice.activity.service.ActivityLogService;
++import org.apache.fineract.selfservice.support.domain.SupportDelivery.Target;
++import org.apache.fineract.selfservice.support.domain.SupportFolio;
++import org.apache.fineract.selfservice.support.domain.SupportRequest;
++import org.apache.fineract.selfservice.support.domain.SupportTopic;
++import org.apache.fineract.selfservice.support.exception.SupportException;
++import org.springframework.dao.DuplicateKeyException;
++import org.springframework.stereotype.Service;
++import org.springframework.transaction.support.TransactionTemplate;
++
++/**
++ * Receives a request: stores it with its folio, writes it in the activity history of the person and
++ * leaves the e-mails and the CRM event ready to go. The answer does not wait for them.
++ */
++@Service
++@RequiredArgsConstructor
++public class SupportRequestService {
++
++  private static final Duration RATE_WINDOW = Duration.ofHours(1);
++  private static final int FOLIO_TRIES = 3;
++
++  private final RandomGenerator random = new SecureRandom();
++
++  private final SupportRequestRepository repository;
++  private final SupportSettingsProvider settingsProvider;
++  private final SupportDeliveryService deliveryService;
++  private final ActivityLogService activityLogService;
++  private final TransactionDateUtil transactionDateUtil;
++  private final TransactionTemplate transactionTemplate;
++
++  /** What the person wrote, already validated. */
++  public record Draft(
++      String requestId,
++      SupportTopic topic,
++      String channel,
++      String language,
++      String subject,
++      String message) {}
++
++  /**
++   * @return the stored request; the first one when {@code requestId} was already used, so a client
++   *     that did not get the answer can safely send it again
++   */
++  public SupportRequest submit(
++      final Long userId,
++      final Long clientId,
++      final SupportRequest.Contact contact,
++      final Draft draft) {
++    final Optional<SupportRequest> repeated = repository.findByRequestId(userId, draft.requestId());
++    if (repeated.isPresent()) {
++      return repeated.get();
++    }
++    final SupportSettings settings = settingsProvider.current();
++    if (settings.emailOf(draft.topic()).isEmpty()) {
++      throw SupportException.unavailable();
++    }
++    // Whole seconds: MySQL rounds a DATETIME, and a first attempt in the future would not be due.
++    final LocalDateTime utc = LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.SECONDS);
++    if (repository.countSince(userId, utc.minus(RATE_WINDOW)) >= settings.maxPerHour()) {
++      throw SupportException.rateLimited(RATE_WINDOW.toSeconds());
++    }
++
++    final Set<Target> targets = EnumSet.of(Target.AREA_EMAIL);
++    if (settings.acknowledgeCustomer() && contact.email() != null) {
++      targets.add(Target.CUSTOMER_EMAIL);
++    }
++    if (settings.crm().isPresent()) {
++      targets.add(Target.CRM);
++    }
++
++    for (int i = 1; ; i++) {
++      final SupportRequest request = build(userId, clientId, contact, draft, utc);
++      try {
++        final Long id = transactionTemplate.execute(status -> repository.insert(request, targets));
++        activityLogService.record(
++            ActivityType.SUPPORT_REQUEST_SENT,
++            ActivityOutcome.SUCCESS,
++            userId,
++            clientId,
++            Map.of("folio", request.folio(), "topic", request.topic().name()));
++        deliveryService.deliverSoon(id);
++        return request;
++      } catch (DuplicateKeyException e) {
++        // The same request arrived twice at once, or (very unlikely) the folio was taken.
++        final Optional<SupportRequest> winner =
++            repository.findByRequestId(userId, draft.requestId());
++        if (winner.isPresent()) {
++          return winner.get();
++        }
++        if (i >= FOLIO_TRIES) {
++          throw e;
++        }
++      }
++    }
++  }
++
++  /** A request of the user by its folio. */
++  public SupportRequest find(final Long userId, final String folio) {
++    return Optional.ofNullable(folio)
++        .filter(SupportFolio::isValid)
++        .flatMap(valid -> repository.findByFolio(userId, valid))
++        .orElseThrow(SupportException::notFound);
++  }
++
++  public boolean isDelivered(final SupportRequest request) {
++    return repository.isDelivered(request.id());
++  }
++
++  private SupportRequest build(
++      final Long userId,
++      final Long clientId,
++      final SupportRequest.Contact contact,
++      final Draft draft,
++      final LocalDateTime utc) {
++    final LocalDateTime tenantNow =
++        transactionDateUtil.getCurrentTenantLocalDateTime().truncatedTo(ChronoUnit.SECONDS);
++    return new SupportRequest(
++        null,
++        SupportFolio.next(draft.topic(), tenantNow.toLocalDate(), random),
++        draft.requestId(),
++        userId,
++        clientId,
++        draft.topic(),
++        draft.channel(),
++        draft.language(),
++        draft.subject(),
++        draft.message(),
++        contact,
++        tenantNow,
++        utc);
++  }
++}
+diff --git a/src/main/java/org/apache/fineract/selfservice/support/service/SupportSettings.java b/src/main/java/org/apache/fineract/selfservice/support/service/SupportSettings.java
+new file mode 100644
+index 0000000..4d06254
+--- /dev/null
++++ b/src/main/java/org/apache/fineract/selfservice/support/service/SupportSettings.java
+@@ -0,0 +1,134 @@
++/**
++ * Copyright since 2026 Mifos Initiative
++ *
++ * <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
++ * of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
++ */
++package org.apache.fineract.selfservice.support.service;
++
++import java.net.URI;
++import java.util.EnumMap;
++import java.util.Map;
++import java.util.Optional;
++import java.util.regex.Pattern;
++import org.apache.fineract.selfservice.support.domain.SupportTopic;
++
++/**
++ * Tenant configuration of the contact requests, read from the external service {@value
++ * #SERVICE_NAME}. Off by default: a tenant must set its own mailboxes before customers' messages go
++ * anywhere.
++ *
++ * @param emails mailbox of each area; an area without a valid one is not offered
++ * @param acknowledgeCustomer also send the person an e-mail with the folio
++ * @param maxPerHour requests one user may send in an hour
++ * @param crm where the events go, empty when the CRM is off or its address is not usable
++ */
++public record SupportSettings(
++    boolean enabled,
++    Map<SupportTopic, String> emails,
++    boolean acknowledgeCustomer,
++    int maxPerHour,
++    Optional<Crm> crm) {
++
++  public static final String SERVICE_NAME = "SELF_SERVICE_SUPPORT";
++
++  private static final Pattern EMAIL = Pattern.compile("[^\\s@<>,;]+@[^\\s@<>,;]+\\.[^\\s@<>,;]+");
++
++  /**
++   * CRM webhook.
++   *
++   * @param apiKey sent in {@code apiKeyHeader} ({@code Bearer} when it is {@code Authorization});
++   *     empty when the endpoint needs none
++   * @param secret key of the HMAC-SHA256 signature; empty when the events are not signed
++   * @param includeMessage whether the event carries the text of the message or only its folio
++   */
++  public record Crm(
++      URI url, String apiKeyHeader, String apiKey, String secret, boolean includeMessage) {
++
++    /** Never prints the credentials. */
++    @Override
++    public String toString() {
++      return "Crm[url=" + url + "]";
++    }
++  }
++
++  public static SupportSettings defaults() {
++    return fromProperties(Map.of());
++  }
++
++  public static SupportSettings fromProperties(final Map<String, String> properties) {
++    final Map<SupportTopic, String> emails = new EnumMap<>(SupportTopic.class);
++    for (final SupportTopic topic : SupportTopic.values()) {
++      final String email = text(properties, topic.emailProperty());
++      if (EMAIL.matcher(email).matches()) {
++        emails.put(topic, email);
++      }
++    }
++    return new SupportSettings(
++        flag(properties, "enabled", false),
++        Map.copyOf(emails),
++        flag(properties, "acknowledgeCustomer", true),
++        number(properties, "maxPerHour", 5, 1, 100),
++        crm(properties));
++  }
++
++  /** The mailbox of {@code topic}, empty when requests are off or the area has none. */
++  public Optional<String> emailOf(final SupportTopic topic) {
++    return enabled ? Optional.ofNullable(emails.get(topic)) : Optional.empty();
++  }
++
++  private static Optional<Crm> crm(final Map<String, String> properties) {
++    if (!flag(properties, "crmEnabled", false)) {
++      return Optional.empty();
++    }
++    final String header = text(properties, "crmApiKeyHeader");
++    return usableUrl(text(properties, "crmUrl"))
++        .map(
++            url ->
++                new Crm(
++                    url,
++                    header.isEmpty() ? "Authorization" : header,
++                    text(properties, "crmApiKey"),
++                    text(properties, "crmSecret"),
++                    flag(properties, "crmIncludeMessage", true)));
++  }
++
++  /** Personal data only travels over https; plain http is accepted for a CRM on this machine. */
++  private static Optional<URI> usableUrl(final String raw) {
++    try {
++      final URI uri = URI.create(raw);
++      final boolean local = "localhost".equals(uri.getHost()) || "127.0.0.1".equals(uri.getHost());
++      final boolean secure = "https".equalsIgnoreCase(uri.getScheme());
++      return uri.getHost() != null
++              && (secure || (local && "http".equalsIgnoreCase(uri.getScheme())))
++          ? Optional.of(uri)
++          : Optional.empty();
++    } catch (IllegalArgumentException e) {
++      return Optional.empty();
++    }
++  }
++
++  private static String text(final Map<String, String> properties, final String key) {
++    final String value = properties.get(key);
++    return value == null ? "" : value.trim();
++  }
++
++  private static boolean flag(
++      final Map<String, String> properties, final String key, final boolean fallback) {
++    final String value = text(properties, key);
++    return value.isEmpty() ? fallback : Boolean.parseBoolean(value);
++  }
++
++  private static int number(
++      final Map<String, String> properties,
++      final String key,
++      final int fallback,
++      final int min,
++      final int max) {
++    try {
++      return Math.max(min, Math.min(max, Integer.parseInt(text(properties, key))));
++    } catch (NumberFormatException e) {
++      return fallback;
++    }
++  }
++}
+diff --git a/src/main/java/org/apache/fineract/selfservice/support/service/SupportSettingsProvider.java b/src/main/java/org/apache/fineract/selfservice/support/service/SupportSettingsProvider.java
+new file mode 100644
+index 0000000..b0a31d5
+--- /dev/null
++++ b/src/main/java/org/apache/fineract/selfservice/support/service/SupportSettingsProvider.java
+@@ -0,0 +1,31 @@
++/**
++ * Copyright since 2026 Mifos Initiative
++ *
++ * <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
++ * of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
++ */
++package org.apache.fineract.selfservice.support.service;
++
++import lombok.RequiredArgsConstructor;
++import org.apache.fineract.infrastructure.configuration.data.ExternalServiceConfigurationData;
++import org.apache.fineract.infrastructure.configuration.service.ExternalServiceConfigurationService;
++import org.springframework.stereotype.Component;
++
++/**
++ * Reads {@link SupportSettings} for the tenant bound to the calling thread. Nothing is cached, and
++ * a failed read is thrown: a request must not be lost because the mailboxes could not be read.
++ */
++@Component
++@RequiredArgsConstructor
++public class SupportSettingsProvider {
++
++  private final ExternalServiceConfigurationService externalServiceConfigurationService;
++
++  public SupportSettings current() {
++    final ExternalServiceConfigurationData config =
++        externalServiceConfigurationService.getConfiguration(SupportSettings.SERVICE_NAME);
++    return config == null || config.getProperties() == null
++        ? SupportSettings.defaults()
++        : SupportSettings.fromProperties(config.getProperties());
++  }
++}
+diff --git a/src/main/resources/db/changelog/tenant/module/selfservice/module-changelog-master.xml b/src/main/resources/db/changelog/tenant/module/selfservice/module-changelog-master.xml
+index bdd7895..19b9a85 100644
+--- a/src/main/resources/db/changelog/tenant/module/selfservice/module-changelog-master.xml
++++ b/src/main/resources/db/changelog/tenant/module/selfservice/module-changelog-master.xml
+@@ -122,4 +122,5 @@
+   <include file="parts/104-add-faq-mobile.xml" relativeToChangelogFile="true"/>
+   <include file="parts/105-faq-usage-events.xml" relativeToChangelogFile="true"/>
+   <include file="parts/106-transaction-pin-authenticator-always.xml" relativeToChangelogFile="true"/>
++  <include file="parts/107-support-requests.xml" relativeToChangelogFile="true"/>
+ </databaseChangeLog>
+diff --git a/src/main/resources/db/changelog/tenant/module/selfservice/parts/107-support-requests.xml b/src/main/resources/db/changelog/tenant/module/selfservice/parts/107-support-requests.xml
+new file mode 100644
+index 0000000..1f40b4d
+--- /dev/null
++++ b/src/main/resources/db/changelog/tenant/module/selfservice/parts/107-support-requests.xml
+@@ -0,0 +1,234 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<!--
++    Copyright since 2026 Mifos Initiative
++    This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
++    If a copy of the MPL was not distributed with this file, You can obtain one at
++    http://mozilla.org/MPL/2.0/.
++-->
++<databaseChangeLog
++    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
++    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
++    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
++        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.24.xsd">
++
++    <!--
++        Contact requests (POST /v1/self/support/requests): a message to an area of the institution,
++        with a folio. The delivery table is an outbox: one row per e-mail or CRM event, so nothing is
++        lost while the mail server or the CRM is down. Delivery times are UTC.
++
++        The requests hold what customers wrote (claims, ARCO rights). They are never deleted by the
++        plugin: each institution applies its own retention rules.
++    -->
++    <changeSet id="ss-0107-1" author="fineract">
++        <preConditions onFail="MARK_RAN">
++            <not>
++                <tableExists tableName="m_selfservice_support_request"/>
++            </not>
++        </preConditions>
++        <comment>Messages of the users to the areas of the institution.</comment>
++        <createTable tableName="m_selfservice_support_request">
++            <column name="id" type="BIGINT" autoIncrement="true">
++                <constraints primaryKey="true" nullable="false"/>
++            </column>
++            <column name="folio" type="VARCHAR(30)">
++                <constraints nullable="false"/>
++            </column>
++            <column name="request_id" type="VARCHAR(36)" remarks="Chosen by the client: a repeated request is stored once">
++                <constraints nullable="false"/>
++            </column>
++            <column name="appuser_id" type="BIGINT">
++                <constraints nullable="false"/>
++            </column>
++            <column name="client_id" type="BIGINT"/>
++            <column name="topic" type="VARCHAR(30)">
++                <constraints nullable="false"/>
++            </column>
++            <column name="channel" type="VARCHAR(20)">
++                <constraints nullable="false"/>
++            </column>
++            <column name="language_code" type="VARCHAR(2)">
++                <constraints nullable="false"/>
++            </column>
++            <column name="subject" type="VARCHAR(80)">
++                <constraints nullable="false"/>
++            </column>
++            <column name="message" type="TEXT">
++                <constraints nullable="false"/>
++            </column>
++            <column name="contact_first_name" type="VARCHAR(100)"/>
++            <column name="contact_last_name" type="VARCHAR(100)"/>
++            <column name="contact_email" type="VARCHAR(150)"/>
++            <column name="contact_phone" type="VARCHAR(50)"/>
++            <column name="contact_account_no" type="VARCHAR(50)"/>
++            <column name="created_at" type="DATETIME" remarks="Tenant clock">
++                <constraints nullable="false"/>
++            </column>
++            <column name="created_at_utc" type="DATETIME">
++                <constraints nullable="false"/>
++            </column>
++        </createTable>
++        <addUniqueConstraint tableName="m_selfservice_support_request" columnNames="folio" constraintName="uq_ss_support_folio"/>
++        <addUniqueConstraint tableName="m_selfservice_support_request" columnNames="appuser_id, request_id" constraintName="uq_ss_support_user_request"/>
++        <createIndex tableName="m_selfservice_support_request" indexName="idx_ss_support_user_created">
++            <column name="appuser_id"/>
++            <column name="created_at_utc"/>
++        </createIndex>
++    </changeSet>
++
++    <changeSet id="ss-0107-2" author="fineract">
++        <preConditions onFail="MARK_RAN">
++            <not>
++                <tableExists tableName="m_selfservice_support_delivery"/>
++            </not>
++        </preConditions>
++        <comment>Outbox of the requests: e-mail to the area, acknowledgement and CRM event.</comment>
++        <createTable tableName="m_selfservice_support_delivery">
++            <column name="id" type="BIGINT" autoIncrement="true">
++                <constraints primaryKey="true" nullable="false"/>
++            </column>
++            <column name="support_request_id" type="BIGINT">
++                <constraints nullable="false"/>
++            </column>
++            <column name="target" type="VARCHAR(20)" remarks="AREA_EMAIL, CUSTOMER_EMAIL or CRM">
++                <constraints nullable="false"/>
++            </column>
++            <column name="status" type="VARCHAR(10)" remarks="PENDING, SENT or FAILED">
++                <constraints nullable="false"/>
++            </column>
++            <column name="attempts" type="INT">
++                <constraints nullable="false"/>
++            </column>
++            <column name="next_attempt_at" type="DATETIME">
++                <constraints nullable="false"/>
++            </column>
++            <column name="sent_at" type="DATETIME"/>
++            <column name="last_error" type="VARCHAR(200)"/>
++        </createTable>
++        <addUniqueConstraint tableName="m_selfservice_support_delivery" columnNames="support_request_id, target" constraintName="uq_ss_support_delivery_target"/>
++        <addForeignKeyConstraint baseTableName="m_selfservice_support_delivery" baseColumnNames="support_request_id" constraintName="fk_ss_support_delivery_request" referencedTableName="m_selfservice_support_request" referencedColumnNames="id"/>
++        <createIndex tableName="m_selfservice_support_delivery" indexName="idx_ss_support_delivery_due">
++            <column name="status"/>
++            <column name="next_attempt_at"/>
++        </createIndex>
++    </changeSet>
++
++    <!--
++        Per-tenant configuration (SupportSettings). Seeded OFF: each institution reviews the
++        mailboxes before its customers' messages are sent to them.
++
++          enabled               true|false                                       (false)
++          uneEmail, arcoEmail, customerServiceEmail   mailbox of each area; empty = not offered
++          acknowledgeCustomer   also e-mail the folio to the person              (true)
++          maxPerHour            requests per user and hour, 1..100               (5)
++          crmEnabled            send an event to the CRM webhook                 (false)
++          crmUrl                https address of the webhook
++          crmApiKey             credential of the webhook, empty = none
++          crmApiKeyHeader       header that carries it; "Bearer " is added for Authorization
++          crmSecret             key of the HMAC-SHA256 signature, empty = not signed
++          crmIncludeMessage     include the text of the message in the event     (true)
++    -->
++    <changeSet id="ss-0107-3" author="fineract">
++        <preConditions onFail="MARK_RAN">
++            <sqlCheck expectedResult="0">
++                SELECT COUNT(*) FROM c_external_service WHERE name = 'SELF_SERVICE_SUPPORT'
++            </sqlCheck>
++        </preConditions>
++        <insert tableName="c_external_service">
++            <column name="name" value="SELF_SERVICE_SUPPORT"/>
++        </insert>
++    </changeSet>
++
++    <!-- The API key of a CRM can be longer than the 250 characters of the Fineract column. -->
++    <changeSet id="ss-0107-4" author="fineract">
++        <preConditions onFail="MARK_RAN">
++            <or>
++                <and>
++                    <dbms type="postgresql"/>
++                    <sqlCheck expectedResult="1">
++                        SELECT COUNT(*) FROM information_schema.columns
++                        WHERE table_schema = current_schema() AND table_name = 'c_external_service_properties'
++                        AND column_name = 'value' AND character_maximum_length &lt; 1000
++                    </sqlCheck>
++                </and>
++                <and>
++                    <dbms type="mysql,mariadb"/>
++                    <sqlCheck expectedResult="1">
++                        SELECT COUNT(*) FROM information_schema.columns
++                        WHERE table_schema = DATABASE() AND table_name = 'c_external_service_properties'
++                        AND column_name = 'value' AND character_maximum_length &lt; 1000
++                    </sqlCheck>
++                </and>
++            </or>
++        </preConditions>
++        <modifyDataType tableName="c_external_service_properties" columnName="value" newDataType="VARCHAR(1000)"/>
++    </changeSet>
++
++    <changeSet id="ss-0107-5" author="fineract">
++        <preConditions onFail="MARK_RAN">
++            <sqlCheck expectedResult="0">
++                SELECT COUNT(*) FROM c_external_service_properties esp
++                WHERE esp.external_service_id = (SELECT id FROM c_external_service WHERE name = 'SELF_SERVICE_SUPPORT')
++            </sqlCheck>
++        </preConditions>
++        <insert tableName="c_external_service_properties">
++            <column name="external_service_id" valueComputed="(SELECT id FROM c_external_service WHERE name='SELF_SERVICE_SUPPORT')"/>
++            <column name="name" value="enabled"/>
++            <column name="value" value="false"/>
++        </insert>
++        <insert tableName="c_external_service_properties">
++            <column name="external_service_id" valueComputed="(SELECT id FROM c_external_service WHERE name='SELF_SERVICE_SUPPORT')"/>
++            <column name="name" value="uneEmail"/>
++            <column name="value" value="une@mifos.org"/>
++        </insert>
++        <insert tableName="c_external_service_properties">
++            <column name="external_service_id" valueComputed="(SELECT id FROM c_external_service WHERE name='SELF_SERVICE_SUPPORT')"/>
++            <column name="name" value="arcoEmail"/>
++            <column name="value" value="arco@mifos.org"/>
++        </insert>
++        <insert tableName="c_external_service_properties">
++            <column name="external_service_id" valueComputed="(SELECT id FROM c_external_service WHERE name='SELF_SERVICE_SUPPORT')"/>
++            <column name="name" value="customerServiceEmail"/>
++            <column name="value" value="atencion@mifos.org"/>
++        </insert>
++        <insert tableName="c_external_service_properties">
++            <column name="external_service_id" valueComputed="(SELECT id FROM c_external_service WHERE name='SELF_SERVICE_SUPPORT')"/>
++            <column name="name" value="acknowledgeCustomer"/>
++            <column name="value" value="true"/>
++        </insert>
++        <insert tableName="c_external_service_properties">
++            <column name="external_service_id" valueComputed="(SELECT id FROM c_external_service WHERE name='SELF_SERVICE_SUPPORT')"/>
++            <column name="name" value="maxPerHour"/>
++            <column name="value" value="5"/>
++        </insert>
++        <insert tableName="c_external_service_properties">
++            <column name="external_service_id" valueComputed="(SELECT id FROM c_external_service WHERE name='SELF_SERVICE_SUPPORT')"/>
++            <column name="name" value="crmEnabled"/>
++            <column name="value" value="false"/>
++        </insert>
++        <insert tableName="c_external_service_properties">
++            <column name="external_service_id" valueComputed="(SELECT id FROM c_external_service WHERE name='SELF_SERVICE_SUPPORT')"/>
++            <column name="name" value="crmUrl"/>
++            <column name="value" value="https://apis.mifos.community/1.0/crm"/>
++        </insert>
++        <insert tableName="c_external_service_properties">
++            <column name="external_service_id" valueComputed="(SELECT id FROM c_external_service WHERE name='SELF_SERVICE_SUPPORT')"/>
++            <column name="name" value="crmApiKey"/>
++            <column name="value" value=""/>
++        </insert>
++        <insert tableName="c_external_service_properties">
++            <column name="external_service_id" valueComputed="(SELECT id FROM c_external_service WHERE name='SELF_SERVICE_SUPPORT')"/>
++            <column name="name" value="crmApiKeyHeader"/>
++            <column name="value" value="Authorization"/>
++        </insert>
++        <insert tableName="c_external_service_properties">
++            <column name="external_service_id" valueComputed="(SELECT id FROM c_external_service WHERE name='SELF_SERVICE_SUPPORT')"/>
++            <column name="name" value="crmSecret"/>
++            <column name="value" value=""/>
++        </insert>
++        <insert tableName="c_external_service_properties">
++            <column name="external_service_id" valueComputed="(SELECT id FROM c_external_service WHERE name='SELF_SERVICE_SUPPORT')"/>
++            <column name="name" value="crmIncludeMessage"/>
++            <column name="value" value="true"/>
++        </insert>
++    </changeSet>
++</databaseChangeLog>
+diff --git a/src/test/java/org/apache/fineract/selfservice/activity/service/ActivityDetailsTest.java b/src/test/java/org/apache/fineract/selfservice/activity/service/ActivityDetailsTest.java
+index c9cfe11..3a3321e 100644
+--- a/src/test/java/org/apache/fineract/selfservice/activity/service/ActivityDetailsTest.java
++++ b/src/test/java/org/apache/fineract/selfservice/activity/service/ActivityDetailsTest.java
+@@ -164,6 +164,23 @@ class ActivityDetailsTest {
+     assertNull(ActivityDetails.toJson(ActivityType.STEP_UP_REQUESTED, Map.of("action", "tpt;--")));
+   }
+ 
++  @Test
++  void aSupportRequest_keepsItsFolioAndAreaButNotWhatWasWritten() {
++    final Map<String, Object> source = transferContext();
++    source.put("folio", "UNE-20261224-7K3M9Q");
++    source.put("topic", "UNE");
++    source.put("message", "private text");
++    final JsonObject details =
++        json(ActivityDetails.toJson(ActivityType.SUPPORT_REQUEST_SENT, source));
++    assertEquals("UNE-20261224-7K3M9Q", details.get("folio").getAsString());
++    assertEquals("UNE", details.get("topic").getAsString());
++    assertEquals(2, details.size());
++
++    source.put("folio", "<b>not a folio</b>");
++    source.put("topic", "une@example.org");
++    assertNull(ActivityDetails.toJson(ActivityType.SUPPORT_REQUEST_SENT, source));
++  }
++
+   @Test
+   void typesWithoutDetails_neverStoreAnything() {
+     for (final ActivityType type :
+diff --git a/src/test/java/org/apache/fineract/selfservice/support/SupportRequests.java b/src/test/java/org/apache/fineract/selfservice/support/SupportRequests.java
+new file mode 100644
+index 0000000..c888db2
+--- /dev/null
++++ b/src/test/java/org/apache/fineract/selfservice/support/SupportRequests.java
+@@ -0,0 +1,35 @@
++/**
++ * Copyright since 2026 Mifos Initiative
++ *
++ * <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
++ * of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
++ */
++package org.apache.fineract.selfservice.support;
++
++import java.time.LocalDateTime;
++import org.apache.fineract.selfservice.support.domain.SupportRequest;
++import org.apache.fineract.selfservice.support.domain.SupportTopic;
++
++/** A made-up request for the tests. */
++public final class SupportRequests {
++
++  private SupportRequests() {}
++
++  public static SupportRequest sample(
++      final String email, final String language, final String subject, final String message) {
++    return new SupportRequest(
++        1L,
++        "UNE-20261224-7K3M9Q",
++        "11111111-2222-4333-8444-555555555555",
++        5L,
++        9L,
++        SupportTopic.UNE,
++        "MOBILE",
++        language,
++        subject,
++        message,
++        new SupportRequest.Contact("Ana", "Prueba", email, "5500000000", "000000009"),
++        LocalDateTime.of(2026, 12, 24, 0, 39),
++        LocalDateTime.of(2026, 12, 24, 6, 39));
++  }
++}
+diff --git a/src/test/java/org/apache/fineract/selfservice/support/api/SelfSupportApiResourceTest.java b/src/test/java/org/apache/fineract/selfservice/support/api/SelfSupportApiResourceTest.java
+new file mode 100644
+index 0000000..85568fc
+--- /dev/null
++++ b/src/test/java/org/apache/fineract/selfservice/support/api/SelfSupportApiResourceTest.java
+@@ -0,0 +1,67 @@
++/**
++ * Copyright since 2026 Mifos Initiative
++ *
++ * <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
++ * of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
++ */
++package org.apache.fineract.selfservice.support.api;
++
++import static org.junit.jupiter.api.Assertions.assertEquals;
++import static org.junit.jupiter.api.Assertions.assertThrows;
++
++import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidationException;
++import org.apache.fineract.selfservice.support.domain.SupportTopic;
++import org.apache.fineract.selfservice.support.service.SupportRequestService.Draft;
++import org.junit.jupiter.api.Test;
++
++class SelfSupportApiResourceTest {
++
++  private static String body(final String topic, final String subject, final String message) {
++    return "{\"requestId\":\"11111111-2222-4333-8444-555555555555\",\"topic\":\""
++        + topic
++        + "\",\"subject\":\""
++        + subject
++        + "\",\"message\":\""
++        + message
++        + "\",\"locale\":\"en-US\"}";
++  }
++
++  @Test
++  void readsAValidRequest() {
++    final Draft draft =
++        SelfSupportApiResource.parse(body("arco", " Mis datos ", "Primera\\r\\nsegunda línea"));
++    assertEquals(SupportTopic.ARCO, draft.topic());
++    assertEquals("Mis datos", draft.subject());
++    assertEquals("Primera\nsegunda línea", draft.message());
++    assertEquals("MOBILE", draft.channel());
++    assertEquals("en", draft.language());
++  }
++
++  @Test
++  void theSubjectIsOneLine() {
++    assertEquals(
++        "Hola Bcc: x",
++        SelfSupportApiResource.parse(body("UNE", "Hola\\r\\nBcc: x", "Un mensaje largo"))
++            .subject());
++  }
++
++  @Test
++  void rejectsWhatIsMissingTooLongOrUnknown() {
++    for (final String invalid :
++        new String[] {
++          null,
++          "[]",
++          "{",
++          body("SALES", "Asunto", "Un mensaje largo"),
++          body("UNE", "ab", "Un mensaje largo"),
++          body("UNE", "Asunto", "corto"),
++          body("UNE", "x".repeat(81), "Un mensaje largo"),
++          body("UNE", "Asunto", "x".repeat(2001)),
++          body("UNE", "Asunto", "Un mensaje largo").replace("requestId", "id"),
++          body("UNE", "Asunto", "Un mensaje largo").replace("locale", "email")
++        }) {
++      assertThrows(
++          PlatformApiDataValidationException.class, () -> SelfSupportApiResource.parse(invalid));
++    }
++  }
++}
+diff --git a/src/test/java/org/apache/fineract/selfservice/support/domain/SupportDeliveryTest.java b/src/test/java/org/apache/fineract/selfservice/support/domain/SupportDeliveryTest.java
+new file mode 100644
+index 0000000..f84efb6
+--- /dev/null
++++ b/src/test/java/org/apache/fineract/selfservice/support/domain/SupportDeliveryTest.java
+@@ -0,0 +1,28 @@
++/**
++ * Copyright since 2026 Mifos Initiative
++ *
++ * <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
++ * of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
++ */
++package org.apache.fineract.selfservice.support.domain;
++
++import static org.junit.jupiter.api.Assertions.assertEquals;
++import static org.junit.jupiter.api.Assertions.assertTrue;
++
++import java.time.Duration;
++import org.junit.jupiter.api.Test;
++
++class SupportDeliveryTest {
++
++  @Test
++  void waitsLongerAfterEachAttempt() {
++    assertEquals(Duration.ofMinutes(2), SupportDelivery.waitAfter(1));
++    for (int attempt = 2; attempt <= SupportDelivery.MAX_ATTEMPTS; attempt++) {
++      assertTrue(
++          SupportDelivery.waitAfter(attempt).compareTo(SupportDelivery.waitAfter(attempt - 1))
++              >= 0);
++    }
++    assertEquals(
++        SupportDelivery.waitAfter(SupportDelivery.MAX_ATTEMPTS), SupportDelivery.waitAfter(99));
++  }
++}
+diff --git a/src/test/java/org/apache/fineract/selfservice/support/domain/SupportFolioTest.java b/src/test/java/org/apache/fineract/selfservice/support/domain/SupportFolioTest.java
+new file mode 100644
+index 0000000..e674d61
+--- /dev/null
++++ b/src/test/java/org/apache/fineract/selfservice/support/domain/SupportFolioTest.java
+@@ -0,0 +1,51 @@
++/**
++ * Copyright since 2026 Mifos Initiative
++ *
++ * <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
++ * of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
++ */
++package org.apache.fineract.selfservice.support.domain;
++
++import static org.junit.jupiter.api.Assertions.assertEquals;
++import static org.junit.jupiter.api.Assertions.assertFalse;
++import static org.junit.jupiter.api.Assertions.assertTrue;
++
++import java.time.LocalDate;
++import java.util.HashSet;
++import java.util.Random;
++import java.util.Set;
++import org.junit.jupiter.api.Test;
++
++class SupportFolioTest {
++
++  private static final LocalDate DAY = LocalDate.of(2026, 12, 24);
++
++  @Test
++  void saysTheAreaAndTheDay() {
++    final Random random = new Random(7);
++    assertTrue(SupportFolio.next(SupportTopic.UNE, DAY, random).startsWith("UNE-20261224-"));
++    assertTrue(SupportFolio.next(SupportTopic.ARCO, DAY, random).startsWith("ARCO-20261224-"));
++    assertTrue(
++        SupportFolio.next(SupportTopic.CUSTOMER_SERVICE, DAY, random).startsWith("ATN-20261224-"));
++  }
++
++  @Test
++  void isAlwaysValidAndDoesNotRepeatInPractice() {
++    final Random random = new Random(7);
++    final Set<String> seen = new HashSet<>();
++    for (int i = 0; i < 1000; i++) {
++      final String folio = SupportFolio.next(SupportTopic.ARCO, DAY, random);
++      assertTrue(SupportFolio.isValid(folio), folio);
++      seen.add(folio);
++    }
++    assertEquals(1000, seen.size());
++  }
++
++  @Test
++  void rejectsWhatIsNotAFolio() {
++    for (final String text :
++        new String[] {null, "", "UNE-20261224-ILOU00", "une-20261224-7K3M9Q", "UNE-1-7K3M9Q"}) {
++      assertFalse(SupportFolio.isValid(text), text);
++    }
++  }
++}
+diff --git a/src/test/java/org/apache/fineract/selfservice/support/service/CrmEventTest.java b/src/test/java/org/apache/fineract/selfservice/support/service/CrmEventTest.java
+new file mode 100644
+index 0000000..f4f1a90
+--- /dev/null
++++ b/src/test/java/org/apache/fineract/selfservice/support/service/CrmEventTest.java
+@@ -0,0 +1,52 @@
++/**
++ * Copyright since 2026 Mifos Initiative
++ *
++ * <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
++ * of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
++ */
++package org.apache.fineract.selfservice.support.service;
++
++import static org.junit.jupiter.api.Assertions.assertEquals;
++import static org.junit.jupiter.api.Assertions.assertNotEquals;
++import static org.junit.jupiter.api.Assertions.assertTrue;
++
++import com.google.gson.JsonObject;
++import com.google.gson.JsonParser;
++import org.apache.fineract.selfservice.support.SupportRequests;
++import org.apache.fineract.selfservice.support.domain.SupportRequest;
++import org.junit.jupiter.api.Test;
++
++class CrmEventTest {
++
++  private static final SupportRequest REQUEST =
++      SupportRequests.sample("ana@example.org", "es", "Cargo", "No lo reconozco");
++
++  @Test
++  void identifiesThePersonByEmailAndTheRequestByFolio() {
++    final JsonObject event =
++        JsonParser.parseString(CrmEvent.toJson(REQUEST, "default", true)).getAsJsonObject();
++    assertEquals("support.request.created", event.get("event").getAsString());
++    assertEquals("UNE-20261224-7K3M9Q", event.get("folio").getAsString());
++    assertEquals("2026-12-24T06:39:00Z", event.get("occurredAt").getAsString());
++    assertEquals("UNE", event.get("topic").getAsString());
++    assertEquals("No lo reconozco", event.get("message").getAsString());
++    assertEquals(
++        "ana@example.org", event.getAsJsonObject("person").get("email").getAsString());
++  }
++
++  @Test
++  void theMessageCanStayOut() {
++    final JsonObject event =
++        JsonParser.parseString(CrmEvent.toJson(REQUEST, "default", false)).getAsJsonObject();
++    assertTrue(event.get("message").isJsonNull());
++  }
++
++  @Test
++  void theSignatureCoversTheTimeAndTheBody() {
++    // echo -n '1.{}' | openssl dgst -sha256 -hmac 'fake'
++    assertEquals(
++        "sha256=509f3a0eac6c096ae10e53c2bf5be3faf9eafc5d51b10d534a7401fdc95253d1",
++        CrmEvent.signature("fake", "1", "{}"));
++    assertNotEquals(CrmEvent.signature("fake", "1", "{}"), CrmEvent.signature("fake", "2", "{}"));
++  }
++}
+diff --git a/src/test/java/org/apache/fineract/selfservice/support/service/CrmWebhookClientTest.java b/src/test/java/org/apache/fineract/selfservice/support/service/CrmWebhookClientTest.java
+new file mode 100644
+index 0000000..6ad0f02
+--- /dev/null
++++ b/src/test/java/org/apache/fineract/selfservice/support/service/CrmWebhookClientTest.java
+@@ -0,0 +1,97 @@
++/**
++ * Copyright since 2026 Mifos Initiative
++ *
++ * <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
++ * of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
++ */
++package org.apache.fineract.selfservice.support.service;
++
++import static org.junit.jupiter.api.Assertions.assertEquals;
++import static org.junit.jupiter.api.Assertions.assertFalse;
++import static org.junit.jupiter.api.Assertions.assertNull;
++import static org.junit.jupiter.api.Assertions.assertThrows;
++
++import com.sun.net.httpserver.Headers;
++import com.sun.net.httpserver.HttpServer;
++import java.io.IOException;
++import java.net.InetAddress;
++import java.net.InetSocketAddress;
++import java.net.URI;
++import java.nio.charset.StandardCharsets;
++import org.junit.jupiter.api.AfterEach;
++import org.junit.jupiter.api.BeforeEach;
++import org.junit.jupiter.api.Test;
++
++class CrmWebhookClientTest {
++
++  private final CrmWebhookClient client = new CrmWebhookClient();
++  private HttpServer server;
++  private int status = 200;
++  private Headers headers;
++  private String body;
++
++  @BeforeEach
++  void setUp() throws IOException {
++    server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
++    server.createContext(
++        "/",
++        exchange -> {
++          headers = exchange.getRequestHeaders();
++          body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
++          exchange.sendResponseHeaders(status, -1);
++          exchange.close();
++        });
++    server.start();
++  }
++
++  @AfterEach
++  void tearDown() {
++    server.stop(0);
++  }
++
++  private SupportSettings.Crm crm(final String header, final String key, final String secret) {
++    final URI url = URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/hook");
++    return new SupportSettings.Crm(url, header, key, secret, true);
++  }
++
++  @Test
++  void sendsTheEventSignedAndWithItsId() throws Exception {
++    client.send(crm("Authorization", "fake-key", "fake-secret"), "UNE-1", "{\"a\":\"ñ\"}");
++    assertEquals("{\"a\":\"ñ\"}", body);
++    assertEquals("Bearer fake-key", headers.getFirst("Authorization"));
++    assertEquals("UNE-1", headers.getFirst(CrmWebhookClient.ID_HEADER));
++    assertEquals(
++        CrmEvent.signature(
++            "fake-secret", headers.getFirst(CrmWebhookClient.TIMESTAMP_HEADER), body),
++        headers.getFirst(CrmWebhookClient.SIGNATURE_HEADER));
++  }
++
++  @Test
++  void anotherHeaderCarriesTheKeyAsIs() throws Exception {
++    client.send(crm("X-Api-Key", "fake-key", ""), "UNE-1", "{}");
++    assertEquals("fake-key", headers.getFirst("X-Api-Key"));
++    assertNull(headers.getFirst("Authorization"));
++    assertNull(headers.getFirst(CrmWebhookClient.SIGNATURE_HEADER));
++  }
++
++  @Test
++  void anErrorOrARedirectOfTheCrmIsAFailure() {
++    for (final int answer : new int[] {302, 401, 500}) {
++      status = answer;
++      final IOException e =
++          assertThrows(
++              IOException.class,
++              () -> client.send(crm("Authorization", "fake-key", ""), "UNE-1", "{}"));
++      assertEquals("The CRM answered HTTP " + answer, e.getMessage());
++    }
++  }
++
++  @Test
++  void aKeyThatCannotBeAHeaderIsNotRepeatedInTheError() {
++    final IOException e =
++        assertThrows(
++            IOException.class,
++            () -> client.send(crm("Authorization", "fake\nkey", ""), "UNE-1", "{}"));
++    assertFalse(e.getMessage().contains("fake"));
++  }
++}
+diff --git a/src/test/java/org/apache/fineract/selfservice/support/service/SupportMessagesTest.java b/src/test/java/org/apache/fineract/selfservice/support/service/SupportMessagesTest.java
+new file mode 100644
+index 0000000..bc17701
+--- /dev/null
++++ b/src/test/java/org/apache/fineract/selfservice/support/service/SupportMessagesTest.java
+@@ -0,0 +1,53 @@
++/**
++ * Copyright since 2026 Mifos Initiative
++ *
++ * <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
++ * of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
++ */
++package org.apache.fineract.selfservice.support.service;
++
++import static org.junit.jupiter.api.Assertions.assertEquals;
++import static org.junit.jupiter.api.Assertions.assertFalse;
++import static org.junit.jupiter.api.Assertions.assertTrue;
++
++import org.apache.fineract.selfservice.support.SupportRequests;
++import org.junit.jupiter.api.Test;
++
++class SupportMessagesTest {
++
++  @Test
++  void theAreaGetsTheFolioTheContactAndTheMessage() {
++    final SupportMessages.Email email =
++        SupportMessages.forArea(
++            SupportRequests.sample("ana@example.org", "es", "Cargo", "No lo reconozco.\nGracias"));
++    assertEquals("[UNE-20261224-7K3M9Q] Cargo", email.subject());
++    assertTrue(email.body().contains("Fecha: 24/12/2026 00:39"));
++    assertTrue(email.body().contains("Correo: ana@example.org"));
++    assertTrue(email.body().contains("No lo reconozco.\nGracias"));
++  }
++
++  @Test
++  void theSubjectCannotAddHeadersOrFields() {
++    final SupportMessages.Email email =
++        SupportMessages.forArea(
++            SupportRequests.sample(null, "es", "Hola\r\nBcc: x@example.org", "Mensaje"));
++    assertFalse(email.subject().contains("\n") || email.subject().contains("\r"));
++    assertTrue(email.body().contains("Asunto: Hola Bcc: x@example.org"));
++    assertTrue(email.body().contains("contáctalo por teléfono"));
++  }
++
++  @Test
++  void theAcknowledgementIsInTheLanguageOfThePersonAndDoesNotRepeatTheMessage() {
++    final SupportMessages.Email spanish =
++        SupportMessages.forCustomer(
++            SupportRequests.sample("ana@example.org", "es", "Cargo", "Texto privado"));
++    final SupportMessages.Email english =
++        SupportMessages.forCustomer(
++            SupportRequests.sample("ana@example.org", "en", "Charge", "Private text"));
++    assertTrue(spanish.body().startsWith("Hola Ana,"));
++    assertTrue(spanish.body().contains("UNE-20261224-7K3M9Q"));
++    assertFalse(spanish.body().contains("Texto privado"));
++    assertTrue(english.body().startsWith("Hello Ana,"));
++    assertFalse(english.body().contains("Private text"));
++  }
++}
+diff --git a/src/test/java/org/apache/fineract/selfservice/support/service/SupportRequestServiceTest.java b/src/test/java/org/apache/fineract/selfservice/support/service/SupportRequestServiceTest.java
+new file mode 100644
+index 0000000..624d461
+--- /dev/null
++++ b/src/test/java/org/apache/fineract/selfservice/support/service/SupportRequestServiceTest.java
+@@ -0,0 +1,152 @@
++/**
++ * Copyright since 2026 Mifos Initiative
++ *
++ * <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
++ * of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
++ */
++package org.apache.fineract.selfservice.support.service;
++
++import static org.junit.jupiter.api.Assertions.assertEquals;
++import static org.junit.jupiter.api.Assertions.assertThrows;
++import static org.junit.jupiter.api.Assertions.assertTrue;
++import static org.mockito.ArgumentMatchers.any;
++import static org.mockito.ArgumentMatchers.anyString;
++import static org.mockito.ArgumentMatchers.eq;
++import static org.mockito.Mockito.never;
++import static org.mockito.Mockito.verify;
++import static org.mockito.Mockito.verifyNoInteractions;
++import static org.mockito.Mockito.when;
++
++import java.time.LocalDateTime;
++import java.util.HashMap;
++import java.util.Map;
++import java.util.Optional;
++import java.util.Set;
++import org.apache.fineract.infrastructure.core.util.TransactionDateUtil;
++import org.apache.fineract.selfservice.activity.domain.ActivityOutcome;
++import org.apache.fineract.selfservice.activity.domain.ActivityType;
++import org.apache.fineract.selfservice.activity.service.ActivityLogService;
++import org.apache.fineract.selfservice.support.SupportRequests;
++import org.apache.fineract.selfservice.support.domain.SupportDelivery.Target;
++import org.apache.fineract.selfservice.support.domain.SupportRequest;
++import org.apache.fineract.selfservice.support.domain.SupportTopic;
++import org.apache.fineract.selfservice.support.exception.SupportException;
++import org.junit.jupiter.api.BeforeEach;
++import org.junit.jupiter.api.Test;
++import org.junit.jupiter.api.extension.ExtendWith;
++import org.mockito.Mock;
++import org.mockito.junit.jupiter.MockitoExtension;
++import org.mockito.junit.jupiter.MockitoSettings;
++import org.mockito.quality.Strictness;
++import org.springframework.transaction.PlatformTransactionManager;
++import org.springframework.transaction.support.TransactionTemplate;
++
++@ExtendWith(MockitoExtension.class)
++@MockitoSettings(strictness = Strictness.LENIENT)
++class SupportRequestServiceTest {
++
++  private static final SupportRequestService.Draft DRAFT =
++      new SupportRequestService.Draft(
++          "11111111-2222-4333-8444-555555555555",
++          SupportTopic.UNE,
++          "MOBILE",
++          "es",
++          "Cargo",
++          "No lo reconozco");
++
++  @Mock private SupportRequestRepository repository;
++  @Mock private SupportSettingsProvider settingsProvider;
++  @Mock private SupportDeliveryService deliveryService;
++  @Mock private ActivityLogService activityLogService;
++  @Mock private TransactionDateUtil transactionDateUtil;
++  @Mock private PlatformTransactionManager transactionManager;
++
++  private final Map<String, String> properties = new HashMap<>();
++  private SupportRequestService service;
++
++  @BeforeEach
++  void setUp() {
++    properties.put("enabled", "true");
++    properties.put("uneEmail", "une@example.org");
++    when(settingsProvider.current())
++        .thenAnswer(call -> SupportSettings.fromProperties(properties));
++    when(transactionDateUtil.getCurrentTenantLocalDateTime())
++        .thenReturn(LocalDateTime.of(2026, 12, 24, 0, 39));
++    when(repository.findByRequestId(any(), anyString())).thenReturn(Optional.empty());
++    when(repository.insert(any(), any())).thenReturn(77L);
++    service =
++        new SupportRequestService(
++            repository,
++            settingsProvider,
++            deliveryService,
++            activityLogService,
++            transactionDateUtil,
++            new TransactionTemplate(transactionManager));
++  }
++
++  private SupportRequest submit(final String email) {
++    return service.submit(
++        5L,
++        9L,
++        new SupportRequest.Contact("Ana", "Prueba", email, "5500000000", "000000009"),
++        DRAFT);
++  }
++
++  @Test
++  void storesTheRequestWritesTheActivityAndSendsIt() {
++    final SupportRequest request = submit("ana@example.org");
++    assertTrue(request.folio().startsWith("UNE-20261224-"));
++    verify(repository).insert(any(), eq(Set.of(Target.AREA_EMAIL, Target.CUSTOMER_EMAIL)));
++    verify(activityLogService)
++        .record(
++            ActivityType.SUPPORT_REQUEST_SENT,
++            ActivityOutcome.SUCCESS,
++            5L,
++            9L,
++            Map.of("folio", request.folio(), "topic", "UNE"));
++    verify(deliveryService).deliverSoon(77L);
++  }
++
++  @Test
++  void theCrmGetsTheEventOnlyWhenItIsConfigured() {
++    properties.put("crmEnabled", "true");
++    properties.put("crmUrl", "https://crm.example.org/hook");
++    submit(null);
++    verify(repository).insert(any(), eq(Set.of(Target.AREA_EMAIL, Target.CRM)));
++  }
++
++  @Test
++  void aRepeatedRequestReturnsTheSameFolio() {
++    final SupportRequest first = SupportRequests.sample(null, "es", "Cargo", "No lo reconozco");
++    when(repository.findByRequestId(5L, DRAFT.requestId())).thenReturn(Optional.of(first));
++    assertEquals(first.folio(), submit(null).folio());
++    verify(repository, never()).insert(any(), any());
++    verifyNoInteractions(activityLogService, deliveryService);
++  }
++
++  @Test
++  void anAreaThatIsOffAnswersUnavailable() {
++    properties.put("enabled", "false");
++    assertEquals(
++        400, assertThrows(SupportException.class, () -> submit(null)).getHttpStatus());
++    verify(repository, never()).insert(any(), any());
++  }
++
++  @Test
++  void overTheHourlyLimitAnswers429() {
++    when(repository.countSince(any(), any())).thenReturn(5);
++    assertEquals(
++        429, assertThrows(SupportException.class, () -> submit(null)).getHttpStatus());
++    verify(repository, never()).insert(any(), any());
++  }
++
++  @Test
++  void anUnknownFolioIsNotFound() {
++    when(repository.findByFolio(any(), anyString())).thenReturn(Optional.empty());
++    for (final String folio : new String[] {null, "x", "UNE-20261224-7K3M9Q"}) {
++      assertEquals(
++          404,
++          assertThrows(SupportException.class, () -> service.find(5L, folio)).getHttpStatus());
++    }
++  }
++}
+diff --git a/src/test/java/org/apache/fineract/selfservice/support/service/SupportSettingsTest.java b/src/test/java/org/apache/fineract/selfservice/support/service/SupportSettingsTest.java
+new file mode 100644
+index 0000000..c34f585
+--- /dev/null
++++ b/src/test/java/org/apache/fineract/selfservice/support/service/SupportSettingsTest.java
+@@ -0,0 +1,81 @@
++/**
++ * Copyright since 2026 Mifos Initiative
++ *
++ * <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
++ * of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
++ */
++package org.apache.fineract.selfservice.support.service;
++
++import static org.junit.jupiter.api.Assertions.assertEquals;
++import static org.junit.jupiter.api.Assertions.assertFalse;
++import static org.junit.jupiter.api.Assertions.assertTrue;
++
++import java.util.HashMap;
++import java.util.Map;
++import org.apache.fineract.selfservice.support.domain.SupportTopic;
++import org.junit.jupiter.api.Test;
++
++class SupportSettingsTest {
++
++  private static SupportSettings with(final String... keyValues) {
++    final Map<String, String> properties = new HashMap<>();
++    for (int i = 0; i < keyValues.length; i += 2) {
++      properties.put(keyValues[i], keyValues[i + 1]);
++    }
++    return SupportSettings.fromProperties(properties);
++  }
++
++  @Test
++  void isOffUntilTheTenantSwitchesItOn() {
++    assertFalse(SupportSettings.defaults().enabled());
++    assertTrue(with("uneEmail", "une@example.org").emailOf(SupportTopic.UNE).isEmpty());
++    assertEquals(
++        "une@example.org",
++        with("enabled", "true", "uneEmail", " une@example.org ")
++            .emailOf(SupportTopic.UNE)
++            .orElseThrow());
++  }
++
++  @Test
++  void anAreaWithoutAValidMailboxIsNotOffered() {
++    final SupportSettings settings =
++        with("enabled", "true", "uneEmail", "une@example.org, x@example.org", "arcoEmail", "");
++    for (final SupportTopic topic : SupportTopic.values()) {
++      assertTrue(settings.emailOf(topic).isEmpty(), topic.name());
++    }
++  }
++
++  @Test
++  void theCrmNeedsASwitchAndHttps() {
++    final String url = "https://crm.example.org/hook";
++    assertTrue(with("crmUrl", url).crm().isEmpty());
++    assertTrue(with("crmEnabled", "true").crm().isEmpty());
++    assertTrue(with("crmEnabled", "true", "crmUrl", "http://crm.example.org").crm().isEmpty());
++    assertTrue(with("crmEnabled", "true", "crmUrl", "not a url").crm().isEmpty());
++    assertTrue(with("crmEnabled", "true", "crmUrl", "http://localhost:3000/x").crm().isPresent());
++    final SupportSettings.Crm crm = with("crmEnabled", "true", "crmUrl", url).crm().orElseThrow();
++    assertEquals(url, crm.url().toString());
++    assertEquals("Authorization", crm.apiKeyHeader());
++    assertTrue(crm.includeMessage());
++  }
++
++  @Test
++  void theCredentialsOfTheCrmAreNeverPrinted() {
++    final String printed =
++        with(
++                "crmEnabled", "true",
++                "crmUrl", "https://crm.example.org",
++                "crmApiKey", "fake-key",
++                "crmSecret", "fake-secret")
++            .toString();
++    assertFalse(printed.contains("fake"), printed);
++  }
++
++  @Test
++  void theHourlyLimitStaysInItsRange() {
++    assertEquals(5, with().maxPerHour());
++    assertEquals(5, with("maxPerHour", "many").maxPerHour());
++    assertEquals(1, with("maxPerHour", "0").maxPerHour());
++    assertEquals(100, with("maxPerHour", "5000").maxPerHour());
++  }
++}

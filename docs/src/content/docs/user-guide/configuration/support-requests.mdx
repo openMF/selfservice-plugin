@@ -1,0 +1,108 @@
+---
+title: Contact requests
+description: Messages from the help section to the areas of the institution, by e-mail and to a CRM, with a folio
+---
+
+# Contact requests
+
+The help section of an app can send a message to one of three areas. Each request gets a folio, is sent by e-mail to the area through the tenant's own SMTP server, can be sent as an event to a CRM, and appears in the activity history of the person.
+
+| Topic | Area | Folio | Mailbox property |
+|---|---|---|---|
+| `CUSTOMER_SERVICE` | Customer service | `ATN-…` | `customerServiceEmail` |
+| `UNE` | Specialised unit for claims and queries (*Unidad Especializada de Atención a Usuarios*) | `UNE-…` | `uneEmail` |
+| `ARCO` | Personal data protection: access, rectification, cancellation, objection | `ARCO-…` | `arcoEmail` |
+
+## Endpoints
+
+All of them need a self-service session.
+
+```
+GET  /v1/self/support/topics?locale=es
+     → {"enabled":true,"topics":[{"key":"UNE","name":"…","email":"une@…"}],"replyTo":"a***@example.org"}
+
+POST /v1/self/support/requests
+     {"requestId":"UUID","topic":"UNE","subject":"3 to 80","message":"10 to 2000","channel":"MOBILE","locale":"es"}
+     → 201 {"folio":"UNE-20261224-7K3M9Q","topic":"UNE","status":"RECEIVED","createdAt":"2026-12-24T00:39"}
+
+GET  /v1/self/support/requests/{folio}
+     → the same plus subject and message; status is SENT once the e-mail reached the mail server
+```
+
+- `requestId` is chosen by the client. Sending it again returns the first folio, so a client that lost the answer can safely repeat the request.
+- The name, e-mail, phone and account number come from the records of the institution. The client cannot send them, nor choose the mailbox.
+- Errors: `400 error.msg.selfservice.support.unavailable` (off, or the area has no mailbox), `429 error.msg.selfservice.support.rate.limited` with `Retry-After`, `404 error.msg.selfservice.support.not.found` (also for the folio of another user).
+- The activity type is `SUPPORT_REQUEST_SENT`; its details are only `folio` and `topic`.
+
+## Configuration
+
+External service `SELF_SERVICE_SUPPORT` of each tenant (Liquibase `107`). It is seeded **off**: review the mailboxes first.
+
+| Property | Default | Meaning |
+|---|---|---|
+| `enabled` | `false` | Accept requests |
+| `uneEmail`, `arcoEmail`, `customerServiceEmail` | `une@`, `arco@`, `atencion@mifos.org` | Mailbox of each area; an empty or invalid one hides the area |
+| `acknowledgeCustomer` | `true` | E-mail the folio to the person |
+| `maxPerHour` | `5` | Requests per user and hour (1 to 100) |
+| `crmEnabled` | `false` | Send an event per request |
+| `crmUrl` | `https://apis.mifos.community/1.0/crm` | `https` only (plain `http` just for `localhost`) |
+| `crmApiKey` | empty | Credential of the webhook |
+| `crmApiKeyHeader` | `Authorization` | Header that carries it; `Bearer ` is added only for `Authorization` |
+| `crmSecret` | empty | Key of the signature; empty means not signed |
+| `crmIncludeMessage` | `true` | `false` sends the folio and the subject but not the text |
+
+```sql
+UPDATE c_external_service_properties SET value = 'true'
+WHERE name = 'enabled'
+  AND external_service_id = (SELECT id FROM c_external_service WHERE name = 'SELF_SERVICE_SUPPORT');
+```
+
+## E-mails
+
+Plain text. The one for the area has the folio in the subject and `Reply-To` set to the e-mail of the person, so the area answers from its usual mail client. The acknowledgement has `Reply-To` set to the area and does not repeat the message.
+
+## CRM event
+
+`POST` to `crmUrl`:
+
+```json
+{
+  "event": "support.request.created", "version": 1,
+  "id": "UNE-20261224-7K3M9Q", "occurredAt": "2026-12-24T06:39:00Z", "tenant": "default",
+  "folio": "UNE-20261224-7K3M9Q", "topic": "UNE", "topicName": "Unidad Especializada de Atención a Usuarios",
+  "channel": "MOBILE", "language": "es", "subject": "…", "message": "…",
+  "person": {"email": "ana@example.org", "firstName": "Ana", "lastName": "…", "phone": "…", "clientId": 9, "accountNumber": "000000009"}
+}
+```
+
+- Any `2xx` is a success. Redirects are not followed.
+- `X-Webhook-Id` is the folio and is the same in every attempt: use it to ignore an event you already have.
+- With `crmSecret`, `X-Webhook-Signature` is `sha256=` and the hex HMAC-SHA256 of the timestamp header, a dot and the body. Verify it, and reject timestamps older than a few minutes.
+
+### Twenty
+
+Create a workflow in Twenty with a webhook trigger (`POST`), and use the URL it gives, or the gateway address in front of it, as `crmUrl`. In the workflow: find or create the person whose e-mail is `person.email`, then create a note or a task with the folio, the topic, the subject and the message, linked to that person. The event is not in the format of the REST API of Twenty, so do not point `crmUrl` at `/rest/…`.
+
+## Delivery and follow-up
+
+The request and what is left to send are stored together, so a mail server or a CRM that is down never loses one. The first attempt is immediate; then the job retries every pending item after 2 min, 5 min, 15 min, 1 h, 4 h, 12 h and 24 h, on batch-enabled instances. After eight attempts it stays `FAILED`. In rare cases (a node that stops while sending) something can be sent twice, with the same folio.
+
+```sql
+-- what did not go out
+SELECT r.folio, d.target, d.status, d.attempts, d.last_error
+FROM m_selfservice_support_delivery d JOIN m_selfservice_support_request r ON r.id = d.support_request_id
+WHERE d.status <> 'SENT' ORDER BY r.id;
+
+-- try the failed ones again
+UPDATE m_selfservice_support_delivery SET status = 'PENDING', attempts = 0, next_attempt_at = '2000-01-01 00:00:00'
+WHERE status = 'FAILED';
+```
+
+| Environment property | Default | Meaning |
+|---|---|---|
+| `mifos.self.service.support.delivery.enabled` | `true` | Run the retry job |
+| `mifos.self.service.support.delivery.delay` | `60000` | Milliseconds between runs |
+
+## Privacy
+
+`m_selfservice_support_request` holds what customers wrote and their contact data. The plugin never deletes it: apply the retention period of the institution. The activity history has its own, shorter retention (90 days by default), so an old folio can leave the history while the request is still stored.

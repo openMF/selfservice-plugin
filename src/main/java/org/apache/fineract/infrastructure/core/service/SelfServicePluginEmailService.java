@@ -183,6 +183,40 @@ public class SelfServicePluginEmailService implements PlatformEmailService {
   }
 
   /**
+   * Sends a plain text email through the SMTP server of the tenant, with a reply address.
+   *
+   * @param to the recipient
+   * @param replyTo who gets the answers, or {@code null} for the sender
+   * @param subject the subject, in one line
+   * @param body the plain text body
+   * @throws PlatformEmailSendException if the email fails to send or SMTP is not configured
+   */
+  public void sendTextEmail(
+      final String to, final String replyTo, final String subject, final String body) {
+    try {
+      final SMTPCredentialsData smtpCredentialsData = resolveSmtpCredentials();
+      final JavaMailSenderImpl mailSender = configureMailSender(smtpCredentialsData);
+      // Without limits a mail server that hangs would keep the sending thread for ever.
+      final Properties props = mailSender.getJavaMailProperties();
+      props.put("mail.smtp.connectiontimeout", "10000");
+      props.put("mail.smtp.timeout", "20000");
+      props.put("mail.smtp.writetimeout", "20000");
+      final MimeMessage mimeMessage = mailSender.createMimeMessage();
+      final MimeMessageHelper message = new MimeMessageHelper(mimeMessage, "UTF-8");
+      message.setFrom(smtpCredentialsData.getFromEmail());
+      message.setTo(to);
+      if (StringUtils.isNotBlank(replyTo)) {
+        message.setReplyTo(replyTo);
+      }
+      message.setSubject(subject);
+      message.setText(body, false);
+      mailSender.send(mimeMessage);
+    } catch (Exception e) {
+      throw new PlatformEmailSendException(e);
+    }
+  }
+
+  /**
    * Resolves SMTP credentials using a fallback chain:
    *
    * <ol>
