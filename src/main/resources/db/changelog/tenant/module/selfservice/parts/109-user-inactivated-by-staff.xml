@@ -16,8 +16,8 @@
     <!--
         MX-827: records that staff inactivated a self-service user. The "enabled" flag alone cannot
         tell that apart from a new user who has not confirmed the sign-up yet.
-        Existing disabled users who signed in at some point were active before, so they are marked.
-        Disabled users without any recorded sign-in stay unmarked and can still confirm.
+        Existing disabled users who confirmed their sign-up or signed in at some point were active
+        before, so they are marked. The other disabled users stay unmarked and can still confirm.
     -->
 
     <changeSet id="ss-0109-1" author="fineract">
@@ -63,6 +63,18 @@
         <update tableName="m_appselfservice_user">
             <column name="inactivated_by_staff" valueBoolean="true"/>
             <where>enabled = false AND is_deleted = false AND id IN (SELECT appuser_id FROM m_selfservice_device_fingerprint GROUP BY appuser_id HAVING MAX(last_seen_at) &gt; MIN(first_seen_at))</where>
+        </update>
+    </changeSet>
+
+    <changeSet id="ss-0109-5" author="fineract">
+        <preConditions onFail="MARK_RAN">
+            <tableExists tableName="m_selfservice_onboarding_step"/>
+            <tableExists tableName="m_selfservice_onboarding_step_def"/>
+        </preConditions>
+        <comment>Disabled users who confirmed their sign-up. Unlike the logins, this record is never purged.</comment>
+        <update tableName="m_appselfservice_user">
+            <column name="inactivated_by_staff" valueBoolean="true"/>
+            <where>enabled = false AND is_deleted = false AND id IN (SELECT s.appuser_id FROM m_selfservice_onboarding_step s JOIN m_selfservice_onboarding_step_def d ON d.id = s.step_def_id WHERE d.step_code = 'CONFIRMATION_CODE' AND s.status = 'COMPLETED')</where>
         </update>
     </changeSet>
 </databaseChangeLog>

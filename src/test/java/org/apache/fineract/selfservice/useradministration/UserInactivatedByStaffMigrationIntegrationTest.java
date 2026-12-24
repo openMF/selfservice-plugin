@@ -26,13 +26,14 @@ class UserInactivatedByStaffMigrationIntegrationTest {
 
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
-  void marksOnlyDisabledUsersWhoSignedInBefore_andIsRepeatable(boolean mariaDb) throws Exception {
+  void marksOnlyDisabledUsersWhoWereActiveBefore_andIsRepeatable(boolean mariaDb) throws Exception {
     try (GenericContainer<?> database = newDatabase(mariaDb)) {
       database.start();
       final var dataSource = dataSource(database);
       final var jdbc = new JdbcTemplate(dataSource);
       createUserTable(jdbc);
       migrate(dataSource, "085-create-activity-table.xml");
+      migrate(dataSource, "068-add-onboarding-workflow.xml");
       jdbc.execute("CREATE TABLE self_service_auth_token (user_id BIGINT NOT NULL)");
       jdbc.execute(
           "CREATE TABLE m_selfservice_device_fingerprint (appuser_id BIGINT NOT NULL,"
@@ -44,6 +45,9 @@ class UserInactivatedByStaffMigrationIntegrationTest {
       addUser(jdbc, 5, false, false); // never confirmed: only the sign-up device
       addUser(jdbc, 6, false, false); // never confirmed: only a failed login
       addUser(jdbc, 7, false, true); // deleted, signed in
+      addUser(jdbc, 8, false, false); // disabled, confirmed, sign-ins already purged
+      addUser(jdbc, 9, false, false); // never confirmed: the confirmation step is pending
+      addUser(jdbc, 10, true, false); // active, confirmed
       addActivity(jdbc, 1, "LOGIN", "SUCCESS");
       addActivity(jdbc, 2, "LOGIN", "SUCCESS");
       addActivity(jdbc, 6, "LOGIN_FAILED", "FAILURE");
@@ -51,14 +55,19 @@ class UserInactivatedByStaffMigrationIntegrationTest {
       jdbc.update("INSERT INTO self_service_auth_token (user_id) VALUES (3)");
       addDevice(jdbc, 4, "2026-12-02 10:00:00");
       addDevice(jdbc, 5, "2026-12-01 10:00:00");
+      addDevice(jdbc, 8, "2026-12-01 10:00:00");
+      addStep(jdbc, 8, "CONFIRMATION_CODE", "COMPLETED");
+      addStep(jdbc, 9, "PASSWORD_SETUP", "COMPLETED");
+      addStep(jdbc, 9, "CONFIRMATION_CODE", "PENDING");
+      addStep(jdbc, 10, "CONFIRMATION_CODE", "COMPLETED");
 
       migrate(dataSource, CHANGELOG);
       migrate(dataSource, CHANGELOG);
 
-      assertThat(markedUsers(jdbc)).containsExactly(2L, 3L, 4L);
+      assertThat(markedUsers(jdbc)).containsExactly(2L, 3L, 4L, 8L);
       // Rows written without the column start unmarked.
-      addUser(jdbc, 8, false, false);
-      assertThat(markedUsers(jdbc)).containsExactly(2L, 3L, 4L);
+      addUser(jdbc, 11, false, false);
+      assertThat(markedUsers(jdbc)).containsExactly(2L, 3L, 4L, 8L);
     }
   }
 
@@ -117,6 +126,16 @@ class UserInactivatedByStaffMigrationIntegrationTest {
             + ", '2026-12-01 10:00:00', '"
             + lastSeenAt
             + "')");
+  }
+
+  private static void addStep(JdbcTemplate jdbc, long userId, String stepCode, String status) {
+    jdbc.update(
+        "INSERT INTO m_selfservice_onboarding_step (appuser_id, step_def_id, status, created_at,"
+            + " updated_at) SELECT ?, id, ?, '2026-12-01 10:00:00', '2026-12-01 10:00:00' FROM"
+            + " m_selfservice_onboarding_step_def WHERE step_code = ?",
+        userId,
+        status,
+        stepCode);
   }
 
   private static GenericContainer<?> newDatabase(boolean mariaDb) {
