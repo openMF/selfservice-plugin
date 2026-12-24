@@ -45,7 +45,7 @@ Seeded by Liquibase (`096-transaction-pin.xml`):
 | Property | Default | Meaning |
 |---|---|---|
 | `enabled` | `false` | Feature switch |
-| `protectedActions` | `TPT_TRANSFER,OWN_TRANSFER,CONFIRM_TRANSFER,APPROVE_SECOND_SIGNATURE,ADD_BENEFICIARY,UPDATE_BENEFICIARY,DELETE_BENEFICIARY,SEND_REMITTANCE` | Operations that need the PIN (only these eight are accepted). Tenants that still have the stock value get the newer actions added by migrations 099 and 100; a narrowed or custom list is never changed |
+| `protectedActions` | `TPT_TRANSFER,OWN_TRANSFER,CONFIRM_TRANSFER,APPROVE_SECOND_SIGNATURE,ADD_BENEFICIARY,UPDATE_BENEFICIARY,DELETE_BENEFICIARY,SEND_REMITTANCE,UPDATE_TRANSACTION_PROFILE` | Operations that need the PIN (only these nine are accepted). Tenants that still have the stock value get the newer actions added by migrations 099, 100 and 111; a narrowed or custom list is never changed |
 | `maxAttempts` | `5` | Wrong PINs before the lock (3–10). Per user; survives new challenges, sessions and restarts |
 | `lockoutSeconds` | `1800` | Lock duration (60–86400) |
 | `challengeTtlSeconds` | `120` | Life of an authorization challenge (30–600) |

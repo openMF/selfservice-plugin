@@ -69,7 +69,8 @@ public record TransactionPinSettings(
           StepUpAction.ADD_BENEFICIARY,
           StepUpAction.UPDATE_BENEFICIARY,
           StepUpAction.DELETE_BENEFICIARY,
-          StepUpAction.SEND_REMITTANCE);
+          StepUpAction.SEND_REMITTANCE,
+          StepUpAction.UPDATE_TRANSACTION_PROFILE);
 
   static final Set<StepUpAction> DEFAULT_PROTECTED_ACTIONS = ELIGIBLE_ACTIONS;
 

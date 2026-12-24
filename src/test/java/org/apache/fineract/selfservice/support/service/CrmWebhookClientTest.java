@@ -82,7 +82,7 @@ class CrmWebhookClientTest {
           assertThrows(
               IOException.class,
               () -> client.send(crm("Authorization", "fake-key", ""), "UNE-1", "{}"));
-      assertEquals("The CRM answered HTTP " + answer, e.getMessage());
+      assertEquals("The webhook answered HTTP " + answer, e.getMessage());
     }
   }
 

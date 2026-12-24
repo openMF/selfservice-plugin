@@ -463,7 +463,8 @@ public class TransactionPinService {
       throw TransactionPinException.misconfigured();
     }
     authorize.run();
-    // Consuming the verification code clears the persistence context. The PIN is loaded again, under
+    // Consuming the verification code clears the persistence context. The PIN is loaded again,
+    // under
     // the lock this transaction already holds, so both saves below work on its current version.
     credential =
         credentialRepository

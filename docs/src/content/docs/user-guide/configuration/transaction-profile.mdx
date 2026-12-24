@@ -1,0 +1,86 @@
+---
+title: Transaction profile
+description: Operations a client expects to do with the account, updated by the client and sent to the transaction monitoring
+---
+
+# Transaction profile
+
+What a client declares about income, activity and the operations expected in a month. The client reads it and updates it in the self-service apps, without visiting a branch.
+
+## Endpoints for the client
+
+All of them need a self-service session.
+
+```
+GET /v1/self/transaction-profile?locale=es
+    → {"enabled":true,"authentication":"PIN","profile":{…,"updatedAt":"…"},"pending":null,
+       "catalogs":{…},"currency":"MXN","maxAmount":10000000,"maxCount":500,
+       "declaration":{"version":"2026-12","text":"Confirmo y estoy de acuerdo…"}}
+
+PUT /v1/self/transaction-profile
+    X-Transaction-Authorization: <grant>      (or X-Step-Up-Token)
+    {"requestId":"UUID","channel":"MOBILE","declarationAccepted":true,"declarationVersion":"2026-12",
+     "economicActivity":"EMPLOYEE","sourceOfFunds":"SALARY","monthlyIncome":18500,"accountPurpose":"PAYROLL",
+     "monthlyDepositCount":4,"monthlyDepositAmount":18500,
+     "monthlyWithdrawalCount":12,"monthlyWithdrawalAmount":11500,
+     "cashOperations":true,"internationalTransfers":false}
+    → {"folio":"PRF-20261224-7K3M9Q","status":"APPLIED","channel":"MOBILE","createdAt":"…"}
+
+GET /v1/self/transaction-profile/history?offset=0      → {"items":[…],"hasMore":false}
+```
+
+- `profile` is `null` until something is declared. The first `PUT` is the first declaration.
+- **Authorization.** Always required: the transaction PIN when it protects `UPDATE_TRANSACTION_PROFILE`; otherwise a verification code, whatever the list of protected actions of `SELF_SERVICE_STEP_UP` says. If both features are off, `authentication` is `null` and every update is refused. The grant is bound to the ten values.
+- `status` is `PENDING_REVIEW` when a review rule is met; the previous profile stays in force and another update is refused with `409` until it is decided.
+- Sending the same `requestId` again returns the same change and does not need another grant.
+- Errors: `error.msg.selfservice.transactionprofile.` + `disabled`, `unchanged`, `no.client`, `authentication.unavailable` (400), `pending` (409), `rate.limited` (429).
+
+## Endpoints for staff
+
+| Endpoint | Permission |
+|---|---|
+| `GET /v1/selfservice/transaction-profiles/{clientId}` — profile and history | `READ_SELFSERVICE_TRANSACTION_PROFILE` |
+| `PUT /v1/selfservice/transaction-profiles/{clientId}` — register what was declared when the account was opened (`channel` `ONBOARDING` by default) or in a branch | `UPDATE_SELFSERVICE_TRANSACTION_PROFILE` |
+| `GET /v1/selfservice/transaction-profiles/reviews` — updates waiting for a review | `READ_SELFSERVICE_TRANSACTION_PROFILE` |
+| `POST /v1/selfservice/transaction-profiles/reviews/{folio}?command=approve` or `reject`, with an optional `{"note":"…"}` that the client never sees | `REVIEW_SELFSERVICE_TRANSACTION_PROFILE` |
+
+Liquibase creates the permissions and assigns them to no role.
+
+## Configuration
+
+External service `SELF_SERVICE_TRANSACTION_PROFILE` of each tenant (Liquibase `111`), seeded **off**. The rules are a starting point: Compliance has to set its own.
+
+| Property | Default | Meaning |
+|---|---|---|
+| `enabled` | `false` | Offer the profile |
+| `currency` | `MXN` | Currency of the declared amounts |
+| `maxAmount`, `maxCount` | `10000000`, `500` | Largest values the form accepts |
+| `maxPerDay` | `3` | Updates of one client in 24 hours (1–50) |
+| `reviewMode` | `HOLD` | `HOLD`: an update that meets a rule waits for staff. `FLAG`: it is applied at once and only marked for the monitoring |
+| `reviewIncreasePercent` | `100` | Rule `INCREASE`: income, deposits or withdrawals grow more than this percentage |
+| `reviewAmount` | `200000` | Rule `AMOUNT`: monthly deposits or withdrawals that go up and reach this amount |
+| `reviewIncomeRatio` | `3` | Rule `INCOME_RATIO`: deposits above this many times the income |
+| `reviewFrequency` | `3` | Rule `FREQUENCY`: from this update on in 90 days |
+| `reviewFields` | empty | Rule `FIELD`: fields whose change is always reviewed, e.g. `economicActivity,internationalTransfers` |
+| `syncEnabled`, `syncUrl` | `false`, empty | Send each change to the transaction monitoring (HTTPS) |
+| `syncApiKey`, `syncApiKeyHeader`, `syncSecret` | empty, `Authorization`, empty | Credentials and HMAC secret, as in the CRM of `SELF_SERVICE_SUPPORT` |
+
+`0` switches off any of the first four rules. The first declaration is only checked against `AMOUNT` and `INCOME_RATIO`.
+
+## Transaction monitoring
+
+Each change is posted as JSON with `X-Webhook-Id`, `X-Webhook-Timestamp` and `X-Webhook-Signature`, the same signature as the CRM events. It is retried up to 8 times, from 2 minutes to 24 hours apart. The same event can arrive twice: `id` identifies it.
+
+| `event` | When |
+|---|---|
+| `transaction-profile.updated` | A profile is in force: declared, registered by staff or approved |
+| `transaction-profile.review.pending` | An update waits for a review |
+| `transaction-profile.rejected` | A review rejected it |
+
+It carries `folio`, `clientId`, `channel`, `status`, `reviewReasons`, `changedFields`, and the `previous` and `current` values. Changes made while `syncEnabled` is off are not sent later. A system that reads the database can use `m_selfservice_transaction_profile`, with the amounts in columns.
+
+## Data
+
+- `m_selfservice_transaction_profile`: one row in force per client.
+- `m_selfservice_transaction_profile_change`: the history. Previous and new values, date and time (clock of the tenant and UTC), channel, how it was confirmed, version of the declaration, IP address, and the decision of the review. The plugin never deletes it.
+- The activity history of the client only gets the type and the folio.

@@ -27,8 +27,14 @@ public final class SupportFolio {
 
   public static String next(
       final SupportTopic topic, final LocalDate date, final RandomGenerator random) {
+    return next(topic.folioPrefix(), date, random);
+  }
+
+  /** For what is not a contact request; {@code prefix} has three or four capital letters. */
+  public static String next(
+      final String prefix, final LocalDate date, final RandomGenerator random) {
     final StringBuilder folio =
-        new StringBuilder(topic.folioPrefix())
+        new StringBuilder(prefix)
             .append('-')
             .append(date.format(DateTimeFormatter.BASIC_ISO_DATE))
             .append('-');

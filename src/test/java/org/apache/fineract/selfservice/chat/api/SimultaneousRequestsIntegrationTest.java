@@ -119,8 +119,7 @@ class SimultaneousRequestsIntegrationTest extends SelfServiceIntegrationTestBase
     setProperty(CHAT, "maxPerHour", "3");
     Session user = newUser();
 
-    List<Response> responses =
-        atOnce(() -> startChat(user, UUID.randomUUID().toString()));
+    List<Response> responses = atOnce(() -> startChat(user, UUID.randomUUID().toString()));
 
     assertEquals(3, responses.stream().filter(r -> r.statusCode() == 201).count());
     assertEquals(List.of(201, 429), statuses(responses));
@@ -307,17 +306,25 @@ class SimultaneousRequestsIntegrationTest extends SelfServiceIntegrationTestBase
         given(admin())
             .body(
                 Map.of(
-                    "officeId", 1,
-                    "legalFormId", 1,
-                    "firstname", "chat",
-                    "lastname", suffix,
-                    "externalId", "chat-" + suffix,
-                    "dateFormat", "dd MMMM yyyy",
-                    "locale", "en_GB",
-                    "active", true,
+                    "officeId",
+                    1,
+                    "legalFormId",
+                    1,
+                    "firstname",
+                    "chat",
+                    "lastname",
+                    suffix,
+                    "externalId",
+                    "chat-" + suffix,
+                    "dateFormat",
+                    "dd MMMM yyyy",
+                    "locale",
+                    "en_GB",
+                    "active",
+                    true,
                     "activationDate",
-                        LocalDate.now(ZoneId.of("UTC"))
-                            .format(DateTimeFormatter.ofPattern("dd MMMM yyyy"))))
+                    LocalDate.now(ZoneId.of("UTC"))
+                        .format(DateTimeFormatter.ofPattern("dd MMMM yyyy"))))
             .post(CP + "/clients")
             .then()
             .statusCode(200)

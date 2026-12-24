@@ -607,8 +607,7 @@ public class SelfServiceEnrollmentIntegrationTest extends SelfServiceIntegration
     String token = queryEnrollmentToken(username);
 
     Response response =
-        whileUserIsChanged(
-            username, "inactivated_by_staff = true", () -> confirmEnrollment(token));
+        whileUserIsChanged(username, "inactivated_by_staff = true", () -> confirmEnrollment(token));
 
     response
         .then()

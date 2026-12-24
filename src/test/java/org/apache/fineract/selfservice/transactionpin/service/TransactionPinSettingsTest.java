@@ -38,7 +38,8 @@ class TransactionPinSettingsTest {
             StepUpAction.ADD_BENEFICIARY,
             StepUpAction.UPDATE_BENEFICIARY,
             StepUpAction.DELETE_BENEFICIARY,
-            StepUpAction.SEND_REMITTANCE),
+            StepUpAction.SEND_REMITTANCE,
+            StepUpAction.UPDATE_TRANSACTION_PROFILE),
         s.protectedActions());
     assertFalse(s.requiresPin(StepUpAction.TPT_TRANSFER));
   }

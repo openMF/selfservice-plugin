@@ -34,6 +34,8 @@ final class StepUpMessages {
       case UPDATE_BENEFICIARY -> english ? "changing a beneficiary" : "cambio de beneficiario";
       case DELETE_BENEFICIARY -> english ? "removing a beneficiary" : "baja de beneficiario";
       case SEND_REMITTANCE -> english ? "sending a remittance" : "envío de remesa";
+      case UPDATE_TRANSACTION_PROFILE ->
+          english ? "transaction profile update" : "actualización del perfil transaccional";
     };
   }
 }

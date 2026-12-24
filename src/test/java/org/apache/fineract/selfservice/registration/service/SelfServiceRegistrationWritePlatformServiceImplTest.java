@@ -411,8 +411,7 @@ class SelfServiceRegistrationWritePlatformServiceImplTest {
     when(appSelfServiceUserRepository.findByIdForUpdate(7L)).thenReturn(Optional.of(user));
     String body = "{\"externalAuthenticationToken\":\"123456\"}";
 
-    assertThrows(
-        SelfServiceUserInactivatedException.class, () -> service.confirmEnrollment(body));
+    assertThrows(SelfServiceUserInactivatedException.class, () -> service.confirmEnrollment(body));
 
     verify(request, never()).markConsumed();
     verify(user, never()).enable();

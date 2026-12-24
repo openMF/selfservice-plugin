@@ -1,0 +1,331 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Copyright since 2026 Mifos Initiative
+    This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+    If a copy of the MPL was not distributed with this file, You can obtain one at
+    http://mozilla.org/MPL/2.0/.
+-->
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.24.xsd">
+
+    <!--
+        Transaction profile (/v1/self/transaction-profile): the operations a client expects to do with
+        the account. One row in force per client, and one row per change that is never updated in what
+        was declared, nor deleted: it is the history (previous and new values, date, time, channel and
+        how it was confirmed). The change row is also the outbox of the transaction monitoring; its
+        delivery times are UTC.
+    -->
+    <changeSet id="ss-0111-1" author="fineract">
+        <preConditions onFail="MARK_RAN">
+            <not>
+                <tableExists tableName="m_selfservice_transaction_profile_change"/>
+            </not>
+        </preConditions>
+        <comment>History of the transaction profiles.</comment>
+        <createTable tableName="m_selfservice_transaction_profile_change">
+            <column name="id" type="BIGINT" autoIncrement="true">
+                <constraints primaryKey="true" nullable="false"/>
+            </column>
+            <column name="folio" type="VARCHAR(30)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="request_id" type="VARCHAR(36)" remarks="Chosen by the client application: a repeated request is stored once">
+                <constraints nullable="false"/>
+            </column>
+            <column name="client_id" type="BIGINT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="appuser_id" type="BIGINT" remarks="Self-service user, null when staff registered it"/>
+            <column name="staff_id" type="BIGINT" remarks="Platform user that registered it"/>
+            <column name="channel" type="VARCHAR(20)" remarks="MOBILE, ONLINE_BANKING, ONBOARDING, BRANCH...">
+                <constraints nullable="false"/>
+            </column>
+            <column name="status" type="VARCHAR(20)" remarks="APPLIED, PENDING_REVIEW or REJECTED">
+                <constraints nullable="false"/>
+            </column>
+            <column name="previous_values" type="TEXT" remarks="JSON; null for the first declaration"/>
+            <column name="new_values" type="TEXT" remarks="JSON">
+                <constraints nullable="false"/>
+            </column>
+            <column name="changed_fields" type="VARCHAR(400)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="review_reasons" type="VARCHAR(100)"/>
+            <column name="authentication" type="VARCHAR(10)" remarks="PIN, CODE or STAFF">
+                <constraints nullable="false"/>
+            </column>
+            <column name="declaration_version" type="VARCHAR(20)"/>
+            <column name="ip_address" type="VARCHAR(64)"/>
+            <column name="created_at" type="DATETIME" remarks="Tenant clock">
+                <constraints nullable="false"/>
+            </column>
+            <column name="created_at_utc" type="DATETIME">
+                <constraints nullable="false"/>
+            </column>
+            <column name="decided_by" type="BIGINT"/>
+            <column name="decided_at" type="DATETIME" remarks="Tenant clock"/>
+            <column name="decision_note" type="VARCHAR(500)"/>
+            <column name="sync_status" type="VARCHAR(10)" remarks="OFF, PENDING, SENT or FAILED">
+                <constraints nullable="false"/>
+            </column>
+            <column name="sync_attempts" type="INT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="sync_next_at" type="DATETIME">
+                <constraints nullable="false"/>
+            </column>
+            <column name="synced_at" type="DATETIME"/>
+            <column name="sync_error" type="VARCHAR(200)"/>
+        </createTable>
+        <addUniqueConstraint tableName="m_selfservice_transaction_profile_change" columnNames="folio" constraintName="uq_ss_txn_profile_folio"/>
+        <addUniqueConstraint tableName="m_selfservice_transaction_profile_change" columnNames="client_id, request_id" constraintName="uq_ss_txn_profile_request"/>
+        <addForeignKeyConstraint baseTableName="m_selfservice_transaction_profile_change" baseColumnNames="client_id" constraintName="fk_ss_txn_profile_change_client" referencedTableName="m_client" referencedColumnNames="id"/>
+        <createIndex tableName="m_selfservice_transaction_profile_change" indexName="idx_ss_txn_profile_status">
+            <column name="status"/>
+        </createIndex>
+        <createIndex tableName="m_selfservice_transaction_profile_change" indexName="idx_ss_txn_profile_sync">
+            <column name="sync_status"/>
+            <column name="sync_next_at"/>
+        </createIndex>
+    </changeSet>
+
+    <changeSet id="ss-0111-2" author="fineract">
+        <preConditions onFail="MARK_RAN">
+            <not>
+                <tableExists tableName="m_selfservice_transaction_profile"/>
+            </not>
+        </preConditions>
+        <comment>Transaction profile in force of each client.</comment>
+        <createTable tableName="m_selfservice_transaction_profile">
+            <column name="client_id" type="BIGINT">
+                <constraints primaryKey="true" nullable="false"/>
+            </column>
+            <column name="profile_values" type="TEXT" remarks="JSON with every field; the columns below repeat what rules and reports need">
+                <constraints nullable="false"/>
+            </column>
+            <column name="economic_activity" type="VARCHAR(40)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="source_of_funds" type="VARCHAR(40)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="monthly_income" type="DECIMAL(19, 2)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="monthly_deposit_count" type="INT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="monthly_deposit_amount" type="DECIMAL(19, 2)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="monthly_withdrawal_count" type="INT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="monthly_withdrawal_amount" type="DECIMAL(19, 2)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="cash_operations" type="BOOLEAN">
+                <constraints nullable="false"/>
+            </column>
+            <column name="international_transfers" type="BOOLEAN">
+                <constraints nullable="false"/>
+            </column>
+            <column name="change_id" type="BIGINT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="updated_at" type="DATETIME" remarks="Tenant clock">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+        <addForeignKeyConstraint baseTableName="m_selfservice_transaction_profile" baseColumnNames="client_id" constraintName="fk_ss_txn_profile_client" referencedTableName="m_client" referencedColumnNames="id"/>
+        <addForeignKeyConstraint baseTableName="m_selfservice_transaction_profile" baseColumnNames="change_id" constraintName="fk_ss_txn_profile_change" referencedTableName="m_selfservice_transaction_profile_change" referencedColumnNames="id"/>
+    </changeSet>
+
+    <!--
+        Per-tenant configuration (ProfileSettings). Seeded OFF. The review rules are a starting point:
+        Compliance of each institution has to set its own.
+
+          enabled                true|false                                     (false)
+          currency               currency of the declared amounts               (MXN)
+          maxAmount, maxCount    largest values the form accepts                (10000000, 500)
+          maxPerDay              updates per client in 24 hours, 1..50          (3)
+          reviewMode             HOLD = waits for staff; FLAG = applied at once
+                                 and only marked for the monitoring             (HOLD)
+          reviewIncreasePercent  an amount grows more than this percentage      (100)
+          reviewAmount           monthly deposits or withdrawals from this      (200000)
+          reviewIncomeRatio      deposits above this many times the income      (3)
+          reviewFrequency        from this update on in 90 days                 (3)
+                                 0 switches off any of the four rules
+          reviewFields           fields whose change is always reviewed, by API name
+          syncEnabled            send each change to the transaction monitoring (false)
+          syncUrl                https address of its webhook
+          syncApiKey, syncApiKeyHeader, syncSecret   as the CRM of SELF_SERVICE_SUPPORT
+    -->
+    <changeSet id="ss-0111-3" author="fineract">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM c_external_service WHERE name = 'SELF_SERVICE_TRANSACTION_PROFILE'
+            </sqlCheck>
+        </preConditions>
+        <insert tableName="c_external_service">
+            <column name="name" value="SELF_SERVICE_TRANSACTION_PROFILE"/>
+        </insert>
+    </changeSet>
+
+    <changeSet id="ss-0111-4" author="fineract">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM c_external_service_properties esp
+                WHERE esp.external_service_id = (SELECT id FROM c_external_service WHERE name = 'SELF_SERVICE_TRANSACTION_PROFILE')
+            </sqlCheck>
+        </preConditions>
+        <insert tableName="c_external_service_properties">
+            <column name="external_service_id" valueComputed="(SELECT id FROM c_external_service WHERE name='SELF_SERVICE_TRANSACTION_PROFILE')"/>
+            <column name="name" value="enabled"/>
+            <column name="value" value="false"/>
+        </insert>
+        <insert tableName="c_external_service_properties">
+            <column name="external_service_id" valueComputed="(SELECT id FROM c_external_service WHERE name='SELF_SERVICE_TRANSACTION_PROFILE')"/>
+            <column name="name" value="currency"/>
+            <column name="value" value="MXN"/>
+        </insert>
+        <insert tableName="c_external_service_properties">
+            <column name="external_service_id" valueComputed="(SELECT id FROM c_external_service WHERE name='SELF_SERVICE_TRANSACTION_PROFILE')"/>
+            <column name="name" value="maxAmount"/>
+            <column name="value" value="10000000"/>
+        </insert>
+        <insert tableName="c_external_service_properties">
+            <column name="external_service_id" valueComputed="(SELECT id FROM c_external_service WHERE name='SELF_SERVICE_TRANSACTION_PROFILE')"/>
+            <column name="name" value="maxCount"/>
+            <column name="value" value="500"/>
+        </insert>
+        <insert tableName="c_external_service_properties">
+            <column name="external_service_id" valueComputed="(SELECT id FROM c_external_service WHERE name='SELF_SERVICE_TRANSACTION_PROFILE')"/>
+            <column name="name" value="maxPerDay"/>
+            <column name="value" value="3"/>
+        </insert>
+        <insert tableName="c_external_service_properties">
+            <column name="external_service_id" valueComputed="(SELECT id FROM c_external_service WHERE name='SELF_SERVICE_TRANSACTION_PROFILE')"/>
+            <column name="name" value="reviewMode"/>
+            <column name="value" value="HOLD"/>
+        </insert>
+        <insert tableName="c_external_service_properties">
+            <column name="external_service_id" valueComputed="(SELECT id FROM c_external_service WHERE name='SELF_SERVICE_TRANSACTION_PROFILE')"/>
+            <column name="name" value="reviewIncreasePercent"/>
+            <column name="value" value="100"/>
+        </insert>
+        <insert tableName="c_external_service_properties">
+            <column name="external_service_id" valueComputed="(SELECT id FROM c_external_service WHERE name='SELF_SERVICE_TRANSACTION_PROFILE')"/>
+            <column name="name" value="reviewAmount"/>
+            <column name="value" value="200000"/>
+        </insert>
+        <insert tableName="c_external_service_properties">
+            <column name="external_service_id" valueComputed="(SELECT id FROM c_external_service WHERE name='SELF_SERVICE_TRANSACTION_PROFILE')"/>
+            <column name="name" value="reviewIncomeRatio"/>
+            <column name="value" value="3"/>
+        </insert>
+        <insert tableName="c_external_service_properties">
+            <column name="external_service_id" valueComputed="(SELECT id FROM c_external_service WHERE name='SELF_SERVICE_TRANSACTION_PROFILE')"/>
+            <column name="name" value="reviewFrequency"/>
+            <column name="value" value="3"/>
+        </insert>
+        <insert tableName="c_external_service_properties">
+            <column name="external_service_id" valueComputed="(SELECT id FROM c_external_service WHERE name='SELF_SERVICE_TRANSACTION_PROFILE')"/>
+            <column name="name" value="reviewFields"/>
+            <column name="value" value=""/>
+        </insert>
+        <insert tableName="c_external_service_properties">
+            <column name="external_service_id" valueComputed="(SELECT id FROM c_external_service WHERE name='SELF_SERVICE_TRANSACTION_PROFILE')"/>
+            <column name="name" value="syncEnabled"/>
+            <column name="value" value="false"/>
+        </insert>
+        <insert tableName="c_external_service_properties">
+            <column name="external_service_id" valueComputed="(SELECT id FROM c_external_service WHERE name='SELF_SERVICE_TRANSACTION_PROFILE')"/>
+            <column name="name" value="syncUrl"/>
+            <column name="value" value=""/>
+        </insert>
+        <insert tableName="c_external_service_properties">
+            <column name="external_service_id" valueComputed="(SELECT id FROM c_external_service WHERE name='SELF_SERVICE_TRANSACTION_PROFILE')"/>
+            <column name="name" value="syncApiKey"/>
+            <column name="value" value=""/>
+        </insert>
+        <insert tableName="c_external_service_properties">
+            <column name="external_service_id" valueComputed="(SELECT id FROM c_external_service WHERE name='SELF_SERVICE_TRANSACTION_PROFILE')"/>
+            <column name="name" value="syncApiKeyHeader"/>
+            <column name="value" value="Authorization"/>
+        </insert>
+        <insert tableName="c_external_service_properties">
+            <column name="external_service_id" valueComputed="(SELECT id FROM c_external_service WHERE name='SELF_SERVICE_TRANSACTION_PROFILE')"/>
+            <column name="name" value="syncSecret"/>
+            <column name="value" value=""/>
+        </insert>
+    </changeSet>
+
+    <!-- Staff permissions; assign them to the roles that need them. -->
+    <changeSet id="ss-0111-5" author="fineract">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM m_permission WHERE code = 'READ_SELFSERVICE_TRANSACTION_PROFILE'
+            </sqlCheck>
+        </preConditions>
+        <insert tableName="m_permission">
+            <column name="grouping" value="selfservice"/>
+            <column name="code" value="READ_SELFSERVICE_TRANSACTION_PROFILE"/>
+            <column name="entity_name" value="SELFSERVICE_TRANSACTION_PROFILE"/>
+            <column name="action_name" value="READ"/>
+            <column name="can_maker_checker" valueBoolean="false"/>
+        </insert>
+    </changeSet>
+
+    <changeSet id="ss-0111-6" author="fineract">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM m_permission WHERE code = 'UPDATE_SELFSERVICE_TRANSACTION_PROFILE'
+            </sqlCheck>
+        </preConditions>
+        <insert tableName="m_permission">
+            <column name="grouping" value="selfservice"/>
+            <column name="code" value="UPDATE_SELFSERVICE_TRANSACTION_PROFILE"/>
+            <column name="entity_name" value="SELFSERVICE_TRANSACTION_PROFILE"/>
+            <column name="action_name" value="UPDATE"/>
+            <column name="can_maker_checker" valueBoolean="false"/>
+        </insert>
+    </changeSet>
+
+    <changeSet id="ss-0111-7" author="fineract">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM m_permission WHERE code = 'REVIEW_SELFSERVICE_TRANSACTION_PROFILE'
+            </sqlCheck>
+        </preConditions>
+        <insert tableName="m_permission">
+            <column name="grouping" value="selfservice"/>
+            <column name="code" value="REVIEW_SELFSERVICE_TRANSACTION_PROFILE"/>
+            <column name="entity_name" value="SELFSERVICE_TRANSACTION_PROFILE"/>
+            <column name="action_name" value="REVIEW"/>
+            <column name="can_maker_checker" valueBoolean="false"/>
+        </insert>
+    </changeSet>
+
+    <!--
+        Updating the profile is confirmed with the transaction PIN. Tenants that still have the stock list
+        of protected actions get it added; with a list of their own, the update asks for a verification
+        code instead (ProfileStepUpExtension).
+    -->
+    <changeSet id="ss-0111-8" author="fineract">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="1">
+                SELECT COUNT(*) FROM c_external_service WHERE name = 'SELF_SERVICE_TRANSACTION_PIN'
+            </sqlCheck>
+        </preConditions>
+        <update tableName="c_external_service_properties">
+            <column name="value" value="TPT_TRANSFER,OWN_TRANSFER,CONFIRM_TRANSFER,APPROVE_SECOND_SIGNATURE,ADD_BENEFICIARY,UPDATE_BENEFICIARY,DELETE_BENEFICIARY,SEND_REMITTANCE,UPDATE_TRANSACTION_PROFILE"/>
+            <where>name = 'protectedActions'
+                AND value = 'TPT_TRANSFER,OWN_TRANSFER,CONFIRM_TRANSFER,APPROVE_SECOND_SIGNATURE,ADD_BENEFICIARY,UPDATE_BENEFICIARY,DELETE_BENEFICIARY,SEND_REMITTANCE'
+                AND external_service_id = (SELECT id FROM c_external_service WHERE name = 'SELF_SERVICE_TRANSACTION_PIN')</where>
+        </update>
+    </changeSet>
+</databaseChangeLog>
