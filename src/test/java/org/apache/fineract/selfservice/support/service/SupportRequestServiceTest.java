@@ -12,6 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -34,6 +35,7 @@ import org.apache.fineract.selfservice.support.exception.SupportException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
@@ -135,6 +137,29 @@ class SupportRequestServiceTest {
     when(repository.countSince(any(), any())).thenReturn(5);
     assertEquals(429, assertThrows(SupportException.class, () -> submit(null)).getHttpStatus());
     verify(repository, never()).insert(any(), any());
+  }
+
+  @Test
+  void countsAndStoresUnderTheLockOfTheUser() {
+    submit(null);
+    final InOrder order = inOrder(transactionManager, repository);
+    order.verify(transactionManager).getTransaction(any());
+    order.verify(repository).lockUser(5L);
+    order.verify(repository).countSince(any(), any());
+    order.verify(repository).insert(any(), any());
+    order.verify(transactionManager).commit(any());
+  }
+
+  @Test
+  void aRepeatThatArrivesAtTheSameTimeReturnsTheFirstOneEvenAtTheLimit() {
+    final SupportRequest first = SupportRequests.sample(null, "es", "Cargo", "No lo reconozco");
+    when(repository.findByRequestId(5L, DRAFT.requestId()))
+        .thenReturn(Optional.empty())
+        .thenReturn(Optional.of(first));
+    when(repository.countSince(any(), any())).thenReturn(5);
+    assertEquals(first.folio(), submit(null).folio());
+    verify(repository, never()).insert(any(), any());
+    verifyNoInteractions(activityLogService, deliveryService);
   }
 
   @Test

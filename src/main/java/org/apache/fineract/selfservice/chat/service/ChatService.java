@@ -33,7 +33,6 @@ import org.apache.fineract.selfservice.support.domain.SupportTopic;
 import org.apache.fineract.selfservice.support.service.SupportDeliveryService;
 import org.apache.fineract.selfservice.support.service.SupportRequestRepository;
 import org.apache.fineract.selfservice.support.service.SupportSettingsProvider;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -41,6 +40,10 @@ import org.springframework.transaction.support.TransactionTemplate;
  * Starts the chats of the users: opens the conversation in Chatwoot, gives it a folio, writes it in
  * the activity history and leaves its event ready for the CRM, with the retries of the contact
  * requests.
+ *
+ * <p>The chat is stored before Chatwoot is called, so requests that arrive at once see each other:
+ * a repeated one waits for the first, and all of them count for the limit. No lock is held during
+ * the call.
  */
 @Service
 @Slf4j
@@ -48,6 +51,17 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class ChatService {
 
   private static final Duration RATE_WINDOW = Duration.ofHours(1);
+
+  /** Longer than Chatwoot can take. A chat that is still not open by then never will be. */
+  private static final Duration OPENING_LIMIT = Duration.ofMinutes(1);
+
+  /** How long a repeated request waits for the first one, and how often it looks. */
+  private static final Duration REPEAT_WAIT = Duration.ofSeconds(10);
+
+  private static final Duration REPEAT_POLL = Duration.ofMillis(200);
+
+  /** The stored chat, and whether this request stored it or an earlier one did. */
+  private record Stored(Long id, boolean first) {}
 
   private final RandomGenerator random = new SecureRandom();
 
@@ -81,14 +95,9 @@ public class ChatService {
     }
     // Whole seconds: MySQL rounds a DATETIME.
     final LocalDateTime utc = LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.SECONDS);
-    if (conversations.countSince(userId, utc.minus(RATE_WINDOW)) >= settings.maxPerHour()) {
-      throw ChatException.rateLimited(RATE_WINDOW.toSeconds());
-    }
     final LocalDateTime tenantNow =
         transactionDateUtil.getCurrentTenantLocalDateTime().truncatedTo(ChronoUnit.SECONDS);
     final String folio = SupportFolio.next(SupportTopic.CHAT, tenantNow.toLocalDate(), random);
-    final ChatwootClient.Opened opened = open(settings, userId, person, folio);
-
     final SupportRequest request =
         new SupportRequest(
             null,
@@ -108,19 +117,22 @@ public class ChatService {
         supportSettingsProvider.current().crm().isPresent()
             ? EnumSet.of(Target.CRM)
             : EnumSet.noneOf(Target.class);
-    final Long id;
+    final Stored stored = store(request, settings.maxPerHour());
+    if (!stored.first()) {
+      return waitForFirst(stored.id());
+    }
+    final Long id = stored.id();
+    final ChatwootClient.Opened opened;
     try {
-      id =
-          transactionTemplate.execute(
-              status -> {
-                final Long stored = requests.insert(request, targets);
-                conversations.insert(
-                    stored, settings.inbox(), opened.sourceId(), opened.conversationId());
-                return stored;
-              });
-    } catch (DuplicateKeyException e) {
-      // The same request arrived twice at once: the first one wins.
-      return findByRequestId(userId, requestId).orElseThrow(() -> e);
+      opened = open(settings, userId, person, folio);
+      transactionTemplate.executeWithoutResult(
+          status -> {
+            conversations.insert(id, settings.inbox(), opened.sourceId(), opened.conversationId());
+            requests.addDeliveries(id, targets, utc);
+          });
+    } catch (RuntimeException e) {
+      discard(id, e);
+      throw e;
     }
     activityLogService.record(
         ActivityType.CHAT_STARTED,
@@ -152,6 +164,57 @@ public class ChatService {
     return requests
         .findByRequestId(userId, requestId)
         .flatMap(request -> conversations.findByRequest(request.id()));
+  }
+
+  /** Stores the chat without its conversation, unless the same request did it already. */
+  private Stored store(final SupportRequest request, final int maxPerHour) {
+    final Long userId = request.userId();
+    final LocalDateTime utc = request.createdAtUtc();
+    return transactionTemplate.execute(
+        status -> {
+          requests.lockUser(userId);
+          conversations.deleteUnopened(userId, utc.minus(OPENING_LIMIT));
+          final Optional<SupportRequest> earlier =
+              requests
+                  .findByRequestId(userId, request.requestId())
+                  .filter(found -> found.topic() == SupportTopic.CHAT);
+          if (earlier.isPresent()) {
+            return new Stored(earlier.get().id(), false);
+          }
+          if (conversations.countSince(userId, utc.minus(RATE_WINDOW)) >= maxPerHour) {
+            throw ChatException.rateLimited(RATE_WINDOW.toSeconds());
+          }
+          return new Stored(requests.insert(request, Set.of()), true);
+        });
+  }
+
+  /** The conversation that another request is opening right now. */
+  private ChatConversation waitForFirst(final Long id) {
+    final long deadline = System.nanoTime() + REPEAT_WAIT.toNanos();
+    while (true) {
+      final Optional<ChatConversation> opened = conversations.findByRequest(id);
+      if (opened.isPresent()) {
+        return opened.get();
+      }
+      if (System.nanoTime() >= deadline || requests.findById(id).isEmpty()) {
+        throw ChatException.unavailable(); // too slow, or the first one failed
+      }
+      try {
+        Thread.sleep(REPEAT_POLL);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        throw ChatException.unavailable();
+      }
+    }
+  }
+
+  /** A chat that did not open must not count for the limit nor answer a repeated request. */
+  private void discard(final Long id, final RuntimeException cause) {
+    try {
+      requests.delete(id);
+    } catch (RuntimeException e) {
+      cause.addSuppressed(e); // it is removed with the next chat of the user
+    }
   }
 
   private ChatwootClient.Opened open(

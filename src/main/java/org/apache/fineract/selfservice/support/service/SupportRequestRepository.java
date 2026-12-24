@@ -40,6 +40,16 @@ public class SupportRequestRepository {
   private final JdbcTemplate jdbcTemplate;
 
   /**
+   * Makes the requests of one user wait for each other until the transaction ends, so that counting
+   * them and storing the next one is a single step. Keep that transaction short: signing in needs
+   * the same row.
+   */
+  public void lockUser(final Long userId) {
+    jdbcTemplate.queryForList(
+        "SELECT id FROM m_appselfservice_user WHERE id = ? FOR UPDATE", Long.class, userId);
+  }
+
+  /**
    * Stores the request and one pending delivery per target. Call it in a transaction, so a request
    * never exists without its deliveries.
    *
@@ -75,6 +85,13 @@ public class SupportRequestRepository {
     final Long id =
         jdbcTemplate.queryForObject(
             "SELECT id FROM " + REQUEST + " WHERE folio = ?", Long.class, request.folio());
+    addDeliveries(id, targets, request.createdAtUtc());
+    return id;
+  }
+
+  /** One pending delivery per target, due at {@code utc}. */
+  public void addDeliveries(
+      final Long id, final Collection<Target> targets, final LocalDateTime utc) {
     for (final Target target : targets) {
       jdbcTemplate.update(
           "INSERT INTO "
@@ -84,9 +101,13 @@ public class SupportRequestRepository {
           id,
           target.name(),
           Status.PENDING.name(),
-          Timestamp.valueOf(request.createdAtUtc()));
+          Timestamp.valueOf(utc));
     }
-    return id;
+  }
+
+  /** Only for a request without deliveries. */
+  public void delete(final Long id) {
+    jdbcTemplate.update("DELETE FROM " + REQUEST + " WHERE id = ?", id);
   }
 
   public Optional<SupportRequest> findById(final Long id) {

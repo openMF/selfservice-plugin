@@ -50,6 +50,9 @@ public class SupportRequestService {
   private final TransactionDateUtil transactionDateUtil;
   private final TransactionTemplate transactionTemplate;
 
+  /** The id of the request just stored, or the earlier request with the same request id. */
+  private record Stored(Long id, SupportRequest earlier) {}
+
   /** What the person wrote, already validated. */
   public record Draft(
       String requestId,
@@ -78,9 +81,6 @@ public class SupportRequestService {
     }
     // Whole seconds: MySQL rounds a DATETIME, and a first attempt in the future would not be due.
     final LocalDateTime utc = LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.SECONDS);
-    if (repository.countSince(userId, utc.minus(RATE_WINDOW)) >= settings.maxPerHour()) {
-      throw SupportException.rateLimited(RATE_WINDOW.toSeconds());
-    }
 
     final Set<Target> targets = EnumSet.of(Target.AREA_EMAIL);
     if (settings.acknowledgeCustomer() && contact.email() != null) {
@@ -93,27 +93,45 @@ public class SupportRequestService {
     for (int i = 1; ; i++) {
       final SupportRequest request = build(userId, clientId, contact, draft, utc);
       try {
-        final Long id = transactionTemplate.execute(status -> repository.insert(request, targets));
+        final Stored stored = store(request, targets, settings.maxPerHour());
+        if (stored.earlier() != null) {
+          return stored.earlier();
+        }
         activityLogService.record(
             ActivityType.SUPPORT_REQUEST_SENT,
             ActivityOutcome.SUCCESS,
             userId,
             clientId,
             Map.of("folio", request.folio(), "topic", request.topic().name()));
-        deliveryService.deliverSoon(id);
+        deliveryService.deliverSoon(stored.id());
         return request;
       } catch (DuplicateKeyException e) {
-        // The same request arrived twice at once, or (very unlikely) the folio was taken.
-        final Optional<SupportRequest> winner =
-            repository.findByRequestId(userId, draft.requestId());
-        if (winner.isPresent()) {
-          return winner.get();
-        }
+        // Very unlikely: the folio was taken.
         if (i >= FOLIO_TRIES) {
           throw e;
         }
       }
     }
+  }
+
+  /** Looks, counts and stores in one step, also when requests of the user arrive at once. */
+  private Stored store(
+      final SupportRequest request, final Set<Target> targets, final int maxPerHour) {
+    final Long userId = request.userId();
+    return transactionTemplate.execute(
+        status -> {
+          repository.lockUser(userId);
+          final Optional<SupportRequest> earlier =
+              repository.findByRequestId(userId, request.requestId());
+          if (earlier.isPresent()) {
+            return new Stored(null, earlier.get());
+          }
+          if (repository.countSince(userId, request.createdAtUtc().minus(RATE_WINDOW))
+              >= maxPerHour) {
+            throw SupportException.rateLimited(RATE_WINDOW.toSeconds());
+          }
+          return new Stored(repository.insert(request, targets), null);
+        });
   }
 
   /** A request of the user by its folio. */
