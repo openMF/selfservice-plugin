@@ -1,0 +1,234 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Copyright since 2026 Mifos Initiative
+    This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+    If a copy of the MPL was not distributed with this file, You can obtain one at
+    http://mozilla.org/MPL/2.0/.
+-->
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.24.xsd">
+
+    <!--
+        Contact requests (POST /v1/self/support/requests): a message to an area of the institution,
+        with a folio. The delivery table is an outbox: one row per e-mail or CRM event, so nothing is
+        lost while the mail server or the CRM is down. Delivery times are UTC.
+
+        The requests hold what customers wrote (claims, ARCO rights). They are never deleted by the
+        plugin: each institution applies its own retention rules.
+    -->
+    <changeSet id="ss-0107-1" author="fineract">
+        <preConditions onFail="MARK_RAN">
+            <not>
+                <tableExists tableName="m_selfservice_support_request"/>
+            </not>
+        </preConditions>
+        <comment>Messages of the users to the areas of the institution.</comment>
+        <createTable tableName="m_selfservice_support_request">
+            <column name="id" type="BIGINT" autoIncrement="true">
+                <constraints primaryKey="true" nullable="false"/>
+            </column>
+            <column name="folio" type="VARCHAR(30)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="request_id" type="VARCHAR(36)" remarks="Chosen by the client: a repeated request is stored once">
+                <constraints nullable="false"/>
+            </column>
+            <column name="appuser_id" type="BIGINT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="client_id" type="BIGINT"/>
+            <column name="topic" type="VARCHAR(30)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="channel" type="VARCHAR(20)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="language_code" type="VARCHAR(2)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="subject" type="VARCHAR(80)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="message" type="TEXT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="contact_first_name" type="VARCHAR(100)"/>
+            <column name="contact_last_name" type="VARCHAR(100)"/>
+            <column name="contact_email" type="VARCHAR(150)"/>
+            <column name="contact_phone" type="VARCHAR(50)"/>
+            <column name="contact_account_no" type="VARCHAR(50)"/>
+            <column name="created_at" type="DATETIME" remarks="Tenant clock">
+                <constraints nullable="false"/>
+            </column>
+            <column name="created_at_utc" type="DATETIME">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+        <addUniqueConstraint tableName="m_selfservice_support_request" columnNames="folio" constraintName="uq_ss_support_folio"/>
+        <addUniqueConstraint tableName="m_selfservice_support_request" columnNames="appuser_id, request_id" constraintName="uq_ss_support_user_request"/>
+        <createIndex tableName="m_selfservice_support_request" indexName="idx_ss_support_user_created">
+            <column name="appuser_id"/>
+            <column name="created_at_utc"/>
+        </createIndex>
+    </changeSet>
+
+    <changeSet id="ss-0107-2" author="fineract">
+        <preConditions onFail="MARK_RAN">
+            <not>
+                <tableExists tableName="m_selfservice_support_delivery"/>
+            </not>
+        </preConditions>
+        <comment>Outbox of the requests: e-mail to the area, acknowledgement and CRM event.</comment>
+        <createTable tableName="m_selfservice_support_delivery">
+            <column name="id" type="BIGINT" autoIncrement="true">
+                <constraints primaryKey="true" nullable="false"/>
+            </column>
+            <column name="support_request_id" type="BIGINT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="target" type="VARCHAR(20)" remarks="AREA_EMAIL, CUSTOMER_EMAIL or CRM">
+                <constraints nullable="false"/>
+            </column>
+            <column name="status" type="VARCHAR(10)" remarks="PENDING, SENT or FAILED">
+                <constraints nullable="false"/>
+            </column>
+            <column name="attempts" type="INT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="next_attempt_at" type="DATETIME">
+                <constraints nullable="false"/>
+            </column>
+            <column name="sent_at" type="DATETIME"/>
+            <column name="last_error" type="VARCHAR(200)"/>
+        </createTable>
+        <addUniqueConstraint tableName="m_selfservice_support_delivery" columnNames="support_request_id, target" constraintName="uq_ss_support_delivery_target"/>
+        <addForeignKeyConstraint baseTableName="m_selfservice_support_delivery" baseColumnNames="support_request_id" constraintName="fk_ss_support_delivery_request" referencedTableName="m_selfservice_support_request" referencedColumnNames="id"/>
+        <createIndex tableName="m_selfservice_support_delivery" indexName="idx_ss_support_delivery_due">
+            <column name="status"/>
+            <column name="next_attempt_at"/>
+        </createIndex>
+    </changeSet>
+
+    <!--
+        Per-tenant configuration (SupportSettings). Seeded OFF: each institution reviews the
+        mailboxes before its customers' messages are sent to them.
+
+          enabled               true|false                                       (false)
+          uneEmail, arcoEmail, customerServiceEmail   mailbox of each area; empty = not offered
+          acknowledgeCustomer   also e-mail the folio to the person              (true)
+          maxPerHour            requests per user and hour, 1..100               (5)
+          crmEnabled            send an event to the CRM webhook                 (false)
+          crmUrl                https address of the webhook
+          crmApiKey             credential of the webhook, empty = none
+          crmApiKeyHeader       header that carries it; "Bearer " is added for Authorization
+          crmSecret             key of the HMAC-SHA256 signature, empty = not signed
+          crmIncludeMessage     include the text of the message in the event     (true)
+    -->
+    <changeSet id="ss-0107-3" author="fineract">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM c_external_service WHERE name = 'SELF_SERVICE_SUPPORT'
+            </sqlCheck>
+        </preConditions>
+        <insert tableName="c_external_service">
+            <column name="name" value="SELF_SERVICE_SUPPORT"/>
+        </insert>
+    </changeSet>
+
+    <!-- The API key of a CRM can be longer than the 250 characters of the Fineract column. -->
+    <changeSet id="ss-0107-4" author="fineract">
+        <preConditions onFail="MARK_RAN">
+            <or>
+                <and>
+                    <dbms type="postgresql"/>
+                    <sqlCheck expectedResult="1">
+                        SELECT COUNT(*) FROM information_schema.columns
+                        WHERE table_schema = current_schema() AND table_name = 'c_external_service_properties'
+                        AND column_name = 'value' AND character_maximum_length &lt; 1000
+                    </sqlCheck>
+                </and>
+                <and>
+                    <dbms type="mysql,mariadb"/>
+                    <sqlCheck expectedResult="1">
+                        SELECT COUNT(*) FROM information_schema.columns
+                        WHERE table_schema = DATABASE() AND table_name = 'c_external_service_properties'
+                        AND column_name = 'value' AND character_maximum_length &lt; 1000
+                    </sqlCheck>
+                </and>
+            </or>
+        </preConditions>
+        <modifyDataType tableName="c_external_service_properties" columnName="value" newDataType="VARCHAR(1000)"/>
+    </changeSet>
+
+    <changeSet id="ss-0107-5" author="fineract">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM c_external_service_properties esp
+                WHERE esp.external_service_id = (SELECT id FROM c_external_service WHERE name = 'SELF_SERVICE_SUPPORT')
+            </sqlCheck>
+        </preConditions>
+        <insert tableName="c_external_service_properties">
+            <column name="external_service_id" valueComputed="(SELECT id FROM c_external_service WHERE name='SELF_SERVICE_SUPPORT')"/>
+            <column name="name" value="enabled"/>
+            <column name="value" value="false"/>
+        </insert>
+        <insert tableName="c_external_service_properties">
+            <column name="external_service_id" valueComputed="(SELECT id FROM c_external_service WHERE name='SELF_SERVICE_SUPPORT')"/>
+            <column name="name" value="uneEmail"/>
+            <column name="value" value="une@mifos.org"/>
+        </insert>
+        <insert tableName="c_external_service_properties">
+            <column name="external_service_id" valueComputed="(SELECT id FROM c_external_service WHERE name='SELF_SERVICE_SUPPORT')"/>
+            <column name="name" value="arcoEmail"/>
+            <column name="value" value="arco@mifos.org"/>
+        </insert>
+        <insert tableName="c_external_service_properties">
+            <column name="external_service_id" valueComputed="(SELECT id FROM c_external_service WHERE name='SELF_SERVICE_SUPPORT')"/>
+            <column name="name" value="customerServiceEmail"/>
+            <column name="value" value="atencion@mifos.org"/>
+        </insert>
+        <insert tableName="c_external_service_properties">
+            <column name="external_service_id" valueComputed="(SELECT id FROM c_external_service WHERE name='SELF_SERVICE_SUPPORT')"/>
+            <column name="name" value="acknowledgeCustomer"/>
+            <column name="value" value="true"/>
+        </insert>
+        <insert tableName="c_external_service_properties">
+            <column name="external_service_id" valueComputed="(SELECT id FROM c_external_service WHERE name='SELF_SERVICE_SUPPORT')"/>
+            <column name="name" value="maxPerHour"/>
+            <column name="value" value="5"/>
+        </insert>
+        <insert tableName="c_external_service_properties">
+            <column name="external_service_id" valueComputed="(SELECT id FROM c_external_service WHERE name='SELF_SERVICE_SUPPORT')"/>
+            <column name="name" value="crmEnabled"/>
+            <column name="value" value="false"/>
+        </insert>
+        <insert tableName="c_external_service_properties">
+            <column name="external_service_id" valueComputed="(SELECT id FROM c_external_service WHERE name='SELF_SERVICE_SUPPORT')"/>
+            <column name="name" value="crmUrl"/>
+            <column name="value" value="https://apis.mifos.community/1.0/crm"/>
+        </insert>
+        <insert tableName="c_external_service_properties">
+            <column name="external_service_id" valueComputed="(SELECT id FROM c_external_service WHERE name='SELF_SERVICE_SUPPORT')"/>
+            <column name="name" value="crmApiKey"/>
+            <column name="value" value=""/>
+        </insert>
+        <insert tableName="c_external_service_properties">
+            <column name="external_service_id" valueComputed="(SELECT id FROM c_external_service WHERE name='SELF_SERVICE_SUPPORT')"/>
+            <column name="name" value="crmApiKeyHeader"/>
+            <column name="value" value="Authorization"/>
+        </insert>
+        <insert tableName="c_external_service_properties">
+            <column name="external_service_id" valueComputed="(SELECT id FROM c_external_service WHERE name='SELF_SERVICE_SUPPORT')"/>
+            <column name="name" value="crmSecret"/>
+            <column name="value" value=""/>
+        </insert>
+        <insert tableName="c_external_service_properties">
+            <column name="external_service_id" valueComputed="(SELECT id FROM c_external_service WHERE name='SELF_SERVICE_SUPPORT')"/>
+            <column name="name" value="crmIncludeMessage"/>
+            <column name="value" value="true"/>
+        </insert>
+    </changeSet>
+</databaseChangeLog>
