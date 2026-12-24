@@ -1,0 +1,957 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Copyright since 2026 Mifos Initiative
+    This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+    If a copy of the MPL was not distributed with this file, You can obtain one at
+    http://mozilla.org/MPL/2.0/.
+-->
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.24.xsd">
+
+    <!--
+        Transaction profile with the fields of the enrolment form of the institution: reasons to open the
+        account, income with its period, expenses, deposits and withdrawals in ranges and by method,
+        occupation, sector and economic activity.
+
+        The catalogues are rows of each tenant (PUT /v1/selfservice/transaction-profiles/catalogs/...).
+        Sectors and economic activities start empty: until they are loaded the form does not ask them.
+        The occupations are the ones the first version of the form had, to be replaced by the official ones.
+    -->
+    <changeSet id="ss-0112-1" author="fineract">
+        <preConditions onFail="MARK_RAN">
+            <not>
+                <tableExists tableName="m_selfservice_transaction_profile_option"/>
+            </not>
+        </preConditions>
+        <createTable tableName="m_selfservice_transaction_profile_option">
+            <column name="id" type="BIGINT" autoIncrement="true">
+                <constraints primaryKey="true" nullable="false"/>
+            </column>
+            <column name="field" type="VARCHAR(40)" remarks="API name of the field, e.g. depositAmount">
+                <constraints nullable="false"/>
+            </column>
+            <column name="option_key" type="VARCHAR(40)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="name" type="VARCHAR(200)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="name_en" type="VARCHAR(200)"/>
+            <column name="parent_key" type="VARCHAR(40)" remarks="Sector of an economic activity"/>
+            <column name="min_value" type="DECIMAL(19, 2)" remarks="First number of a range; times a year of an income period"/>
+            <column name="max_value" type="DECIMAL(19, 2)" remarks="Last number of a range, null when it has no end"/>
+            <column name="position" type="INT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="search_text" type="VARCHAR(500)" remarks="Names and key without accents or capitals">
+                <constraints nullable="false"/>
+            </column>
+            <column name="active" type="BOOLEAN" remarks="Options are switched off, never deleted: the history needs their names">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+        <addUniqueConstraint tableName="m_selfservice_transaction_profile_option" columnNames="field, option_key" constraintName="uq_ss_txn_profile_option"/>
+    </changeSet>
+
+    <changeSet id="ss-0112-2" author="fineract">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM m_selfservice_transaction_profile_option
+            </sqlCheck>
+        </preConditions>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="accountReasons"/>
+            <column name="option_key" value="SAVINGS"/>
+            <column name="name" value="Ahorro"/>
+            <column name="name_en" value="Savings"/>
+            <column name="position" valueNumeric="1"/>
+            <column name="search_text" value="savings ahorro savings"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="accountReasons"/>
+            <column name="option_key" value="CREDIT"/>
+            <column name="name" value="Crédito"/>
+            <column name="name_en" value="Credit"/>
+            <column name="position" valueNumeric="2"/>
+            <column name="search_text" value="credit credito credit"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="accountReasons"/>
+            <column name="option_key" value="INVESTMENT"/>
+            <column name="name" value="Inversión"/>
+            <column name="name_en" value="Investment"/>
+            <column name="position" valueNumeric="3"/>
+            <column name="search_text" value="investment inversion investment"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="incomePeriod"/>
+            <column name="option_key" value="BIMONTHLY"/>
+            <column name="name" value="Bimestral"/>
+            <column name="name_en" value="Every two months"/>
+            <column name="min_value" valueNumeric="6"/>
+            <column name="position" valueNumeric="1"/>
+            <column name="search_text" value="bimonthly bimestral every two months"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="incomePeriod"/>
+            <column name="option_key" value="FOUR_MONTHLY"/>
+            <column name="name" value="Cuatrimestral"/>
+            <column name="name_en" value="Every four months"/>
+            <column name="min_value" valueNumeric="3"/>
+            <column name="position" valueNumeric="2"/>
+            <column name="search_text" value="four monthly cuatrimestral every four months"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="incomePeriod"/>
+            <column name="option_key" value="FOURTEEN_DAYS"/>
+            <column name="name" value="Catorcenal"/>
+            <column name="name_en" value="Every 14 days"/>
+            <column name="min_value" valueNumeric="26"/>
+            <column name="position" valueNumeric="3"/>
+            <column name="search_text" value="fourteen days catorcenal every 14 days"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="incomePeriod"/>
+            <column name="option_key" value="WEEKLY"/>
+            <column name="name" value="Semanal"/>
+            <column name="name_en" value="Weekly"/>
+            <column name="min_value" valueNumeric="52"/>
+            <column name="position" valueNumeric="4"/>
+            <column name="search_text" value="weekly semanal weekly"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="incomePeriod"/>
+            <column name="option_key" value="MONTHLY"/>
+            <column name="name" value="Mensual"/>
+            <column name="name_en" value="Monthly"/>
+            <column name="min_value" valueNumeric="12"/>
+            <column name="position" valueNumeric="5"/>
+            <column name="search_text" value="monthly mensual monthly"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="incomePeriod"/>
+            <column name="option_key" value="FORTNIGHTLY"/>
+            <column name="name" value="Quincenal"/>
+            <column name="name_en" value="Twice a month"/>
+            <column name="min_value" valueNumeric="24"/>
+            <column name="position" valueNumeric="6"/>
+            <column name="search_text" value="fortnightly quincenal twice a month"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="incomePeriod"/>
+            <column name="option_key" value="SEMIANNUAL"/>
+            <column name="name" value="Semestral"/>
+            <column name="name_en" value="Every six months"/>
+            <column name="min_value" valueNumeric="2"/>
+            <column name="position" valueNumeric="7"/>
+            <column name="search_text" value="semiannual semestral every six months"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="incomePeriod"/>
+            <column name="option_key" value="QUARTERLY"/>
+            <column name="name" value="Trimestral"/>
+            <column name="name_en" value="Every three months"/>
+            <column name="min_value" valueNumeric="4"/>
+            <column name="position" valueNumeric="8"/>
+            <column name="search_text" value="quarterly trimestral every three months"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="incomePeriod"/>
+            <column name="option_key" value="ANNUAL"/>
+            <column name="name" value="Anual"/>
+            <column name="name_en" value="Yearly"/>
+            <column name="min_value" valueNumeric="1"/>
+            <column name="position" valueNumeric="9"/>
+            <column name="search_text" value="annual anual yearly"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="sourceOfFunds"/>
+            <column name="option_key" value="SALARY"/>
+            <column name="name" value="Sueldos y salarios"/>
+            <column name="name_en" value="Wages and salaries"/>
+            <column name="position" valueNumeric="1"/>
+            <column name="search_text" value="salary sueldos y salarios wages and salaries"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="sourceOfFunds"/>
+            <column name="option_key" value="RENT"/>
+            <column name="name" value="Arrendamientos"/>
+            <column name="name_en" value="Rent"/>
+            <column name="position" valueNumeric="2"/>
+            <column name="search_text" value="rent arrendamientos rent"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="sourceOfFunds"/>
+            <column name="option_key" value="PENSION"/>
+            <column name="name" value="Pensión o jubilación"/>
+            <column name="name_en" value="Pension or retirement"/>
+            <column name="position" valueNumeric="3"/>
+            <column name="search_text" value="pension pension o jubilacion pension or retirement"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="sourceOfFunds"/>
+            <column name="option_key" value="PROFESSIONAL_FEES"/>
+            <column name="name" value="Honorarios"/>
+            <column name="name_en" value="Professional fees"/>
+            <column name="position" valueNumeric="4"/>
+            <column name="search_text" value="professional fees honorarios professional fees"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="sourceOfFunds"/>
+            <column name="option_key" value="BUSINESS_INCOME"/>
+            <column name="name" value="Negocio propio"/>
+            <column name="name_en" value="Own business"/>
+            <column name="position" valueNumeric="5"/>
+            <column name="search_text" value="business income negocio propio own business"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="sourceOfFunds"/>
+            <column name="option_key" value="INVESTMENTS"/>
+            <column name="name" value="Inversiones"/>
+            <column name="name_en" value="Investments"/>
+            <column name="position" valueNumeric="6"/>
+            <column name="search_text" value="investments inversiones investments"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="sourceOfFunds"/>
+            <column name="option_key" value="FAMILY_SUPPORT"/>
+            <column name="name" value="Familiares"/>
+            <column name="name_en" value="Family"/>
+            <column name="position" valueNumeric="7"/>
+            <column name="search_text" value="family support familiares family"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="sourceOfFunds"/>
+            <column name="option_key" value="DIVIDENDS"/>
+            <column name="name" value="Utilidades o dividendos"/>
+            <column name="name_en" value="Profits or dividends"/>
+            <column name="position" valueNumeric="8"/>
+            <column name="search_text" value="dividends utilidades o dividendos profits or dividends"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="sourceOfFunds"/>
+            <column name="option_key" value="OTHER"/>
+            <column name="name" value="Otros"/>
+            <column name="name_en" value="Other"/>
+            <column name="position" valueNumeric="9"/>
+            <column name="search_text" value="other otros other"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="sourceOfFunds"/>
+            <column name="option_key" value="REMITTANCES"/>
+            <column name="name" value="Remesas"/>
+            <column name="name_en" value="Remittances"/>
+            <column name="position" valueNumeric="10"/>
+            <column name="search_text" value="remittances remesas remittances"/>
+            <column name="active" valueBoolean="false"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="sourceOfFunds"/>
+            <column name="option_key" value="GOVERNMENT_PROGRAM"/>
+            <column name="name" value="Programa de gobierno"/>
+            <column name="name_en" value="Government programme"/>
+            <column name="position" valueNumeric="11"/>
+            <column name="search_text" value="government program programa de gobierno government programme"/>
+            <column name="active" valueBoolean="false"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="sourceOfFunds"/>
+            <column name="option_key" value="SAVINGS"/>
+            <column name="name" value="Ahorros o inversiones"/>
+            <column name="name_en" value="Savings or investments"/>
+            <column name="position" valueNumeric="12"/>
+            <column name="search_text" value="savings ahorros o inversiones savings or investments"/>
+            <column name="active" valueBoolean="false"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="sourceOfFunds"/>
+            <column name="option_key" value="LOAN"/>
+            <column name="name" value="Crédito"/>
+            <column name="name_en" value="Loan"/>
+            <column name="position" valueNumeric="13"/>
+            <column name="search_text" value="loan credito loan"/>
+            <column name="active" valueBoolean="false"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="depositCount"/>
+            <column name="option_key" value="FROM_1_TO_5"/>
+            <column name="name" value="Entre 1 y 5"/>
+            <column name="name_en" value="1 to 5"/>
+            <column name="min_value" valueNumeric="1"/>
+            <column name="max_value" valueNumeric="5"/>
+            <column name="position" valueNumeric="1"/>
+            <column name="search_text" value="from 1 to 5 entre 1 y 5 1 to 5"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="depositCount"/>
+            <column name="option_key" value="FROM_6_TO_10"/>
+            <column name="name" value="Entre 6 y 10"/>
+            <column name="name_en" value="6 to 10"/>
+            <column name="min_value" valueNumeric="6"/>
+            <column name="max_value" valueNumeric="10"/>
+            <column name="position" valueNumeric="2"/>
+            <column name="search_text" value="from 6 to 10 entre 6 y 10 6 to 10"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="depositCount"/>
+            <column name="option_key" value="FROM_11_TO_20"/>
+            <column name="name" value="Entre 11 y 20"/>
+            <column name="name_en" value="11 to 20"/>
+            <column name="min_value" valueNumeric="11"/>
+            <column name="max_value" valueNumeric="20"/>
+            <column name="position" valueNumeric="3"/>
+            <column name="search_text" value="from 11 to 20 entre 11 y 20 11 to 20"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="depositCount"/>
+            <column name="option_key" value="FROM_21_TO_30"/>
+            <column name="name" value="Entre 21 y 30"/>
+            <column name="name_en" value="21 to 30"/>
+            <column name="min_value" valueNumeric="21"/>
+            <column name="max_value" valueNumeric="30"/>
+            <column name="position" valueNumeric="4"/>
+            <column name="search_text" value="from 21 to 30 entre 21 y 30 21 to 30"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="depositCount"/>
+            <column name="option_key" value="FROM_31"/>
+            <column name="name" value="Superior a 30"/>
+            <column name="name_en" value="More than 30"/>
+            <column name="min_value" valueNumeric="31"/>
+            <column name="position" valueNumeric="5"/>
+            <column name="search_text" value="from 31 superior a 30 more than 30"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="depositAmount"/>
+            <column name="option_key" value="FROM_1_TO_15000"/>
+            <column name="name" value="De 1 a 15,000 MN"/>
+            <column name="name_en" value="1 to 15,000 MXN"/>
+            <column name="min_value" valueNumeric="1"/>
+            <column name="max_value" valueNumeric="15000"/>
+            <column name="position" valueNumeric="1"/>
+            <column name="search_text" value="from 1 to 15000 de 1 a 15 000 mn 1 to 15 000 mxn"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="depositAmount"/>
+            <column name="option_key" value="FROM_15001_TO_30000"/>
+            <column name="name" value="De 15,001 a 30,000 MN"/>
+            <column name="name_en" value="15,001 to 30,000 MXN"/>
+            <column name="min_value" valueNumeric="15001"/>
+            <column name="max_value" valueNumeric="30000"/>
+            <column name="position" valueNumeric="2"/>
+            <column name="search_text" value="from 15001 to 30000 de 15 001 a 30 000 mn 15 001 to 30 000 mxn"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="depositAmount"/>
+            <column name="option_key" value="FROM_30001_TO_50000"/>
+            <column name="name" value="De 30,001 a 50,000 MN"/>
+            <column name="name_en" value="30,001 to 50,000 MXN"/>
+            <column name="min_value" valueNumeric="30001"/>
+            <column name="max_value" valueNumeric="50000"/>
+            <column name="position" valueNumeric="3"/>
+            <column name="search_text" value="from 30001 to 50000 de 30 001 a 50 000 mn 30 001 to 50 000 mxn"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="depositAmount"/>
+            <column name="option_key" value="FROM_50001_TO_100000"/>
+            <column name="name" value="De 50,001 a 100,000 MN"/>
+            <column name="name_en" value="50,001 to 100,000 MXN"/>
+            <column name="min_value" valueNumeric="50001"/>
+            <column name="max_value" valueNumeric="100000"/>
+            <column name="position" valueNumeric="4"/>
+            <column name="search_text" value="from 50001 to 100000 de 50 001 a 100 000 mn 50 001 to 100 000 mxn"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="depositAmount"/>
+            <column name="option_key" value="FROM_100001_TO_150000"/>
+            <column name="name" value="De 100,001 a 150,000 MN"/>
+            <column name="name_en" value="100,001 to 150,000 MXN"/>
+            <column name="min_value" valueNumeric="100001"/>
+            <column name="max_value" valueNumeric="150000"/>
+            <column name="position" valueNumeric="5"/>
+            <column name="search_text" value="from 100001 to 150000 de 100 001 a 150 000 mn 100 001 to 150 000 mxn"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="depositAmount"/>
+            <column name="option_key" value="FROM_150001_TO_200000"/>
+            <column name="name" value="De 150,001 a 200,000 MN"/>
+            <column name="name_en" value="150,001 to 200,000 MXN"/>
+            <column name="min_value" valueNumeric="150001"/>
+            <column name="max_value" valueNumeric="200000"/>
+            <column name="position" valueNumeric="6"/>
+            <column name="search_text" value="from 150001 to 200000 de 150 001 a 200 000 mn 150 001 to 200 000 mxn"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="depositAmount"/>
+            <column name="option_key" value="FROM_200001_TO_250000"/>
+            <column name="name" value="De 200,001 a 250,000 MN"/>
+            <column name="name_en" value="200,001 to 250,000 MXN"/>
+            <column name="min_value" valueNumeric="200001"/>
+            <column name="max_value" valueNumeric="250000"/>
+            <column name="position" valueNumeric="7"/>
+            <column name="search_text" value="from 200001 to 250000 de 200 001 a 250 000 mn 200 001 to 250 000 mxn"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="depositAmount"/>
+            <column name="option_key" value="FROM_250001_TO_300000"/>
+            <column name="name" value="De 250,001 a 300,000 MN"/>
+            <column name="name_en" value="250,001 to 300,000 MXN"/>
+            <column name="min_value" valueNumeric="250001"/>
+            <column name="max_value" valueNumeric="300000"/>
+            <column name="position" valueNumeric="8"/>
+            <column name="search_text" value="from 250001 to 300000 de 250 001 a 300 000 mn 250 001 to 300 000 mxn"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="depositAmount"/>
+            <column name="option_key" value="FROM_300001_TO_400000"/>
+            <column name="name" value="De 300,001 a 400,000 MN"/>
+            <column name="name_en" value="300,001 to 400,000 MXN"/>
+            <column name="min_value" valueNumeric="300001"/>
+            <column name="max_value" valueNumeric="400000"/>
+            <column name="position" valueNumeric="9"/>
+            <column name="search_text" value="from 300001 to 400000 de 300 001 a 400 000 mn 300 001 to 400 000 mxn"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="depositAmount"/>
+            <column name="option_key" value="FROM_400001_TO_500000"/>
+            <column name="name" value="De 400,001 a 500,000 MN"/>
+            <column name="name_en" value="400,001 to 500,000 MXN"/>
+            <column name="min_value" valueNumeric="400001"/>
+            <column name="max_value" valueNumeric="500000"/>
+            <column name="position" valueNumeric="10"/>
+            <column name="search_text" value="from 400001 to 500000 de 400 001 a 500 000 mn 400 001 to 500 000 mxn"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="depositAmount"/>
+            <column name="option_key" value="FROM_500001_TO_600000"/>
+            <column name="name" value="De 500,001 a 600,000 MN"/>
+            <column name="name_en" value="500,001 to 600,000 MXN"/>
+            <column name="min_value" valueNumeric="500001"/>
+            <column name="max_value" valueNumeric="600000"/>
+            <column name="position" valueNumeric="11"/>
+            <column name="search_text" value="from 500001 to 600000 de 500 001 a 600 000 mn 500 001 to 600 000 mxn"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="depositAmount"/>
+            <column name="option_key" value="FROM_600001_TO_700000"/>
+            <column name="name" value="De 600,001 a 700,000 MN"/>
+            <column name="name_en" value="600,001 to 700,000 MXN"/>
+            <column name="min_value" valueNumeric="600001"/>
+            <column name="max_value" valueNumeric="700000"/>
+            <column name="position" valueNumeric="12"/>
+            <column name="search_text" value="from 600001 to 700000 de 600 001 a 700 000 mn 600 001 to 700 000 mxn"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="depositAmount"/>
+            <column name="option_key" value="FROM_700001_TO_800000"/>
+            <column name="name" value="De 700,001 a 800,000 MN"/>
+            <column name="name_en" value="700,001 to 800,000 MXN"/>
+            <column name="min_value" valueNumeric="700001"/>
+            <column name="max_value" valueNumeric="800000"/>
+            <column name="position" valueNumeric="13"/>
+            <column name="search_text" value="from 700001 to 800000 de 700 001 a 800 000 mn 700 001 to 800 000 mxn"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="depositAmount"/>
+            <column name="option_key" value="FROM_800001_TO_900000"/>
+            <column name="name" value="De 800,001 a 900,000 MN"/>
+            <column name="name_en" value="800,001 to 900,000 MXN"/>
+            <column name="min_value" valueNumeric="800001"/>
+            <column name="max_value" valueNumeric="900000"/>
+            <column name="position" valueNumeric="14"/>
+            <column name="search_text" value="from 800001 to 900000 de 800 001 a 900 000 mn 800 001 to 900 000 mxn"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="depositAmount"/>
+            <column name="option_key" value="FROM_900001_TO_1000000"/>
+            <column name="name" value="De 900,001 a 1,000,000 MN"/>
+            <column name="name_en" value="900,001 to 1,000,000 MXN"/>
+            <column name="min_value" valueNumeric="900001"/>
+            <column name="max_value" valueNumeric="1000000"/>
+            <column name="position" valueNumeric="15"/>
+            <column name="search_text" value="from 900001 to 1000000 de 900 001 a 1 000 000 mn 900 001 to 1 000 000 mxn"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="depositAmount"/>
+            <column name="option_key" value="FROM_1000001"/>
+            <column name="name" value="Superior a 1,000,001 MN"/>
+            <column name="name_en" value="Over 1,000,001 MXN"/>
+            <column name="min_value" valueNumeric="1000001"/>
+            <column name="position" valueNumeric="16"/>
+            <column name="search_text" value="from 1000001 superior a 1 000 001 mn over 1 000 001 mxn"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="withdrawalCount"/>
+            <column name="option_key" value="FROM_1_TO_5"/>
+            <column name="name" value="Entre 1 y 5"/>
+            <column name="name_en" value="1 to 5"/>
+            <column name="min_value" valueNumeric="1"/>
+            <column name="max_value" valueNumeric="5"/>
+            <column name="position" valueNumeric="1"/>
+            <column name="search_text" value="from 1 to 5 entre 1 y 5 1 to 5"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="withdrawalCount"/>
+            <column name="option_key" value="FROM_6_TO_10"/>
+            <column name="name" value="Entre 6 y 10"/>
+            <column name="name_en" value="6 to 10"/>
+            <column name="min_value" valueNumeric="6"/>
+            <column name="max_value" valueNumeric="10"/>
+            <column name="position" valueNumeric="2"/>
+            <column name="search_text" value="from 6 to 10 entre 6 y 10 6 to 10"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="withdrawalCount"/>
+            <column name="option_key" value="FROM_11_TO_20"/>
+            <column name="name" value="Entre 11 y 20"/>
+            <column name="name_en" value="11 to 20"/>
+            <column name="min_value" valueNumeric="11"/>
+            <column name="max_value" valueNumeric="20"/>
+            <column name="position" valueNumeric="3"/>
+            <column name="search_text" value="from 11 to 20 entre 11 y 20 11 to 20"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="withdrawalCount"/>
+            <column name="option_key" value="FROM_21_TO_30"/>
+            <column name="name" value="Entre 21 y 30"/>
+            <column name="name_en" value="21 to 30"/>
+            <column name="min_value" valueNumeric="21"/>
+            <column name="max_value" valueNumeric="30"/>
+            <column name="position" valueNumeric="4"/>
+            <column name="search_text" value="from 21 to 30 entre 21 y 30 21 to 30"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="withdrawalCount"/>
+            <column name="option_key" value="FROM_31"/>
+            <column name="name" value="Superior a 30"/>
+            <column name="name_en" value="More than 30"/>
+            <column name="min_value" valueNumeric="31"/>
+            <column name="position" valueNumeric="5"/>
+            <column name="search_text" value="from 31 superior a 30 more than 30"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="withdrawalAmount"/>
+            <column name="option_key" value="FROM_1_TO_15000"/>
+            <column name="name" value="De 1 a 15,000 MN"/>
+            <column name="name_en" value="1 to 15,000 MXN"/>
+            <column name="min_value" valueNumeric="1"/>
+            <column name="max_value" valueNumeric="15000"/>
+            <column name="position" valueNumeric="1"/>
+            <column name="search_text" value="from 1 to 15000 de 1 a 15 000 mn 1 to 15 000 mxn"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="withdrawalAmount"/>
+            <column name="option_key" value="FROM_15001_TO_30000"/>
+            <column name="name" value="De 15,001 a 30,000 MN"/>
+            <column name="name_en" value="15,001 to 30,000 MXN"/>
+            <column name="min_value" valueNumeric="15001"/>
+            <column name="max_value" valueNumeric="30000"/>
+            <column name="position" valueNumeric="2"/>
+            <column name="search_text" value="from 15001 to 30000 de 15 001 a 30 000 mn 15 001 to 30 000 mxn"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="withdrawalAmount"/>
+            <column name="option_key" value="FROM_30001_TO_50000"/>
+            <column name="name" value="De 30,001 a 50,000 MN"/>
+            <column name="name_en" value="30,001 to 50,000 MXN"/>
+            <column name="min_value" valueNumeric="30001"/>
+            <column name="max_value" valueNumeric="50000"/>
+            <column name="position" valueNumeric="3"/>
+            <column name="search_text" value="from 30001 to 50000 de 30 001 a 50 000 mn 30 001 to 50 000 mxn"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="withdrawalAmount"/>
+            <column name="option_key" value="FROM_50001_TO_100000"/>
+            <column name="name" value="De 50,001 a 100,000 MN"/>
+            <column name="name_en" value="50,001 to 100,000 MXN"/>
+            <column name="min_value" valueNumeric="50001"/>
+            <column name="max_value" valueNumeric="100000"/>
+            <column name="position" valueNumeric="4"/>
+            <column name="search_text" value="from 50001 to 100000 de 50 001 a 100 000 mn 50 001 to 100 000 mxn"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="withdrawalAmount"/>
+            <column name="option_key" value="FROM_100001_TO_150000"/>
+            <column name="name" value="De 100,001 a 150,000 MN"/>
+            <column name="name_en" value="100,001 to 150,000 MXN"/>
+            <column name="min_value" valueNumeric="100001"/>
+            <column name="max_value" valueNumeric="150000"/>
+            <column name="position" valueNumeric="5"/>
+            <column name="search_text" value="from 100001 to 150000 de 100 001 a 150 000 mn 100 001 to 150 000 mxn"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="withdrawalAmount"/>
+            <column name="option_key" value="FROM_150001_TO_200000"/>
+            <column name="name" value="De 150,001 a 200,000 MN"/>
+            <column name="name_en" value="150,001 to 200,000 MXN"/>
+            <column name="min_value" valueNumeric="150001"/>
+            <column name="max_value" valueNumeric="200000"/>
+            <column name="position" valueNumeric="6"/>
+            <column name="search_text" value="from 150001 to 200000 de 150 001 a 200 000 mn 150 001 to 200 000 mxn"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="withdrawalAmount"/>
+            <column name="option_key" value="FROM_200001_TO_250000"/>
+            <column name="name" value="De 200,001 a 250,000 MN"/>
+            <column name="name_en" value="200,001 to 250,000 MXN"/>
+            <column name="min_value" valueNumeric="200001"/>
+            <column name="max_value" valueNumeric="250000"/>
+            <column name="position" valueNumeric="7"/>
+            <column name="search_text" value="from 200001 to 250000 de 200 001 a 250 000 mn 200 001 to 250 000 mxn"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="withdrawalAmount"/>
+            <column name="option_key" value="FROM_250001_TO_300000"/>
+            <column name="name" value="De 250,001 a 300,000 MN"/>
+            <column name="name_en" value="250,001 to 300,000 MXN"/>
+            <column name="min_value" valueNumeric="250001"/>
+            <column name="max_value" valueNumeric="300000"/>
+            <column name="position" valueNumeric="8"/>
+            <column name="search_text" value="from 250001 to 300000 de 250 001 a 300 000 mn 250 001 to 300 000 mxn"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="withdrawalAmount"/>
+            <column name="option_key" value="FROM_300001_TO_400000"/>
+            <column name="name" value="De 300,001 a 400,000 MN"/>
+            <column name="name_en" value="300,001 to 400,000 MXN"/>
+            <column name="min_value" valueNumeric="300001"/>
+            <column name="max_value" valueNumeric="400000"/>
+            <column name="position" valueNumeric="9"/>
+            <column name="search_text" value="from 300001 to 400000 de 300 001 a 400 000 mn 300 001 to 400 000 mxn"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="withdrawalAmount"/>
+            <column name="option_key" value="FROM_400001_TO_500000"/>
+            <column name="name" value="De 400,001 a 500,000 MN"/>
+            <column name="name_en" value="400,001 to 500,000 MXN"/>
+            <column name="min_value" valueNumeric="400001"/>
+            <column name="max_value" valueNumeric="500000"/>
+            <column name="position" valueNumeric="10"/>
+            <column name="search_text" value="from 400001 to 500000 de 400 001 a 500 000 mn 400 001 to 500 000 mxn"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="withdrawalAmount"/>
+            <column name="option_key" value="FROM_500001_TO_600000"/>
+            <column name="name" value="De 500,001 a 600,000 MN"/>
+            <column name="name_en" value="500,001 to 600,000 MXN"/>
+            <column name="min_value" valueNumeric="500001"/>
+            <column name="max_value" valueNumeric="600000"/>
+            <column name="position" valueNumeric="11"/>
+            <column name="search_text" value="from 500001 to 600000 de 500 001 a 600 000 mn 500 001 to 600 000 mxn"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="withdrawalAmount"/>
+            <column name="option_key" value="FROM_600001_TO_700000"/>
+            <column name="name" value="De 600,001 a 700,000 MN"/>
+            <column name="name_en" value="600,001 to 700,000 MXN"/>
+            <column name="min_value" valueNumeric="600001"/>
+            <column name="max_value" valueNumeric="700000"/>
+            <column name="position" valueNumeric="12"/>
+            <column name="search_text" value="from 600001 to 700000 de 600 001 a 700 000 mn 600 001 to 700 000 mxn"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="withdrawalAmount"/>
+            <column name="option_key" value="FROM_700001_TO_800000"/>
+            <column name="name" value="De 700,001 a 800,000 MN"/>
+            <column name="name_en" value="700,001 to 800,000 MXN"/>
+            <column name="min_value" valueNumeric="700001"/>
+            <column name="max_value" valueNumeric="800000"/>
+            <column name="position" valueNumeric="13"/>
+            <column name="search_text" value="from 700001 to 800000 de 700 001 a 800 000 mn 700 001 to 800 000 mxn"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="withdrawalAmount"/>
+            <column name="option_key" value="FROM_800001_TO_900000"/>
+            <column name="name" value="De 800,001 a 900,000 MN"/>
+            <column name="name_en" value="800,001 to 900,000 MXN"/>
+            <column name="min_value" valueNumeric="800001"/>
+            <column name="max_value" valueNumeric="900000"/>
+            <column name="position" valueNumeric="14"/>
+            <column name="search_text" value="from 800001 to 900000 de 800 001 a 900 000 mn 800 001 to 900 000 mxn"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="withdrawalAmount"/>
+            <column name="option_key" value="FROM_900001_TO_1000000"/>
+            <column name="name" value="De 900,001 a 1,000,000 MN"/>
+            <column name="name_en" value="900,001 to 1,000,000 MXN"/>
+            <column name="min_value" valueNumeric="900001"/>
+            <column name="max_value" valueNumeric="1000000"/>
+            <column name="position" valueNumeric="15"/>
+            <column name="search_text" value="from 900001 to 1000000 de 900 001 a 1 000 000 mn 900 001 to 1 000 000 mxn"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="withdrawalAmount"/>
+            <column name="option_key" value="FROM_1000001"/>
+            <column name="name" value="Superior a 1,000,001 MN"/>
+            <column name="name_en" value="Over 1,000,001 MXN"/>
+            <column name="min_value" valueNumeric="1000001"/>
+            <column name="position" valueNumeric="16"/>
+            <column name="search_text" value="from 1000001 superior a 1 000 001 mn over 1 000 001 mxn"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="depositMethods"/>
+            <column name="option_key" value="CHECK"/>
+            <column name="name" value="Cheque"/>
+            <column name="name_en" value="Cheque"/>
+            <column name="position" valueNumeric="1"/>
+            <column name="search_text" value="check cheque cheque"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="depositMethods"/>
+            <column name="option_key" value="TRANSFER"/>
+            <column name="name" value="Transferencia"/>
+            <column name="name_en" value="Transfer"/>
+            <column name="position" valueNumeric="2"/>
+            <column name="search_text" value="transfer transferencia transfer"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="depositMethods"/>
+            <column name="option_key" value="CASH"/>
+            <column name="name" value="Efectivo"/>
+            <column name="name_en" value="Cash"/>
+            <column name="position" valueNumeric="3"/>
+            <column name="search_text" value="cash efectivo cash"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="withdrawalMethods"/>
+            <column name="option_key" value="CHECK"/>
+            <column name="name" value="Cheque"/>
+            <column name="name_en" value="Cheque"/>
+            <column name="position" valueNumeric="1"/>
+            <column name="search_text" value="check cheque cheque"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="withdrawalMethods"/>
+            <column name="option_key" value="TRANSFER"/>
+            <column name="name" value="Transferencia"/>
+            <column name="name_en" value="Transfer"/>
+            <column name="position" valueNumeric="2"/>
+            <column name="search_text" value="transfer transferencia transfer"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="withdrawalMethods"/>
+            <column name="option_key" value="CASH"/>
+            <column name="name" value="Efectivo"/>
+            <column name="name_en" value="Cash"/>
+            <column name="position" valueNumeric="3"/>
+            <column name="search_text" value="cash efectivo cash"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="occupation"/>
+            <column name="option_key" value="EMPLOYEE"/>
+            <column name="name" value="Empleo en empresa o gobierno"/>
+            <column name="name_en" value="Employed by a company or government"/>
+            <column name="position" valueNumeric="1"/>
+            <column name="search_text" value="employee empleo en empresa o gobierno employed by a company or government"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="occupation"/>
+            <column name="option_key" value="BUSINESS_OWNER"/>
+            <column name="name" value="Negocio o empresa propia"/>
+            <column name="name_en" value="Own business"/>
+            <column name="position" valueNumeric="2"/>
+            <column name="search_text" value="business owner negocio o empresa propia own business"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="occupation"/>
+            <column name="option_key" value="SELF_EMPLOYED"/>
+            <column name="name" value="Trabajo por cuenta propia"/>
+            <column name="name_en" value="Self-employed"/>
+            <column name="position" valueNumeric="3"/>
+            <column name="search_text" value="self employed trabajo por cuenta propia self employed"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="occupation"/>
+            <column name="option_key" value="COMMERCE"/>
+            <column name="name" value="Comercio"/>
+            <column name="name_en" value="Retail or trade"/>
+            <column name="position" valueNumeric="4"/>
+            <column name="search_text" value="commerce comercio retail or trade"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="occupation"/>
+            <column name="option_key" value="AGRICULTURE"/>
+            <column name="name" value="Campo, ganadería o pesca"/>
+            <column name="name_en" value="Farming, livestock or fishing"/>
+            <column name="position" valueNumeric="5"/>
+            <column name="search_text" value="agriculture campo ganaderia o pesca farming livestock or fishing"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="occupation"/>
+            <column name="option_key" value="HOUSEHOLD"/>
+            <column name="name" value="Hogar"/>
+            <column name="name_en" value="Homemaker"/>
+            <column name="position" valueNumeric="6"/>
+            <column name="search_text" value="household hogar homemaker"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="occupation"/>
+            <column name="option_key" value="STUDENT"/>
+            <column name="name" value="Estudios"/>
+            <column name="name_en" value="Student"/>
+            <column name="position" valueNumeric="7"/>
+            <column name="search_text" value="student estudios student"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="occupation"/>
+            <column name="option_key" value="RETIRED"/>
+            <column name="name" value="Jubilación o pensión"/>
+            <column name="name_en" value="Retired"/>
+            <column name="position" valueNumeric="8"/>
+            <column name="search_text" value="retired jubilacion o pension retired"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="occupation"/>
+            <column name="option_key" value="UNEMPLOYED"/>
+            <column name="name" value="Sin empleo por ahora"/>
+            <column name="name_en" value="Not working right now"/>
+            <column name="position" valueNumeric="9"/>
+            <column name="search_text" value="unemployed sin empleo por ahora not working right now"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="m_selfservice_transaction_profile_option">
+            <column name="field" value="occupation"/>
+            <column name="option_key" value="OTHER"/>
+            <column name="name" value="Otra"/>
+            <column name="name_en" value="Other"/>
+            <column name="position" valueNumeric="10"/>
+            <column name="search_text" value="other otra other"/>
+            <column name="active" valueBoolean="true"/>
+        </insert>
+    </changeSet>
+
+    <!--
+        Columns of the profile in force. The ones of the first form are dropped: their values stay in
+        profile_values, and in the history, exactly as they were declared.
+    -->
+    <changeSet id="ss-0112-3" author="fineract">
+        <preConditions onFail="MARK_RAN">
+            <columnExists tableName="m_selfservice_transaction_profile" columnName="cash_operations"/>
+        </preConditions>
+        <dropColumn tableName="m_selfservice_transaction_profile" columnName="economic_activity"/>
+        <dropColumn tableName="m_selfservice_transaction_profile" columnName="monthly_deposit_count"/>
+        <dropColumn tableName="m_selfservice_transaction_profile" columnName="monthly_deposit_amount"/>
+        <dropColumn tableName="m_selfservice_transaction_profile" columnName="monthly_withdrawal_count"/>
+        <dropColumn tableName="m_selfservice_transaction_profile" columnName="monthly_withdrawal_amount"/>
+        <dropColumn tableName="m_selfservice_transaction_profile" columnName="cash_operations"/>
+        <dropNotNullConstraint tableName="m_selfservice_transaction_profile" columnName="monthly_income" columnDataType="DECIMAL(19, 2)"/>
+        <addColumn tableName="m_selfservice_transaction_profile">
+            <column name="account_reasons" type="VARCHAR(200)" remarks="Keys separated by commas"/>
+            <column name="income_amount" type="DECIMAL(19, 2)"/>
+            <column name="income_period" type="VARCHAR(40)"/>
+            <column name="monthly_expenses" type="DECIMAL(19, 2)"/>
+            <column name="deposit_count" type="VARCHAR(40)"/>
+            <column name="deposit_amount" type="VARCHAR(40)"/>
+            <column name="withdrawal_count" type="VARCHAR(40)"/>
+            <column name="withdrawal_amount" type="VARCHAR(40)"/>
+            <column name="deposit_methods" type="VARCHAR(200)"/>
+            <column name="withdrawal_methods" type="VARCHAR(200)"/>
+            <column name="occupation" type="VARCHAR(40)"/>
+            <column name="activity_sector" type="VARCHAR(40)"/>
+            <column name="economic_activity" type="VARCHAR(40)"/>
+        </addColumn>
+    </changeSet>
+
+    <changeSet id="ss-0112-4" author="fineract">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM m_permission WHERE code = 'UPDATE_SELFSERVICE_TRANSACTION_PROFILE_CATALOG'
+            </sqlCheck>
+        </preConditions>
+        <insert tableName="m_permission">
+            <column name="grouping" value="selfservice"/>
+            <column name="code" value="UPDATE_SELFSERVICE_TRANSACTION_PROFILE_CATALOG"/>
+            <column name="entity_name" value="SELFSERVICE_TRANSACTION_PROFILE_CATALOG"/>
+            <column name="action_name" value="UPDATE"/>
+            <column name="can_maker_checker" valueBoolean="false"/>
+        </insert>
+    </changeSet>
+
+    <!-- The number of operations is a catalogue now. -->
+    <changeSet id="ss-0112-5" author="fineract">
+        <delete tableName="c_external_service_properties">
+            <where>name = 'maxCount'
+                AND external_service_id = (SELECT id FROM c_external_service WHERE name = 'SELF_SERVICE_TRANSACTION_PROFILE')</where>
+        </delete>
+    </changeSet>
+</databaseChangeLog>

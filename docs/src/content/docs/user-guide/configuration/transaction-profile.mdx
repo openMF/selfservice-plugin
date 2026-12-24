@@ -14,23 +14,28 @@ All of them need a self-service session.
 ```
 GET /v1/self/transaction-profile?locale=es
     → {"enabled":true,"authentication":"PIN","profile":{…,"updatedAt":"…"},"pending":null,
-       "catalogs":{…},"currency":"MXN","maxAmount":10000000,"maxCount":500,
+       "catalogs":{…},"asksActivity":true,"currency":"MXN","maxAmount":10000000,
        "declaration":{"version":"2026-12","text":"Confirmo y estoy de acuerdo…"}}
 
 PUT /v1/self/transaction-profile
     X-Transaction-Authorization: <grant>      (or X-Step-Up-Token)
     {"requestId":"UUID","channel":"MOBILE","declarationAccepted":true,"declarationVersion":"2026-12",
-     "economicActivity":"EMPLOYEE","sourceOfFunds":"SALARY","monthlyIncome":18500,"accountPurpose":"PAYROLL",
-     "monthlyDepositCount":4,"monthlyDepositAmount":18500,
-     "monthlyWithdrawalCount":12,"monthlyWithdrawalAmount":11500,
-     "cashOperations":true,"internationalTransfers":false}
+     "accountReasons":["SAVINGS"],"incomeAmount":9250,"incomePeriod":"FORTNIGHTLY",
+     "sourceOfFunds":"SALARY","monthlyExpenses":9000,
+     "depositCount":"FROM_1_TO_5","depositAmount":"FROM_15001_TO_30000","depositMethods":["CASH","TRANSFER"],
+     "withdrawalCount":"FROM_11_TO_20","withdrawalAmount":"FROM_1_TO_15000","withdrawalMethods":["CASH"],
+     "internationalTransfers":false,
+     "occupation":"…","activitySector":"…","economicActivity":"…"}
     → {"folio":"PRF-20261224-7K3M9Q","status":"APPLIED","channel":"MOBILE","createdAt":"…"}
+
+GET /v1/self/transaction-profile/activities?q=abarrotes&locale=es
+    → {"items":[{"key":"…","name":"…","sectorKey":"…","sectorName":"…"}]}      (50 at most)
 
 GET /v1/self/transaction-profile/history?offset=0      → {"items":[…],"hasMore":false}
 ```
 
 - `profile` is `null` until something is declared. The first `PUT` is the first declaration.
-- **Authorization.** Always required: the transaction PIN when it protects `UPDATE_TRANSACTION_PROFILE`; otherwise a verification code, whatever the list of protected actions of `SELF_SERVICE_STEP_UP` says. If both features are off, `authentication` is `null` and every update is refused. The grant is bound to the ten values.
+- **Authorization.** Always required: the transaction PIN when it protects `UPDATE_TRANSACTION_PROFILE`; otherwise a verification code, whatever the list of protected actions of `SELF_SERVICE_STEP_UP` says. If both features are off, `authentication` is `null` and every update is refused. The grant is bound to every value. **Send the lists in alphabetical order of their keys**, in the challenge and in the update: in another order the grant does not match.
 - `status` is `PENDING_REVIEW` when a review rule is met; the previous profile stays in force and another update is refused with `409` until it is decided.
 - Sending the same `requestId` again returns the same change and does not need another grant.
 - Errors: `error.msg.selfservice.transactionprofile.` + `disabled`, `unchanged`, `no.client`, `authentication.unavailable` (400), `pending` (409), `rate.limited` (429).
@@ -46,6 +51,27 @@ GET /v1/self/transaction-profile/history?offset=0      → {"items":[…],"hasMo
 
 Liquibase creates the permissions and assigns them to no role.
 
+## Catalogues
+
+They belong to each tenant (`m_selfservice_transaction_profile_option`, Liquibase `112`).
+
+| Field | At first |
+|---|---|
+| `accountReasons`, `incomePeriod`, `sourceOfFunds`, `depositCount`, `depositAmount`, `withdrawalCount`, `withdrawalAmount`, `depositMethods`, `withdrawalMethods` | The ones of the enrolment form |
+| `occupation` | Ten general ones, to be replaced. Empty: not asked |
+| `activitySector`, `economicActivity` | **Empty: not asked** until they are loaded |
+
+```
+GET /v1/selfservice/transaction-profiles/catalogs/{field}?offset=0     (READ_SELFSERVICE_TRANSACTION_PROFILE)
+PUT /v1/selfservice/transaction-profiles/catalogs/{field}              (UPDATE_SELFSERVICE_TRANSACTION_PROFILE_CATALOG)
+    {"options":[{"key":"0111","name":"…","nameEn":"…","parentKey":"S1"}]}
+```
+
+- `PUT` replaces the whole catalogue, in the order to show, up to 5000 options. An option that is not sent is switched off, not deleted: the history keeps its name.
+- `key`: capital letters, digits and `_`, 40 at most. Use the codes of the system that monitors the transactions.
+- Load `activitySector` before `economicActivity`, whose `parentKey` is its sector.
+- `min` and `max` are the numbers of a range (no `max`: open end). In `incomePeriod`, `min` is how many times a year it is paid. The review rules need them.
+
 ## Configuration
 
 External service `SELF_SERVICE_TRANSACTION_PROFILE` of each tenant (Liquibase `111`), seeded **off**. The rules are a starting point: Compliance has to set its own.
@@ -54,10 +80,10 @@ External service `SELF_SERVICE_TRANSACTION_PROFILE` of each tenant (Liquibase `1
 |---|---|---|
 | `enabled` | `false` | Offer the profile |
 | `currency` | `MXN` | Currency of the declared amounts |
-| `maxAmount`, `maxCount` | `10000000`, `500` | Largest values the form accepts |
+| `maxAmount` | `10000000` | Largest income or expense the form accepts |
 | `maxPerDay` | `3` | Updates of one client in 24 hours (1–50) |
 | `reviewMode` | `HOLD` | `HOLD`: an update that meets a rule waits for staff. `FLAG`: it is applied at once and only marked for the monitoring |
-| `reviewIncreasePercent` | `100` | Rule `INCREASE`: income, deposits or withdrawals grow more than this percentage |
+| `reviewIncreasePercent` | `100` | Rule `INCREASE`: income (turned into a month), expenses, deposits or withdrawals grow more than this percentage |
 | `reviewAmount` | `200000` | Rule `AMOUNT`: monthly deposits or withdrawals that go up and reach this amount |
 | `reviewIncomeRatio` | `3` | Rule `INCOME_RATIO`: deposits above this many times the income |
 | `reviewFrequency` | `3` | Rule `FREQUENCY`: from this update on in 90 days |
@@ -65,7 +91,7 @@ External service `SELF_SERVICE_TRANSACTION_PROFILE` of each tenant (Liquibase `1
 | `syncEnabled`, `syncUrl` | `false`, empty | Send each change to the transaction monitoring (HTTPS) |
 | `syncApiKey`, `syncApiKeyHeader`, `syncSecret` | empty, `Authorization`, empty | Credentials and HMAC secret, as in the CRM of `SELF_SERVICE_SUPPORT` |
 
-`0` switches off any of the first four rules. The first declaration is only checked against `AMOUNT` and `INCOME_RATIO`.
+`0` switches off any of the first four rules. Deposits and withdrawals are ranges: a rule is met when every amount of the range meets it. The first declaration is only checked against `AMOUNT` and `INCOME_RATIO`.
 
 ## Transaction monitoring
 
@@ -77,10 +103,10 @@ Each change is posted as JSON with `X-Webhook-Id`, `X-Webhook-Timestamp` and `X-
 | `transaction-profile.review.pending` | An update waits for a review |
 | `transaction-profile.rejected` | A review rejected it |
 
-It carries `folio`, `clientId`, `channel`, `status`, `reviewReasons`, `changedFields`, and the `previous` and `current` values. Changes made while `syncEnabled` is off are not sent later. A system that reads the database can use `m_selfservice_transaction_profile`, with the amounts in columns.
+It carries `folio`, `clientId`, `channel`, `status`, `reviewReasons`, `changedFields`, and the `previous` and `current` values, with the keys of the catalogues. `version` is `2` since the form has catalogues. Changes made while `syncEnabled` is off are not sent later. A system that reads the database can use `m_selfservice_transaction_profile`, with the values in columns; `monthly_income` is the income turned into a month.
 
 ## Data
 
-- `m_selfservice_transaction_profile`: one row in force per client.
+- `m_selfservice_transaction_profile`: one row in force per client. Liquibase `112` replaces the columns of the first form; `profile_values` and the history keep what was declared with it, and it is still read.
 - `m_selfservice_transaction_profile_change`: the history. Previous and new values, date and time (clock of the tenant and UTC), channel, how it was confirmed, version of the declaration, IP address, and the decision of the review. The plugin never deletes it.
 - The activity history of the client only gets the type and the folio.

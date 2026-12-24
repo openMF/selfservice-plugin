@@ -6,6 +6,7 @@
  */
 package org.apache.fineract.selfservice.transactionprofile.service;
 
+import java.math.BigDecimal;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
@@ -38,6 +39,29 @@ public class ProfileRepository {
           + CHANGE
           + " WHERE ";
 
+  /** In the order of the values of {@link #apply}. */
+  private static final List<String> COLUMNS =
+      List.of(
+          "profile_values",
+          "account_reasons",
+          "income_amount",
+          "income_period",
+          "monthly_income",
+          "source_of_funds",
+          "monthly_expenses",
+          "deposit_count",
+          "deposit_amount",
+          "withdrawal_count",
+          "withdrawal_amount",
+          "deposit_methods",
+          "withdrawal_methods",
+          "international_transfers",
+          "occupation",
+          "activity_sector",
+          "economic_activity",
+          "change_id",
+          "updated_at");
+
   private final JdbcTemplate jdbcTemplate;
 
   /** The profile in force and when it was declared. */
@@ -66,20 +90,32 @@ public class ProfileRepository {
         .findFirst();
   }
 
-  /** Puts {@code change} in force. The amounts also go in columns, for reports and rules. */
-  public void apply(final ProfileChange change, final LocalDateTime tenantNow) {
+  /**
+   * Puts {@code change} in force. The values also go in columns, for reports and rules.
+   *
+   * @param monthlyIncome the declared income turned into a month
+   */
+  public void apply(
+      final ProfileChange change, final BigDecimal monthlyIncome, final LocalDateTime tenantNow) {
     final TransactionProfile p = change.updated();
     final Object[] values = {
       p.toJson(),
-      p.get(ProfileField.ECONOMIC_ACTIVITY),
+      p.get(ProfileField.ACCOUNT_REASONS),
+      p.number(ProfileField.INCOME_AMOUNT).orElse(null),
+      p.get(ProfileField.INCOME_PERIOD),
+      monthlyIncome,
       p.get(ProfileField.SOURCE_OF_FUNDS),
-      p.number(ProfileField.MONTHLY_INCOME),
-      p.number(ProfileField.MONTHLY_DEPOSIT_COUNT).intValueExact(),
-      p.number(ProfileField.MONTHLY_DEPOSIT_AMOUNT),
-      p.number(ProfileField.MONTHLY_WITHDRAWAL_COUNT).intValueExact(),
-      p.number(ProfileField.MONTHLY_WITHDRAWAL_AMOUNT),
-      p.flag(ProfileField.CASH_OPERATIONS),
-      p.flag(ProfileField.INTERNATIONAL_TRANSFERS),
+      p.number(ProfileField.MONTHLY_EXPENSES).orElse(null),
+      p.get(ProfileField.DEPOSIT_COUNT),
+      p.get(ProfileField.DEPOSIT_AMOUNT),
+      p.get(ProfileField.WITHDRAWAL_COUNT),
+      p.get(ProfileField.WITHDRAWAL_AMOUNT),
+      p.get(ProfileField.DEPOSIT_METHODS),
+      p.get(ProfileField.WITHDRAWAL_METHODS),
+      Boolean.valueOf(p.get(ProfileField.INTERNATIONAL_TRANSFERS)),
+      p.get(ProfileField.OCCUPATION),
+      p.get(ProfileField.ACTIVITY_SECTOR),
+      p.get(ProfileField.ECONOMIC_ACTIVITY),
       change.id(),
       Timestamp.valueOf(tenantNow),
       change.clientId()
@@ -88,20 +124,19 @@ public class ProfileRepository {
         jdbcTemplate.update(
             "UPDATE "
                 + PROFILE
-                + " SET profile_values = ?, economic_activity = ?, source_of_funds = ?,"
-                + " monthly_income = ?, monthly_deposit_count = ?, monthly_deposit_amount = ?,"
-                + " monthly_withdrawal_count = ?, monthly_withdrawal_amount = ?,"
-                + " cash_operations = ?, international_transfers = ?, change_id = ?, updated_at = ?"
-                + " WHERE client_id = ?",
+                + " SET "
+                + String.join(" = ?, ", COLUMNS)
+                + " = ? WHERE client_id = ?",
             values);
     if (updated == 0) {
       jdbcTemplate.update(
           "INSERT INTO "
               + PROFILE
-              + " (profile_values, economic_activity, source_of_funds, monthly_income,"
-              + " monthly_deposit_count, monthly_deposit_amount, monthly_withdrawal_count,"
-              + " monthly_withdrawal_amount, cash_operations, international_transfers, change_id,"
-              + " updated_at, client_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+              + " ("
+              + String.join(", ", COLUMNS)
+              + ", client_id) VALUES (?"
+              + ", ?".repeat(COLUMNS.size())
+              + ")",
           values);
     }
   }

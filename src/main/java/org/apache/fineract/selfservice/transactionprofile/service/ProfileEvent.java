@@ -18,7 +18,8 @@ import org.apache.fineract.selfservice.transactionprofile.domain.ProfileField;
 /** The event the transaction monitoring receives for a change. The format is ours and versioned. */
 public final class ProfileEvent {
 
-  public static final int VERSION = 1;
+  /** 2: income with its period, ranges, lists, and occupation, sector and activity. */
+  public static final int VERSION = 2;
 
   private static final Gson GSON =
       new GsonBuilder().serializeNulls().disableHtmlEscaping().create();

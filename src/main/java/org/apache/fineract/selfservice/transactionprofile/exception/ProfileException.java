@@ -67,6 +67,12 @@ public final class ProfileException extends StepUpException {
     return new ProfileException("not.found", 404, "Not found.", Map.of());
   }
 
+  /** An economic activity names a sector that is not in the catalogue. */
+  public static ProfileException unknownSector(final String key) {
+    return new ProfileException(
+        "sector.unknown", 400, "Load the sector first: " + key, Map.of("parentKey", key));
+  }
+
   /** Somebody already decided it. */
   public static ProfileException notPending() {
     return new ProfileException(

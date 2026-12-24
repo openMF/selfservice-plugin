@@ -25,47 +25,84 @@ class ProfileReviewRulesTest {
       final int recent,
       final Map<String, String> properties) {
     return ProfileReviewRules.evaluate(
-        previous, updated, recent, ProfileSettings.fromProperties(properties));
+        previous,
+        updated,
+        recent,
+        ProfileFixtures.catalog(),
+        ProfileSettings.fromProperties(properties));
   }
 
   @Test
   void aSmallChangeIsApplied() {
     assertEquals(
         List.of(),
-        reasons(BASE, ProfileFixtures.with(ProfileField.MONTHLY_INCOME, "15000"), 0, Map.of()));
+        reasons(BASE, ProfileFixtures.with(ProfileField.INCOME_AMOUNT, "7500"), 0, Map.of()));
+    assertEquals(
+        List.of(),
+        reasons(
+            BASE,
+            ProfileFixtures.with(ProfileField.WITHDRAWAL_AMOUNT, "FROM_15001_TO_30000"),
+            0,
+            Map.of()));
     assertEquals(List.of(), reasons(null, BASE, 0, Map.of()));
   }
 
   @Test
   void anAmountThatGrowsMoreThanThePercentageIsReviewed() {
-    final var twice = ProfileFixtures.with(ProfileField.MONTHLY_WITHDRAWAL_AMOUNT, "16000");
-    final var more = ProfileFixtures.with(ProfileField.MONTHLY_WITHDRAWAL_AMOUNT, "16000.01");
+    final var twice = ProfileFixtures.with(ProfileField.INCOME_AMOUNT, "10000");
+    final var more = ProfileFixtures.with(ProfileField.INCOME_AMOUNT, "10000.02");
     assertEquals(List.of(), reasons(BASE, twice, 0, Map.of()));
     assertEquals(List.of("INCREASE"), reasons(BASE, more, 0, Map.of()));
     assertEquals(List.of(), reasons(BASE, more, 0, Map.of("reviewIncreasePercent", "0")));
     assertEquals(
-        List.of("INCREASE"), reasons(BASE, twice, 0, Map.of("reviewIncreasePercent", "50")));
+        List.of("INCREASE"),
+        reasons(
+            BASE,
+            ProfileFixtures.with(ProfileField.WITHDRAWAL_AMOUNT, "FROM_30001_TO_50000"),
+            0,
+            Map.of()));
+  }
+
+  @Test
+  void theSameIncomeInAnotherPeriodIsNotAnIncrease() {
+    final var values = ProfileFixtures.values();
+    values.put(ProfileField.INCOME_AMOUNT, "10000");
+    values.put(ProfileField.INCOME_PERIOD, "MONTHLY");
+    assertEquals(List.of(), reasons(BASE, TransactionProfile.of(values), 0, Map.of()));
   }
 
   @Test
   void aLargeAmountIsReviewedOnlyWhenItIsNew() {
-    final var rules = Map.of("reviewAmount", "12000");
-    assertEquals(List.of("AMOUNT"), reasons(null, BASE, 0, rules));
-    assertEquals(
-        List.of(),
-        reasons(BASE, ProfileFixtures.with(ProfileField.CASH_OPERATIONS, "false"), 0, rules));
+    final var large = ProfileFixtures.with(ProfileField.WITHDRAWAL_AMOUNT, "FROM_200001_TO_250000");
+    assertEquals(List.of("AMOUNT"), reasons(null, large, 0, Map.of()));
+    final var values = ProfileFixtures.values();
+    values.put(ProfileField.WITHDRAWAL_AMOUNT, "FROM_200001_TO_250000");
+    values.put(ProfileField.INTERNATIONAL_TRANSFERS, "true");
+    assertEquals(List.of(), reasons(large, TransactionProfile.of(values), 0, Map.of()));
   }
 
   @Test
   void depositsFarAboveTheIncomeAreReviewed() {
-    final var updated = ProfileFixtures.with(ProfileField.MONTHLY_INCOME, "3000");
-    assertEquals(List.of("INCOME_RATIO"), reasons(BASE, updated, 0, Map.of()));
-    assertEquals(List.of(), reasons(BASE, updated, 0, Map.of("reviewIncomeRatio", "4")));
+    final var updated = ProfileFixtures.with(ProfileField.DEPOSIT_AMOUNT, "FROM_30001_TO_50000");
+    final var rules = Map.of("reviewIncreasePercent", "0");
+    assertEquals(List.of("INCOME_RATIO"), reasons(BASE, updated, 0, rules));
+    assertEquals(
+        List.of(),
+        reasons(BASE, updated, 0, Map.of("reviewIncreasePercent", "0", "reviewIncomeRatio", "4")));
+  }
+
+  @Test
+  void whatWasNotDeclaredBeforeIsNotCompared() {
+    final var old =
+        TransactionProfile.fromJson(
+            "{\"economicActivity\":\"EMPLOYEE\",\"sourceOfFunds\":\"SALARY\",\"monthlyIncome\":10000,"
+                + "\"internationalTransfers\":false}");
+    assertEquals(List.of(), reasons(old, BASE, 0, Map.of()));
   }
 
   @Test
   void manyUpdatesAreReviewed() {
-    final var updated = ProfileFixtures.with(ProfileField.CASH_OPERATIONS, "false");
+    final var updated = ProfileFixtures.with(ProfileField.WITHDRAWAL_METHODS, "TRANSFER");
     assertEquals(List.of(), reasons(BASE, updated, 1, Map.of()));
     assertEquals(List.of("FREQUENCY"), reasons(BASE, updated, 2, Map.of()));
   }
@@ -79,6 +116,6 @@ class ProfileReviewRulesTest {
             BASE, ProfileFixtures.with(ProfileField.INTERNATIONAL_TRANSFERS, "true"), 0, rules));
     assertEquals(
         List.of(),
-        reasons(BASE, ProfileFixtures.with(ProfileField.CASH_OPERATIONS, "false"), 0, rules));
+        reasons(BASE, ProfileFixtures.with(ProfileField.WITHDRAWAL_METHODS, "TRANSFER"), 0, rules));
   }
 }

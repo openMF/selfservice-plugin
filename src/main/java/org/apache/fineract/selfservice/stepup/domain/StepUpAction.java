@@ -97,16 +97,21 @@ public enum StepUpAction {
    */
   UPDATE_TRANSACTION_PROFILE(
       List.of(
-          PayloadField.required("economicActivity", FieldKind.TEXT),
+          PayloadField.required("accountReasons", FieldKind.TEXT),
+          PayloadField.required("incomeAmount", FieldKind.AMOUNT),
+          PayloadField.required("incomePeriod", FieldKind.TEXT),
           PayloadField.required("sourceOfFunds", FieldKind.TEXT),
-          PayloadField.required("monthlyIncome", FieldKind.AMOUNT),
-          PayloadField.required("accountPurpose", FieldKind.TEXT),
-          PayloadField.required("monthlyDepositCount", FieldKind.ID),
-          PayloadField.required("monthlyDepositAmount", FieldKind.AMOUNT),
-          PayloadField.required("monthlyWithdrawalCount", FieldKind.ID),
-          PayloadField.required("monthlyWithdrawalAmount", FieldKind.AMOUNT),
-          PayloadField.required("cashOperations", FieldKind.TEXT),
-          PayloadField.required("internationalTransfers", FieldKind.TEXT)));
+          PayloadField.required("monthlyExpenses", FieldKind.AMOUNT),
+          PayloadField.required("depositCount", FieldKind.TEXT),
+          PayloadField.required("depositAmount", FieldKind.TEXT),
+          PayloadField.required("withdrawalCount", FieldKind.TEXT),
+          PayloadField.required("withdrawalAmount", FieldKind.TEXT),
+          PayloadField.required("depositMethods", FieldKind.TEXT),
+          PayloadField.required("withdrawalMethods", FieldKind.TEXT),
+          PayloadField.required("internationalTransfers", FieldKind.TEXT),
+          PayloadField.optional("occupation", FieldKind.TEXT),
+          PayloadField.optional("activitySector", FieldKind.TEXT),
+          PayloadField.optional("economicActivity", FieldKind.TEXT)));
 
   /** Every field of the beneficiary create request except the locale. */
   private static List<PayloadField> beneficiaryFields() {

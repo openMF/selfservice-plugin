@@ -30,7 +30,7 @@ class ProfileEventTest {
         "MOBILE",
         status,
         ProfileFixtures.profile(),
-        ProfileFixtures.with(ProfileField.MONTHLY_INCOME, "15000"),
+        ProfileFixtures.with(ProfileField.INCOME_AMOUNT, "7500"),
         List.of(),
         "PIN",
         "2026-12",
@@ -42,9 +42,9 @@ class ProfileEventTest {
   @Test
   void carriesTheValuesBeforeAndAfter() {
     final String json = ProfileEvent.toJson(change(ProfileChange.Status.APPLIED), "default", "MXN");
-    assertTrue(json.startsWith("{\"event\":\"transaction-profile.updated\",\"version\":1,"));
+    assertTrue(json.startsWith("{\"event\":\"transaction-profile.updated\",\"version\":2,"));
     assertTrue(json.contains("\"occurredAt\":\"2026-12-24T16:30:00Z\""));
-    assertTrue(json.contains("\"changedFields\":[\"monthlyIncome\"]"));
+    assertTrue(json.contains("\"changedFields\":[\"incomeAmount\"]"));
     assertTrue(json.contains("\"channel\":\"MOBILE\""));
     assertFalse(json.contains("\"previous\":null"));
   }

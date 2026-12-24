@@ -10,7 +10,9 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
+import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
@@ -21,6 +23,7 @@ import org.apache.fineract.infrastructure.core.data.ApiParameterError;
 import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidationException;
 import org.apache.fineract.selfservice.transactionprofile.domain.ProfileCatalog;
 import org.apache.fineract.selfservice.transactionprofile.domain.ProfileField;
+import org.apache.fineract.selfservice.transactionprofile.domain.ProfileOption;
 import org.apache.fineract.selfservice.transactionprofile.domain.TransactionProfile;
 import org.apache.fineract.selfservice.transactionprofile.service.ProfileSettings;
 
@@ -45,6 +48,7 @@ final class ProfileRequestParser {
   static ProfileRequest parse(
       final String body,
       final ProfileSettings settings,
+      final ProfileCatalog catalog,
       final String defaultChannel,
       final String declaration) {
     final JsonObject json = object(body);
@@ -73,9 +77,13 @@ final class ProfileRequestParser {
     }
     final Map<ProfileField, String> values = new EnumMap<>(ProfileField.class);
     for (final ProfileField field : ProfileField.values()) {
+      final String raw = TransactionProfile.text(json.get(field.key()));
+      if (raw == null && !catalog.asks(field)) {
+        continue;
+      }
       try {
-        final String value = TransactionProfile.canonical(field, string(json, field.key()));
-        if (isAllowed(field, value, settings)) {
+        final String value = TransactionProfile.canonical(field, raw);
+        if (isAllowed(field, value, settings, catalog)) {
           values.put(field, value);
           continue;
         }
@@ -84,13 +92,7 @@ final class ProfileRequestParser {
       }
       errors.add(error(field.key() + ".invalid", "Missing or invalid value.", field.key()));
     }
-    checkPair(
-        values, ProfileField.MONTHLY_DEPOSIT_COUNT, ProfileField.MONTHLY_DEPOSIT_AMOUNT, errors);
-    checkPair(
-        values,
-        ProfileField.MONTHLY_WITHDRAWAL_COUNT,
-        ProfileField.MONTHLY_WITHDRAWAL_AMOUNT,
-        errors);
+    checkSector(values, catalog, errors);
     if (!errors.isEmpty()) {
       throw new PlatformApiDataValidationException(errors);
     }
@@ -98,37 +100,42 @@ final class ProfileRequestParser {
   }
 
   private static boolean isAllowed(
-      final ProfileField field, final String value, final ProfileSettings settings) {
-    return switch (field) {
-      case ECONOMIC_ACTIVITY -> ProfileCatalog.contains(ProfileCatalog.ECONOMIC_ACTIVITIES, value);
-      case SOURCE_OF_FUNDS -> ProfileCatalog.contains(ProfileCatalog.SOURCES_OF_FUNDS, value);
-      case ACCOUNT_PURPOSE -> ProfileCatalog.contains(ProfileCatalog.ACCOUNT_PURPOSES, value);
-      case MONTHLY_DEPOSIT_COUNT, MONTHLY_WITHDRAWAL_COUNT ->
-          Integer.parseInt(value) <= settings.maxCount();
-      case MONTHLY_INCOME, MONTHLY_DEPOSIT_AMOUNT, MONTHLY_WITHDRAWAL_AMOUNT ->
-          new java.math.BigDecimal(value).compareTo(settings.maxAmount()) <= 0;
-      case CASH_OPERATIONS, INTERNATIONAL_TRANSFERS -> true;
+      final ProfileField field,
+      final String value,
+      final ProfileSettings settings,
+      final ProfileCatalog catalog) {
+    return switch (field.kind()) {
+      case CHOICE -> catalog.canChoose(field, value);
+      case CHOICES ->
+          Arrays.stream(value.split(",")).allMatch(key -> catalog.canChoose(field, key));
+      case AMOUNT -> new BigDecimal(value).compareTo(settings.maxAmount()) <= 0;
+      case FLAG -> true;
     };
   }
 
-  /** Operations without an amount, or an amount without operations, is a mistake. */
-  private static void checkPair(
+  /** The sector has to be the one of the activity. */
+  private static void checkSector(
       final Map<ProfileField, String> values,
-      final ProfileField count,
-      final ProfileField amount,
+      final ProfileCatalog catalog,
       final List<ApiParameterError> errors) {
-    if (values.containsKey(count)
-        && values.containsKey(amount)
-        && values.get(count).equals("0") != values.get(amount).equals("0")) {
+    final String activity = values.get(ProfileField.ECONOMIC_ACTIVITY);
+    final String sector = values.get(ProfileField.ACTIVITY_SECTOR);
+    if (activity != null
+        && sector != null
+        && !catalog
+            .find(ProfileField.ECONOMIC_ACTIVITY, activity)
+            .map(ProfileOption::parentKey)
+            .filter(sector::equals)
+            .isPresent()) {
       errors.add(
           error(
-              amount.key() + ".inconsistent",
-              "The number of operations and their amount must both be zero or none.",
-              amount.key()));
+              "activitySector.mismatch",
+              "The sector is not the one of the economic activity.",
+              ProfileField.ACTIVITY_SECTOR.key()));
     }
   }
 
-  private static JsonObject object(final String body) {
+  static JsonObject object(final String body) {
     try {
       final JsonElement el = StringUtils.isBlank(body) ? null : JsonParser.parseString(body);
       if (el != null && el.isJsonObject()) {
