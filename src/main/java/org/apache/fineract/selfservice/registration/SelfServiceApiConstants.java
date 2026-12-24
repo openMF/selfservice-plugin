@@ -129,6 +129,7 @@ public final class SelfServiceApiConstants {
                   requestIdParamName,
                   authenticationTokenParamName,
                   externalAuthenticationTokenParamName,
+                  usernameParamName,
                   passwordParamName,
                   repeatPasswordParamName)));
 

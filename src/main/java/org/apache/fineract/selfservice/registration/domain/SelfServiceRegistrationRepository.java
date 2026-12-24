@@ -6,11 +6,13 @@
  */
 package org.apache.fineract.selfservice.registration.domain;
 
+import jakarta.persistence.LockModeType;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -161,4 +163,15 @@ public interface SelfServiceRegistrationRepository
   List<SelfServiceRegistration>
       findByClient_IdAndUsernameAndRequestTypeAndConsumedFalseOrderByIdDesc(
           Long clientId, String username, SelfServiceRequestType requestType);
+
+  /**
+   * Every request of {@code requestType} issued to {@code username}, newest first. The rows are
+   * locked, so simultaneous wrong codes are all counted.
+   */
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  @Query(
+      "SELECT r FROM SelfServiceRegistration r WHERE r.username = :username AND r.requestType ="
+          + " :requestType ORDER BY r.id DESC")
+  List<SelfServiceRegistration> findByUsernameForUpdate(
+      @Param("username") String username, @Param("requestType") SelfServiceRequestType requestType);
 }

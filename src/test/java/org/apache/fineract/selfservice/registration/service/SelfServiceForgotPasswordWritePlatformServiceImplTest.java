@@ -29,6 +29,7 @@ import static org.mockito.Mockito.when;
 
 import java.time.LocalDateTime;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -42,6 +43,7 @@ import org.apache.fineract.portfolio.client.domain.Client;
 import org.apache.fineract.selfservice.notification.NotificationCooldownCache;
 import org.apache.fineract.selfservice.notification.SelfServiceNotificationEvent;
 import org.apache.fineract.selfservice.notification.util.NotificationDeliveryModeUtil;
+import org.apache.fineract.selfservice.registration.SelfServiceApiConstants;
 import org.apache.fineract.selfservice.registration.data.SelfServiceForgotPasswordDataValidator;
 import org.apache.fineract.selfservice.registration.data.SelfServiceForgotPasswordDataValidator.RenewPasswordData;
 import org.apache.fineract.selfservice.registration.domain.SelfServiceRegistration;
@@ -332,7 +334,8 @@ class SelfServiceForgotPasswordWritePlatformServiceImplTest {
     when(stepUpSettingsProvider.currentStrict())
         .thenThrow(new IllegalStateException("settings unavailable"));
     when(dataValidator.validateForRenew("{}"))
-        .thenReturn(new RenewPasswordData("Strong#Abc123", "Strong#Abc123", "external-token"));
+        .thenReturn(
+            new RenewPasswordData("Strong#Abc123", "Strong#Abc123", "external-token", null));
     SelfServiceRegistration request = mock(SelfServiceRegistration.class);
     when(request.getUsername()).thenReturn("jdoe");
     when(selfServiceRegistrationRepository.getRequestByExternalAuthorizationToken(
@@ -352,7 +355,7 @@ class SelfServiceForgotPasswordWritePlatformServiceImplTest {
   /** Stubs a valid, unconsumed, unexpired reset token for user "jdoe" (id 7). */
   private AppSelfServiceUser stubSuccessfulRenew(SelfServiceRegistration request) {
     RenewPasswordData data =
-        new RenewPasswordData("Strong#Abc123", "Strong#Abc123", "external-token");
+        new RenewPasswordData("Strong#Abc123", "Strong#Abc123", "external-token", null);
     when(dataValidator.validateForRenew("{}")).thenReturn(data);
 
     PasswordValidationPolicy policy = mock(PasswordValidationPolicy.class);
@@ -385,7 +388,7 @@ class SelfServiceForgotPasswordWritePlatformServiceImplTest {
   @Test
   void renewPassword_throwsWhenTokenNotFound() {
     RenewPasswordData data =
-        new RenewPasswordData("Strong#Abc123", "Strong#Abc123", "invalid-token");
+        new RenewPasswordData("Strong#Abc123", "Strong#Abc123", "invalid-token", null);
     when(dataValidator.validateForRenew("{}")).thenReturn(data);
 
     when(passwordValidationPolicyRepository.findActivePasswordValidationPolicy()).thenReturn(null);
@@ -414,7 +417,7 @@ class SelfServiceForgotPasswordWritePlatformServiceImplTest {
   @Test
   void renewPassword_throwsWhenTokenAlreadyConsumed() {
     RenewPasswordData data =
-        new RenewPasswordData("Strong#Abc123", "Strong#Abc123", "external-token");
+        new RenewPasswordData("Strong#Abc123", "Strong#Abc123", "external-token", null);
     when(dataValidator.validateForRenew("{}")).thenReturn(data);
 
     when(passwordValidationPolicyRepository.findActivePasswordValidationPolicy()).thenReturn(null);
@@ -433,7 +436,7 @@ class SelfServiceForgotPasswordWritePlatformServiceImplTest {
   @Test
   void renewPassword_throwsWhenTokenExpired() {
     RenewPasswordData data =
-        new RenewPasswordData("Strong#Abc123", "Strong#Abc123", "external-token");
+        new RenewPasswordData("Strong#Abc123", "Strong#Abc123", "external-token", null);
     when(dataValidator.validateForRenew("{}")).thenReturn(data);
 
     when(passwordValidationPolicyRepository.findActivePasswordValidationPolicy()).thenReturn(null);
@@ -450,5 +453,106 @@ class SelfServiceForgotPasswordWritePlatformServiceImplTest {
     assertThrows(SelfServicePasswordResetTokenException.class, () -> service.renewPassword("{}"));
 
     verify(appSelfServiceUserRepository, never()).saveAndFlush(any());
+  }
+
+  // -------------------------------------------------------------------------
+  // renewPassword with the username
+  // -------------------------------------------------------------------------
+
+  private static final LocalDateTime NOW = LocalDateTime.of(2026, 12, 24, 12, 0, 0);
+
+  @Test
+  void renewPassword_withTheUsername_acceptsTheCodeOfThatUser() {
+    when(stepUpSettingsProvider.currentStrict()).thenReturn(StepUpSettings.defaults());
+    SelfServiceRegistration code = resetRequest("111111", NOW.plusMinutes(10));
+    AppSelfServiceUser appUser = mock(AppSelfServiceUser.class);
+    when(appUser.getId()).thenReturn(7L);
+    when(appSelfServiceUserRepository.findAppSelfServiceUserByName("jdoe")).thenReturn(appUser);
+    when(appSelfServiceUserRepository.findByIdForUpdate(7L)).thenReturn(Optional.of(appUser));
+    stubCodesOfUser(code);
+
+    assertEquals(7L, renewWithUsername("111111").getResourceId());
+
+    assertTrue(code.isConsumed());
+    verify(selfServiceRegistrationRepository, never())
+        .getRequestByExternalAuthorizationToken(any(), any());
+  }
+
+  @Test
+  void renewPassword_withTheUsername_theFifthWrongCodeEndsTheCode() {
+    SelfServiceRegistration code = resetRequest("111111", NOW.plusMinutes(10));
+    stubCodesOfUser(code);
+
+    for (int attempt = 1; attempt <= 4; attempt++) {
+      assertRenewFails("999999", SelfServiceApiConstants.ERROR_TOKEN_INVALID);
+      assertEquals(attempt, code.getFailedAttempts());
+    }
+    assertRenewFails("999999", SelfServiceApiConstants.ERROR_TOKEN_EXPIRED);
+    assertRenewFails("111111", SelfServiceApiConstants.ERROR_TOKEN_EXPIRED);
+
+    verify(appSelfServiceUserRepository, never()).saveAndFlush(any());
+  }
+
+  @Test
+  void renewPassword_withTheUsername_countsOnlyOnTheCodesThatStillWork() {
+    SelfServiceRegistration expired = resetRequest("111111", NOW.minusMinutes(1));
+    SelfServiceRegistration used = resetRequest("222222", NOW.plusMinutes(10));
+    used.markConsumed();
+    SelfServiceRegistration first = resetRequest("333333", NOW.plusMinutes(5));
+    SelfServiceRegistration second = resetRequest("444444", NOW.plusMinutes(10));
+    stubCodesOfUser(second, first, used, expired);
+
+    assertRenewFails("999999", SelfServiceApiConstants.ERROR_TOKEN_INVALID);
+
+    assertEquals(1, first.getFailedAttempts());
+    assertEquals(1, second.getFailedAttempts());
+    assertEquals(0, used.getFailedAttempts());
+    assertEquals(0, expired.getFailedAttempts());
+    assertRenewFails("222222", SelfServiceApiConstants.ERROR_TOKEN_CONSUMED);
+    assertRenewFails("111111", SelfServiceApiConstants.ERROR_TOKEN_EXPIRED);
+  }
+
+  @Test
+  void renewPassword_withAUsernameWithoutCodes_isAnInvalidCode() {
+    stubCodesOfUser();
+    assertRenewFails("111111", SelfServiceApiConstants.ERROR_TOKEN_INVALID);
+  }
+
+  private static SelfServiceRegistration resetRequest(String code, LocalDateTime expiresAt) {
+    return SelfServiceRegistration.instance(
+        null,
+        "0001",
+        "John",
+        null,
+        "Doe",
+        null,
+        "test@test.com",
+        code,
+        code,
+        "jdoe",
+        "PASSWORD_RESET",
+        SelfServiceRequestType.PASSWORD_RESET,
+        expiresAt,
+        NOW.minusMinutes(5));
+  }
+
+  private void stubCodesOfUser(SelfServiceRegistration... newestFirst) {
+    when(selfServiceRegistrationRepository.findByUsernameForUpdate(
+            "jdoe", SelfServiceRequestType.PASSWORD_RESET))
+        .thenReturn(List.of(newestFirst));
+    when(transactionDateUtil.getCurrentTenantLocalDateTime()).thenReturn(NOW);
+  }
+
+  private CommandProcessingResult renewWithUsername(String code) {
+    when(dataValidator.validateForRenew("{}"))
+        .thenReturn(new RenewPasswordData("Strong#Abc123", "Strong#Abc123", code, "jdoe"));
+    return service.renewPassword("{}");
+  }
+
+  private void assertRenewFails(String code, String error) {
+    assertEquals(
+        error,
+        assertThrows(SelfServicePasswordResetTokenException.class, () -> renewWithUsername(code))
+            .getGlobalisationMessageCode());
   }
 }
