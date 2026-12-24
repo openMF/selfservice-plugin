@@ -58,7 +58,7 @@ WHERE name = 'enabled'
 | `resendCooldownSeconds` | `60` | Resend cooldown (seconds) |
 | `maxResends` | `3` | Maximum resends |
 | `grantTtlSeconds` | `120` (30–600) | Validity of the token returned after verification |
-| `challengeRateLimit` | `5` | Challenges per user per window |
+| `challengeRateLimit` | `5` | Challenges per user per window. A challenge completed with a correct authenticator code does not count |
 | `challengeRateWindowSeconds` | `900` | Rate limit window (seconds) |
 | `retentionDays` | `30` | Challenges are kept this long (audit trail) |
 | `invalidateSessionsOnPasswordChange` | follows `enabled` | Revoke all sessions after a password change |
