@@ -46,6 +46,7 @@ public class ProfileService {
   private final RandomGenerator random = new SecureRandom();
 
   private final ProfileRepository repository;
+  private final ProfileCatalogRepository catalogRepository;
   private final ProfileSettingsProvider settingsProvider;
   private final ProfileSyncService syncService;
   private final ActivityLogService activityLogService;
@@ -125,7 +126,7 @@ public class ProfileService {
                           null),
                       null,
                       settings.monitoring().isPresent());
-              repository.apply(change, change.createdAt());
+              apply(change, change.createdAt());
               return new Stored(change, true);
             });
     if (stored.first()) {
@@ -152,7 +153,7 @@ public class ProfileService {
                 throw ProfileException.notPending();
               }
               if (approve) {
-                repository.apply(change, now);
+                apply(change, now);
               }
               return repository.findById(change.id()).orElseThrow();
             });
@@ -181,7 +182,11 @@ public class ProfileService {
     }
     final List<String> reasons =
         ProfileReviewRules.evaluate(
-            previous, updated, repository.countSince(clientId, utc.minus(QUARTER)), settings);
+            previous,
+            updated,
+            repository.countSince(clientId, utc.minus(QUARTER)),
+            catalogRepository.load(),
+            settings);
     final boolean hold = !reasons.isEmpty() && settings.holdForReview();
     final String authentication = authorize.get();
     final ProfileChange change =
@@ -206,9 +211,14 @@ public class ProfileService {
             sender.ip(),
             settings.monitoring().isPresent());
     if (!hold) {
-      repository.apply(change, change.createdAt());
+      apply(change, change.createdAt());
     }
     return new Stored(change, true);
+  }
+
+  private void apply(final ProfileChange change, final LocalDateTime tenantNow) {
+    repository.apply(
+        change, catalogRepository.load().monthlyIncome(change.updated()).orElse(null), tenantNow);
   }
 
   /** The profile in force; refuses a change while another waits, and one that changes nothing. */

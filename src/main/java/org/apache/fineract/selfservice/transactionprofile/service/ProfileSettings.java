@@ -22,7 +22,6 @@ import org.apache.fineract.selfservice.transactionprofile.domain.ProfileField;
  *
  * @param currency currency of the declared amounts
  * @param maxAmount largest amount the form accepts
- * @param maxCount largest number of operations the form accepts
  * @param maxPerDay updates one client may send in 24 hours
  * @param holdForReview what happens to an update that meets a review rule: {@code true} waits for a
  *     member of staff, {@code false} is applied at once and only marked for the monitoring
@@ -38,7 +37,6 @@ public record ProfileSettings(
     boolean enabled,
     String currency,
     BigDecimal maxAmount,
-    int maxCount,
     int maxPerDay,
     boolean holdForReview,
     int increasePercent,
@@ -56,7 +54,6 @@ public record ProfileSettings(
         Boolean.parseBoolean(text(properties, "enabled")),
         currency.matches("[A-Z]{3}") ? currency : "MXN",
         decimal(properties, "maxAmount", "10000000"),
-        number(properties, "maxCount", 500, 1, 99_999),
         number(properties, "maxPerDay", 3, 1, 50),
         !"FLAG".equalsIgnoreCase(text(properties, "reviewMode")),
         number(properties, "reviewIncreasePercent", 100, 0, 100_000),

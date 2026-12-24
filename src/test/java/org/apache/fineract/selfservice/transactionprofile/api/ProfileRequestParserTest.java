@@ -9,6 +9,7 @@ package org.apache.fineract.selfservice.transactionprofile.api;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import com.google.gson.Gson;
 import com.google.gson.JsonObject;
 import java.util.Map;
 import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidationException;
@@ -23,7 +24,9 @@ class ProfileRequestParserTest {
 
   private static JsonObject body() {
     final JsonObject json = new JsonObject();
-    ProfileFixtures.values().forEach((field, value) -> json.addProperty(field.key(), value));
+    ProfileFixtures.profile()
+        .toMap()
+        .forEach((key, value) -> json.add(key, new Gson().toJsonTree(value)));
     json.addProperty("requestId", "aaaaaaaa-1");
     json.addProperty("declarationAccepted", true);
     json.addProperty("declarationVersion", ProfileDeclaration.VERSION);
@@ -32,7 +35,7 @@ class ProfileRequestParserTest {
 
   private static ProfileRequestParser.ProfileRequest parse(final JsonObject json) {
     return ProfileRequestParser.parse(
-        json.toString(), SETTINGS, "MOBILE", ProfileDeclaration.VERSION);
+        json.toString(), SETTINGS, ProfileFixtures.catalog(), "MOBILE", ProfileDeclaration.VERSION);
   }
 
   private static void refused(final String name, final Object value) {
@@ -63,21 +66,37 @@ class ProfileRequestParserTest {
   void refusesWhatIsOutOfTheFormOrOfItsLimits() {
     refused("requestId", "1");
     refused("channel", "a b");
-    refused("economicActivity", "ASTRONAUT");
+    refused("economicActivity", "9999");
+    refused("activitySector", "S2");
+    refused("occupation", null);
     refused("sourceOfFunds", null);
-    refused("monthlyIncome", "10000000.01");
-    refused("monthlyDepositCount", "501");
+    refused("sourceOfFunds", "LOAN");
+    refused("depositMethods", "BARTER");
+    refused("depositAmount", "15000");
+    refused("incomeAmount", "10000000.01");
     refused("clientId", "7");
+    final JsonObject none = body();
+    none.add("depositMethods", new com.google.gson.JsonArray());
+    assertThrows(PlatformApiDataValidationException.class, () -> parse(none));
   }
 
   @Test
-  void operationsAndTheirAmountGoTogether() {
-    refused(ProfileField.MONTHLY_DEPOSIT_COUNT.key(), "0");
-    refused(ProfileField.MONTHLY_WITHDRAWAL_AMOUNT.key(), "0");
-    final JsonObject none = body();
-    none.addProperty("monthlyWithdrawalCount", 0);
-    none.addProperty("monthlyWithdrawalAmount", 0);
-    assertEquals("0", parse(none).profile().get(ProfileField.MONTHLY_WITHDRAWAL_AMOUNT));
+  void whatTheTenantHasNotLoadedIsNotAsked() {
+    final JsonObject json = body();
+    for (final ProfileField field : ProfileField.values()) {
+      if (field.isOptional()) {
+        json.remove(field.key());
+      }
+    }
+    final var request =
+        ProfileRequestParser.parse(
+            json.toString(),
+            SETTINGS,
+            ProfileFixtures.catalogWithoutActivities(),
+            "MOBILE",
+            ProfileDeclaration.VERSION);
+    assertEquals(null, request.profile().get(ProfileField.OCCUPATION));
+    assertThrows(PlatformApiDataValidationException.class, () -> parse(json));
   }
 
   @Test

@@ -23,8 +23,6 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Supplier;
-import java.util.stream.Collectors;
-import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.fineract.portfolio.client.domain.Client;
@@ -39,6 +37,7 @@ import org.apache.fineract.selfservice.transactionprofile.domain.ProfileChange;
 import org.apache.fineract.selfservice.transactionprofile.domain.ProfileField;
 import org.apache.fineract.selfservice.transactionprofile.domain.TransactionProfile;
 import org.apache.fineract.selfservice.transactionprofile.exception.ProfileException;
+import org.apache.fineract.selfservice.transactionprofile.service.ProfileCatalogRepository;
 import org.apache.fineract.selfservice.transactionprofile.service.ProfileRepository;
 import org.apache.fineract.selfservice.transactionprofile.service.ProfileService;
 import org.apache.fineract.selfservice.transactionprofile.service.ProfileSettings;
@@ -59,12 +58,15 @@ import org.springframework.stereotype.Component;
 public class SelfTransactionProfileApiResource {
 
   static final int HISTORY_PAGE = 20;
+  static final int ACTIVITIES = 50;
+  static final int MAX_SEARCH = 100;
 
   private static final StepUpAction ACTION = StepUpAction.UPDATE_TRANSACTION_PROFILE;
 
   private final PlatformSelfServiceSecurityContext context;
   private final ProfileService profileService;
   private final ProfileRepository repository;
+  private final ProfileCatalogRepository catalogRepository;
   private final ProfileSettingsProvider settingsProvider;
   private final TransactionAuthorizationGuard authorizationGuard;
   private final StepUpGuard stepUpGuard;
@@ -88,15 +90,15 @@ public class SelfTransactionProfileApiResource {
     body.put("enabled", settings.enabled());
     if (settings.enabled()) {
       final String language = language(locale);
+      final ProfileCatalog catalog = catalogRepository.load();
+      final ProfileResponses responses = new ProfileResponses(catalog, language);
       body.put("authentication", authentication());
-      body.put(
-          "profile", repository.findCurrent(clientId).map(ProfileResponses::current).orElse(null));
-      body.put(
-          "pending", repository.findPending(clientId).map(ProfileResponses::detail).orElse(null));
-      body.put("catalogs", ProfileCatalog.toMap(language));
+      body.put("profile", repository.findCurrent(clientId).map(responses::current).orElse(null));
+      body.put("pending", repository.findPending(clientId).map(responses::detail).orElse(null));
+      body.put("catalogs", responses.catalogs());
+      body.put("asksActivity", catalog.asks(ProfileField.ECONOMIC_ACTIVITY));
       body.put("currency", settings.currency());
       body.put("maxAmount", settings.maxAmount());
-      body.put("maxCount", settings.maxCount());
       body.put(
           "declaration",
           Map.of("version", ProfileDeclaration.VERSION, "text", ProfileDeclaration.text(language)));
@@ -110,7 +112,8 @@ public class SelfTransactionProfileApiResource {
   @Operation(
       summary = "Update the profile",
       description =
-          "Every field, plus requestId, channel, declarationAccepted and declarationVersion. Needs"
+          "Every field of `catalogs` and the amounts, lists in alphabetical order, plus requestId,"
+              + " channel, declarationAccepted and declarationVersion. Needs"
               + " `X-Transaction-Authorization` (PIN) or `X-Step-Up-Token` for the action"
               + " UPDATE_TRANSACTION_PROFILE and these exact values. `status` is APPLIED, or"
               + " PENDING_REVIEW when a rule of the tenant asks for a review. Repeating requestId"
@@ -129,7 +132,8 @@ public class SelfTransactionProfileApiResource {
       throw ProfileException.disabled();
     }
     final ProfileRequestParser.ProfileRequest request =
-        ProfileRequestParser.parse(body, settings, "MOBILE", ProfileDeclaration.VERSION);
+        ProfileRequestParser.parse(
+            body, settings, catalogRepository.load(), "MOBILE", ProfileDeclaration.VERSION);
     final ProfileChange change =
         profileService.update(
             new ProfileService.Sender(
@@ -151,16 +155,44 @@ public class SelfTransactionProfileApiResource {
       summary = "Changes of the profile, newest first",
       description = "Date, channel, status, and each field before and after. 20 per page.")
   @ApiResponse(responseCode = "200", description = "{items, hasMore}")
-  public String history(@QueryParam("offset") final String offset) {
+  public String history(
+      @QueryParam("offset") final String offset, @QueryParam("locale") final String locale) {
     final Long clientId = clientIdOf(context.authenticatedSelfServiceUser());
     if (!settingsProvider.current().enabled()) {
       throw ProfileException.disabled();
     }
     final var changes = repository.history(clientId, HISTORY_PAGE + 1, parseOffset(offset));
+    final ProfileResponses responses =
+        new ProfileResponses(catalogRepository.load(), language(locale));
     final Map<String, Object> body = new LinkedHashMap<>();
-    body.put("items", changes.stream().limit(HISTORY_PAGE).map(ProfileResponses::detail).toList());
+    body.put("items", changes.stream().limit(HISTORY_PAGE).map(responses::detail).toList());
     body.put("hasMore", changes.size() > HISTORY_PAGE);
     return ProfileResponses.GSON.toJson(body);
+  }
+
+  @GET
+  @Path("/activities")
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Search the economic activities",
+      description =
+          "By words of the name, the code or the sector, with or without accents. At most 50, each"
+              + " one with its sector. Without `q`, the first ones.")
+  @ApiResponse(responseCode = "200", description = "{items:[{key, name, sectorKey, sectorName}]}")
+  public String activities(
+      @QueryParam("q") final String text, @QueryParam("locale") final String locale) {
+    context.authenticatedSelfServiceUser();
+    if (!settingsProvider.current().enabled()) {
+      throw ProfileException.disabled();
+    }
+    final ProfileResponses responses =
+        new ProfileResponses(catalogRepository.load(), language(locale));
+    return ProfileResponses.GSON.toJson(
+        Map.of(
+            "items",
+            responses.activities(
+                catalogRepository.searchActivities(
+                    StringUtils.left(text, MAX_SEARCH), ACTIVITIES))));
   }
 
   /** How this tenant confirms an update; {@code null} when it cannot. */
@@ -174,11 +206,7 @@ public class SelfTransactionProfileApiResource {
   /** Bound to the values that will be stored, so an authorization never works for others. */
   private String authorize(final TransactionProfile profile, final HttpServletRequest httpRequest) {
     final Supplier<String> payloadHash =
-        () ->
-            StepUpPayloadHasher.hash(
-                ACTION,
-                Stream.of(ProfileField.values())
-                    .collect(Collectors.toMap(ProfileField::key, profile::get)));
+        () -> StepUpPayloadHasher.hash(ACTION, profile.toPayload());
     if (authorizationGuard.requireIfProtected(ACTION, httpRequest, payloadHash, null)) {
       return "PIN";
     }

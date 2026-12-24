@@ -8,10 +8,10 @@ package org.apache.fineract.selfservice.transactionprofile.domain;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -21,41 +21,41 @@ class TransactionProfileTest {
   @Test
   void theSameValuesWrittenAnotherWayAreTheSameProfile() {
     assertEquals(
-        ProfileFixtures.profile(), ProfileFixtures.with(ProfileField.MONTHLY_INCOME, "10000.00"));
+        ProfileFixtures.profile(), ProfileFixtures.with(ProfileField.INCOME_AMOUNT, "5000.00"));
     assertEquals(
         List.of(),
-        ProfileFixtures.with(ProfileField.MONTHLY_INCOME, "010000")
+        ProfileFixtures.with(ProfileField.INCOME_AMOUNT, "05000")
             .changedFrom(ProfileFixtures.profile()));
     assertNotEquals(
-        ProfileFixtures.profile(), ProfileFixtures.with(ProfileField.MONTHLY_INCOME, "10000.01"));
+        ProfileFixtures.profile(), ProfileFixtures.with(ProfileField.INCOME_AMOUNT, "5000.01"));
   }
 
   @Test
   void survivesBeingStored() {
     final TransactionProfile profile = ProfileFixtures.profile();
     assertEquals(profile, TransactionProfile.fromJson(profile.toJson()));
-    assertTrue(profile.toJson().contains("\"monthlyIncome\":10000,"));
-    assertTrue(profile.toJson().contains("\"cashOperations\":true"));
+    assertTrue(profile.toJson().contains("\"incomeAmount\":5000,"));
+    assertTrue(profile.toJson().contains("\"depositMethods\":[\"CASH\",\"TRANSFER\"]"));
   }
 
   @Test
   void listsWhatChanged() {
     assertEquals(
-        List.of(ProfileField.CASH_OPERATIONS),
-        ProfileFixtures.with(ProfileField.CASH_OPERATIONS, "false")
+        List.of(ProfileField.INTERNATIONAL_TRANSFERS),
+        ProfileFixtures.with(ProfileField.INTERNATIONAL_TRANSFERS, "true")
             .changedFrom(ProfileFixtures.profile()));
-    assertEquals(10, ProfileFixtures.profile().changedFrom(null).size());
+    assertEquals(15, ProfileFixtures.profile().changedFrom(null).size());
   }
 
   @Test
   void refusesWhatIsNotAValue() {
     for (final Map.Entry<ProfileField, String> bad :
         List.of(
-            Map.entry(ProfileField.MONTHLY_INCOME, "-1"),
-            Map.entry(ProfileField.MONTHLY_INCOME, "1e9"),
-            Map.entry(ProfileField.MONTHLY_INCOME, "10.123"),
-            Map.entry(ProfileField.MONTHLY_DEPOSIT_COUNT, "1.5"),
-            Map.entry(ProfileField.CASH_OPERATIONS, "yes"),
+            Map.entry(ProfileField.INCOME_AMOUNT, "-1"),
+            Map.entry(ProfileField.INCOME_AMOUNT, "1e9"),
+            Map.entry(ProfileField.INCOME_AMOUNT, "10.123"),
+            Map.entry(ProfileField.DEPOSIT_METHODS, "CASH,"),
+            Map.entry(ProfileField.INTERNATIONAL_TRANSFERS, "yes"),
             Map.entry(ProfileField.ECONOMIC_ACTIVITY, "<b>"),
             Map.entry(ProfileField.ECONOMIC_ACTIVITY, ""))) {
       assertThrows(
@@ -70,17 +70,55 @@ class TransactionProfileTest {
   }
 
   @Test
-  void theCatalogueKeysAreValidAndNotRepeated() {
-    for (final var options :
+  void theOrderOfAListDoesNotMatter() {
+    assertEquals(
+        ProfileFixtures.profile(),
+        ProfileFixtures.with(ProfileField.DEPOSIT_METHODS, "TRANSFER,CASH,CASH"));
+    assertEquals(
+        "[\"CASH\",\"TRANSFER\"]", ProfileFixtures.profile().toPayload().get("depositMethods"));
+  }
+
+  @Test
+  void namesFollowTheOrderOfTheCatalogue() {
+    assertEquals(
+        List.of("SAVINGS", "CREDIT"),
+        ProfileFixtures.catalog()
+            .inOrder(ProfileField.ACCOUNT_REASONS, List.of("CREDIT", "SAVINGS")));
+  }
+
+  @Test
+  void readsAProfileOfTheFirstForm() {
+    final TransactionProfile old =
+        TransactionProfile.fromJson(
+            "{\"economicActivity\":\"EMPLOYEE\",\"sourceOfFunds\":\"LOAN\",\"monthlyIncome\":14000,"
+                + "\"accountPurpose\":\"PAYROLL\",\"monthlyDepositCount\":31,"
+                + "\"monthlyDepositAmount\":15000.5,\"monthlyWithdrawalCount\":0,"
+                + "\"monthlyWithdrawalAmount\":2000000,\"cashOperations\":true,"
+                + "\"internationalTransfers\":false}");
+    assertEquals("14000", old.get(ProfileField.INCOME_AMOUNT));
+    assertEquals("MONTHLY", old.get(ProfileField.INCOME_PERIOD));
+    assertEquals("EMPLOYEE", old.get(ProfileField.OCCUPATION));
+    assertEquals("FROM_31", old.get(ProfileField.DEPOSIT_COUNT));
+    assertEquals("FROM_15001_TO_30000", old.get(ProfileField.DEPOSIT_AMOUNT));
+    assertEquals("FROM_1000001", old.get(ProfileField.WITHDRAWAL_AMOUNT));
+    for (final ProfileField missing :
         List.of(
-            ProfileCatalog.ECONOMIC_ACTIVITIES,
-            ProfileCatalog.SOURCES_OF_FUNDS,
-            ProfileCatalog.ACCOUNT_PURPOSES)) {
-      final var keys = options.stream().map(ProfileCatalog.Option::key).toList();
-      assertEquals(keys.size(), new HashSet<>(keys).size());
-      keys.forEach(
-          key ->
-              assertEquals(key, TransactionProfile.canonical(ProfileField.ACCOUNT_PURPOSE, key)));
+            ProfileField.WITHDRAWAL_COUNT,
+            ProfileField.ACCOUNT_REASONS,
+            ProfileField.DEPOSIT_METHODS,
+            ProfileField.ECONOMIC_ACTIVITY)) {
+      assertNull(old.get(missing));
     }
+    assertEquals(old, TransactionProfile.fromJson(old.toJson()));
+  }
+
+  @Test
+  void turnsTheIncomeOfAnyPeriodIntoAMonth() {
+    assertEquals(
+        "10000.00",
+        ProfileFixtures.catalog()
+            .monthlyIncome(ProfileFixtures.profile())
+            .orElseThrow()
+            .toPlainString());
   }
 }

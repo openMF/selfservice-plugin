@@ -29,6 +29,10 @@ import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidationException;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
+import org.apache.fineract.selfservice.transactionprofile.domain.ProfileField;
+import org.apache.fineract.selfservice.transactionprofile.exception.ProfileException;
+import org.apache.fineract.selfservice.transactionprofile.service.ProfileCatalogRepository;
+import org.apache.fineract.selfservice.transactionprofile.service.ProfileCatalogService;
 import org.apache.fineract.selfservice.transactionprofile.service.ProfileRepository;
 import org.apache.fineract.selfservice.transactionprofile.service.ProfileService;
 import org.apache.fineract.selfservice.transactionprofile.service.ProfileSettingsProvider;
@@ -49,10 +53,13 @@ public class TransactionProfileAdminApiResource {
   static final String RESOURCE_NAME_FOR_PERMISSIONS = "SELFSERVICE_TRANSACTION_PROFILE";
   static final int PAGE = 50;
   static final int MAX_NOTE = 500;
+  static final int CATALOG_PAGE = 1000;
 
   private final PlatformSecurityContext context;
   private final ProfileService profileService;
   private final ProfileRepository repository;
+  private final ProfileCatalogRepository catalogRepository;
+  private final ProfileCatalogService catalogService;
   private final ProfileSettingsProvider settingsProvider;
 
   @GET
@@ -65,8 +72,9 @@ public class TransactionProfileAdminApiResource {
   public String reviews(@QueryParam("offset") final String offset) {
     context.authenticatedUser().validateHasReadPermission(RESOURCE_NAME_FOR_PERMISSIONS);
     return ProfileResponses.GSON.toJson(
-        ProfileResponses.staffDetails(
-            repository.pending(PAGE, SelfTransactionProfileApiResource.parseOffset(offset))));
+        responses()
+            .staffDetails(
+                repository.pending(PAGE, SelfTransactionProfileApiResource.parseOffset(offset))));
   }
 
   @POST
@@ -94,9 +102,10 @@ public class TransactionProfileAdminApiResource {
                   "command.invalid", "Use command=approve or command=reject.", "command")));
     }
     return ProfileResponses.GSON.toJson(
-        ProfileResponses.staffDetail(
-            profileService.decide(
-                folio, approve, context.authenticatedUser().getId(), note(body))));
+        responses()
+            .staffDetail(
+                profileService.decide(
+                    folio, approve, context.authenticatedUser().getId(), note(body))));
   }
 
   @GET
@@ -110,13 +119,13 @@ public class TransactionProfileAdminApiResource {
       @PathParam("clientId") final Long clientId, @QueryParam("offset") final String offset) {
     context.authenticatedUser().validateHasReadPermission(RESOURCE_NAME_FOR_PERMISSIONS);
     final Map<String, Object> body = new LinkedHashMap<>();
-    body.put(
-        "profile", repository.findCurrent(clientId).map(ProfileResponses::current).orElse(null));
+    body.put("profile", repository.findCurrent(clientId).map(responses()::current).orElse(null));
     body.put(
         "history",
-        ProfileResponses.staffDetails(
-            repository.history(
-                clientId, PAGE, SelfTransactionProfileApiResource.parseOffset(offset))));
+        responses()
+            .staffDetails(
+                repository.history(
+                    clientId, PAGE, SelfTransactionProfileApiResource.parseOffset(offset))));
     return ProfileResponses.GSON.toJson(body);
   }
 
@@ -135,15 +144,74 @@ public class TransactionProfileAdminApiResource {
       @PathParam("clientId") final Long clientId, @Parameter(hidden = true) final String body) {
     context.authenticatedUser().validateHasPermissionTo("UPDATE_" + RESOURCE_NAME_FOR_PERMISSIONS);
     final ProfileRequestParser.ProfileRequest request =
-        ProfileRequestParser.parse(body, settingsProvider.current(), "ONBOARDING", null);
+        ProfileRequestParser.parse(
+            body, settingsProvider.current(), catalogRepository.load(), "ONBOARDING", null);
     return ProfileResponses.GSON.toJson(
-        ProfileResponses.staffDetail(
-            profileService.register(
-                clientId,
-                context.authenticatedUser().getId(),
-                request.channel(),
-                request.requestId(),
-                request.profile())));
+        responses()
+            .staffDetail(
+                profileService.register(
+                    clientId,
+                    context.authenticatedUser().getId(),
+                    request.channel(),
+                    request.requestId(),
+                    request.profile())));
+  }
+
+  @GET
+  @Path("/catalogs/{field}")
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "A catalogue of the profile",
+      description = "1000 options per page. Needs READ_SELFSERVICE_TRANSACTION_PROFILE.")
+  @ApiResponse(responseCode = "200", description = "OK")
+  public String catalog(
+      @PathParam("field") final String field, @QueryParam("offset") final String offset) {
+    context.authenticatedUser().validateHasReadPermission(RESOURCE_NAME_FOR_PERMISSIONS);
+    return ProfileResponses.GSON.toJson(
+        Map.of(
+            "options",
+            catalogRepository
+                .list(
+                    catalogField(field),
+                    CATALOG_PAGE,
+                    SelfTransactionProfileApiResource.parseOffset(offset))
+                .stream()
+                .map(ProfileResponses::option)
+                .toList()));
+  }
+
+  @PUT
+  @Path("/catalogs/{field}")
+  @Consumes({MediaType.APPLICATION_JSON})
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Replace a catalogue",
+      description =
+          "{options:[{key, name, nameEn, parentKey, min, max}]}, in the order to show. An option"
+              + " that is not sent is switched off, so the history keeps its name. Load"
+              + " activitySector before economicActivity, whose parentKey is its sector. Needs"
+              + " UPDATE_SELFSERVICE_TRANSACTION_PROFILE_CATALOG.")
+  @ApiResponse(responseCode = "200", description = "{options: how many}")
+  public String replaceCatalog(
+      @PathParam("field") final String field, @Parameter(hidden = true) final String body) {
+    context
+        .authenticatedUser()
+        .validateHasPermissionTo("UPDATE_" + RESOURCE_NAME_FOR_PERMISSIONS + "_CATALOG");
+    return ProfileResponses.GSON.toJson(
+        Map.of(
+            "options",
+            catalogService.replace(
+                catalogField(field), CatalogRequestParser.parse(catalogField(field), body))));
+  }
+
+  private ProfileResponses responses() {
+    return new ProfileResponses(catalogRepository.load(), "es");
+  }
+
+  private static ProfileField catalogField(final String key) {
+    return ProfileField.of(key)
+        .filter(ProfileField::hasCatalog)
+        .orElseThrow(ProfileException::notFound);
   }
 
   static String note(final String body) {

@@ -281,31 +281,37 @@ class StepUpPayloadHasherTest {
   @Test
   void transactionProfileUpdate_bindsEveryDeclaredValue() {
     final String profile =
-        "{\"economicActivity\":\"EMPLOYEE\",\"sourceOfFunds\":\"SALARY\",\"monthlyIncome\":10000,"
-            + "\"accountPurpose\":\"PAYROLL\",\"monthlyDepositCount\":4,"
-            + "\"monthlyDepositAmount\":12000,\"monthlyWithdrawalCount\":10,"
-            + "\"monthlyWithdrawalAmount\":8000,\"cashOperations\":true,"
-            + "\"internationalTransfers\":false}";
+        "{\"accountReasons\":[\"SAVINGS\"],\"incomeAmount\":5000,\"incomePeriod\":\"MONTHLY\","
+            + "\"sourceOfFunds\":\"SALARY\",\"monthlyExpenses\":8000,\"depositCount\":\"DC1\","
+            + "\"depositAmount\":\"DA1\",\"withdrawalCount\":\"WC1\",\"withdrawalAmount\":\"WA1\","
+            + "\"depositMethods\":[\"CASH\",\"TRANSFER\"],\"withdrawalMethods\":[\"CHECK\"],"
+            + "\"internationalTransfers\":false,\"occupation\":\"EMPLOYEE\","
+            + "\"activitySector\":\"S1\",\"economicActivity\":\"0111\"}";
     final String base = hashOf(StepUpAction.UPDATE_TRANSACTION_PROFILE, profile);
     assertEquals(
         base,
-        hashOf(StepUpAction.UPDATE_TRANSACTION_PROFILE, profile.replace("10000,", "10000.00,")));
-    for (final String[] change :
-        new String[][] {
-          {"EMPLOYEE", "STUDENT"},
-          {"SALARY", "LOAN"},
-          {"10000,", "10001,"},
-          {"PAYROLL", "SAVINGS"},
-          {"Count\":4", "Count\":5"},
-          {"12000", "13000"},
-          {"Count\":10", "Count\":11"},
-          {"8000", "8001"},
-          {"true", "false"},
-          {"Transfers\":false", "Transfers\":true"}
-        }) {
+        hashOf(StepUpAction.UPDATE_TRANSACTION_PROFILE, profile.replace("5000,", "5000.00,")));
+    for (final String value :
+        List.of(
+            "SAVINGS",
+            "5000",
+            "MONTHLY",
+            "SALARY",
+            "8000",
+            "DC1",
+            "DA1",
+            "WC1",
+            "WA1",
+            "CASH",
+            "CHECK",
+            "false",
+            "EMPLOYEE",
+            "S1",
+            "0111")) {
       assertNotEquals(
           base,
-          hashOf(StepUpAction.UPDATE_TRANSACTION_PROFILE, profile.replace(change[0], change[1])));
+          hashOf(StepUpAction.UPDATE_TRANSACTION_PROFILE, profile.replace(value, "77")),
+          value);
     }
   }
 }
