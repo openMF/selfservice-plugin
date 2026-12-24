@@ -16,6 +16,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -571,5 +572,46 @@ class TransactionAuthorizationServiceTest {
         .thenReturn(Optional.of("amount.threshold"));
     consumeSucceeds(true);
     consume("100");
+  }
+
+  // PIN + authenticator on every operation ------------------------------------------------------
+
+  private void authenticatorAlways() {
+    when(pinService.settings())
+        .thenReturn(
+            TransactionPinSettings.fromProperties(
+                Map.of("enabled", "true", "authenticatorAlways", "true")));
+  }
+
+  @Test
+  void authenticatorAlways_withoutTheApp_refusesBeforeAskingForThePin() {
+    authenticatorAlways();
+    doThrow(StepUpException.totpNotEnrolled())
+        .when(stepUpChallengeService)
+        .requireAuthenticator(USER);
+
+    final StepUpException e =
+        assertThrows(
+            StepUpException.class,
+            () -> service.createChallenge(USER, SESSION, OP, payload("10"), Map.of(), IP));
+
+    assertEquals("error.msg.selfservice.stepup.totp.not.enrolled", e.getErrorCode());
+    verify(challengeRepository, never()).saveAndFlush(any());
+  }
+
+  @Test
+  void authenticatorAlways_doesNotAcceptAnSmsGrant() {
+    authenticatorAlways();
+    open("10").markAwaitingAdditionalFactor("authenticator.required", T0, T0.plusSeconds(120));
+    doThrow(StepUpException.invalid())
+        .when(stepUpChallengeService)
+        .requireAuthenticatorGrant("sms-grant");
+
+    assertThrows(
+        StepUpException.class,
+        () -> service.completeAdditionalFactor("pub-1", "sms-grant", USER, SESSION, IP));
+
+    verify(stepUpChallengeService, never()).consumeGrant(any(), any(), any(), any(), any(), any());
+    verify(grantRepository, never()).save(any());
   }
 }

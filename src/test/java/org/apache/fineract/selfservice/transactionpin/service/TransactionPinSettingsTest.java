@@ -133,4 +133,23 @@ class TransactionPinSettingsTest {
     assertEquals(3, clamped.passwordMaxAttempts());
     assertEquals(60, clamped.passwordLockoutSeconds());
   }
+
+  @Test
+  void authenticatorAlways_isOffByDefault_andProtectsEveryOperationAndThePasswordChange() {
+    assertFalse(TransactionPinSettings.defaults().authenticatorAlways());
+
+    final TransactionPinSettings s =
+        TransactionPinSettings.fromProperties(
+            Map.of(
+                "enabled", "true",
+                "authenticatorAlways", "true",
+                "protectedActions", "TPT_TRANSFER"));
+
+    assertTrue(s.requiresPin(StepUpAction.TPT_TRANSFER));
+    assertTrue(s.requiresPin(StepUpAction.OWN_TRANSFER));
+    assertTrue(s.requiresPin(StepUpAction.DELETE_BENEFICIARY));
+    assertTrue(s.requiresPin(StepUpAction.CHANGE_PASSWORD));
+    assertFalse(s.requiresPin(StepUpAction.MANAGE_TRANSACTION_PIN));
+    assertFalse(s.requiresPin(StepUpAction.MANAGE_AUTHENTICATOR));
+  }
 }

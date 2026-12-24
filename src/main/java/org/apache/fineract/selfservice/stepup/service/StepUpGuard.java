@@ -48,6 +48,17 @@ public class StepUpGuard {
   }
 
   /**
+   * Requires the grant of the request to come from the authenticator app. It does not consume it:
+   * call {@link #requireIfProtected} afterwards.
+   */
+  public void requireAuthenticatorGrant(
+      final StepUpAction action, final HttpServletRequest request) {
+    challengeService.requireAuthenticatorGrant(
+        StepUpRequestSupport.grantToken(request)
+            .orElseThrow(() -> StepUpException.required(action)));
+  }
+
+  /**
    * Requires and consumes a valid step-up grant when {@code action} is protected.
    *
    * @param payloadHash computes the digest of the REAL request (never taken from the client); only

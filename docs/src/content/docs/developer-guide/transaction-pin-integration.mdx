@@ -120,6 +120,30 @@ X-Transaction-Authorization: <authorizationToken>
 The token works once, for this user, this session and these values. If the user edits anything, start again with
 a new challenge. Fields that are not bound, such as the description, are not part of the payload.
 
+### PIN and authenticator app on every operation (online banking)
+
+When the status says `authenticatorAlways: true`, every operation is authorised in one dialog with two fields, the PIN
+and the 6 digits the user reads in the mobile app («Clave Dinámica»):
+
+1. `POST /v1/self/transaction-authorizations/challenges` with the operation and its payload.
+   `stepup.totp.not.enrolled` means the user has to activate the dynamic key in the mobile app first.
+2. `POST .../challenges/{id}/verify` with the PIN → `PENDING_ADDITIONAL_FACTOR`, reason `authenticator.required`.
+3. `POST /v1/self/stepup/challenges` with `channel: "TOTP"`, the **same** action and payload, then
+   `POST /v1/self/stepup/challenges/{id}/verify` with `{"otp": "123456"}` → `stepUpToken`.
+4. `POST .../transaction-authorizations/challenges/{id}/additional-factor` with `X-Step-Up-Token` →
+   `authorizationToken`.
+5. The operation with `X-Transaction-Authorization`.
+
+| Operation | `operationType` | Request that carries the token |
+|---|---|---|
+| Transfers | `TPT_TRANSFER`, `OWN_TRANSFER`, `CONFIRM_TRANSFER` | `POST /v1/self/accounttransfers…` |
+| Beneficiaries | `ADD_BENEFICIARY`, `UPDATE_BENEFICIARY`, `DELETE_BENEFICIARY` | `/v1/self/beneficiaries/tpt` |
+| Password change | `CHANGE_PASSWORD`, payload `{}` | `PUT /v1/self/user` |
+| PIN change | none: `MANAGE_TRANSACTION_PIN` step-up with `TOTP` | `POST /v1/self/transaction-pin/change` with `X-Step-Up-Token` |
+
+A code works once. After an operation the user waits for the next code (at most 30 seconds): say so instead of showing a
+generic error. Check `stepup.otp.invalid` and `attemptsRemaining`; five wrong codes lock the authenticator.
+
 ## 4. Handle the errors
 
 Decide on the error code, never on the message text.

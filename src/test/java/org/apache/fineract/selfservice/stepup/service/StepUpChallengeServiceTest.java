@@ -694,4 +694,19 @@ class StepUpChallengeServiceTest {
       assertFalse(text.contains(SESSION));
     }
   }
+
+  @Test
+  void requireAuthenticatorGrant_refusesAnSmsGrantAndAnUnknownOne() {
+    final StepUpChallenge sms = pendingChallenge(5);
+    when(repository.findByGrantHash(StepUpCrypto.sha256Hex("sms"))).thenReturn(Optional.of(sms));
+    when(repository.findByGrantHash(StepUpCrypto.sha256Hex("unknown")))
+        .thenReturn(Optional.empty());
+
+    assertCode(
+        "invalid",
+        assertThrows(StepUpException.class, () -> service.requireAuthenticatorGrant("sms")));
+    assertCode(
+        "invalid",
+        assertThrows(StepUpException.class, () -> service.requireAuthenticatorGrant("unknown")));
+  }
 }

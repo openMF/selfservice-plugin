@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+
+ Copyright since 2026 Mifos Initiative
+
+ <p>This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
+ of the MPL was not distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+-->
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+
+    <!--
+        PIN + authenticator app on every operation (transfers, beneficiaries, remittances, second
+        signature, password and PIN change). Seeded off: existing tenants keep their thresholds.
+    -->
+    <changeSet id="ss-0106-1" author="fineract">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="1">
+                SELECT COUNT(*) FROM c_external_service WHERE name = 'SELF_SERVICE_TRANSACTION_PIN'
+            </sqlCheck>
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM c_external_service_properties esp
+                WHERE esp.name = 'authenticatorAlways'
+                  AND esp.external_service_id = (SELECT id FROM c_external_service WHERE name = 'SELF_SERVICE_TRANSACTION_PIN')
+            </sqlCheck>
+        </preConditions>
+        <insert tableName="c_external_service_properties">
+            <column name="external_service_id" valueComputed="(SELECT id FROM c_external_service WHERE name='SELF_SERVICE_TRANSACTION_PIN')"/>
+            <column name="name" value="authenticatorAlways"/>
+            <column name="value" value="false"/>
+        </insert>
+    </changeSet>
+</databaseChangeLog>

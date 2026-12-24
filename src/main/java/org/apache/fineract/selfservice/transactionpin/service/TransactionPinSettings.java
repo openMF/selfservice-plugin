@@ -36,6 +36,9 @@ import org.apache.fineract.selfservice.stepup.domain.StepUpAction;
  * @param passwordMaxAttempts wrong passwords in a row before the re-authentication locks
  * @param passwordLockoutSeconds how long that lock lasts
  * @param retentionDays how long old challenges and grants are kept (audit trail)
+ * @param authenticatorAlways every operation needs the PIN <b>and</b> a code of the authenticator
+ *     app, whatever its amount and whatever {@code protectedActions} says; the password change is
+ *     included. It applies to every client: the server never trusts what a client says it is
  */
 public record TransactionPinSettings(
     boolean enabled,
@@ -51,7 +54,8 @@ public record TransactionPinSettings(
     boolean requirePasswordReauthentication,
     int passwordMaxAttempts,
     int passwordLockoutSeconds,
-    int retentionDays) {
+    int retentionDays,
+    boolean authenticatorAlways) {
 
   public static final String SERVICE_NAME = "SELF_SERVICE_TRANSACTION_PIN";
 
@@ -69,13 +73,17 @@ public record TransactionPinSettings(
 
   static final Set<StepUpAction> DEFAULT_PROTECTED_ACTIONS = ELIGIBLE_ACTIONS;
 
+  /** What {@code authenticatorAlways} protects: the eligible operations and the password change. */
+  static final Set<StepUpAction> ALWAYS_PROTECTED_ACTIONS = withPasswordChange();
+
   public TransactionPinSettings {
     protectedActions =
         protectedActions == null || protectedActions.isEmpty()
             ? EnumSet.noneOf(StepUpAction.class)
             : EnumSet.copyOf(protectedActions);
     protectedActions.retainAll(ELIGIBLE_ACTIONS);
-    protectedActions = Set.copyOf(protectedActions);
+    protectedActions =
+        authenticatorAlways ? ALWAYS_PROTECTED_ACTIONS : Set.copyOf(protectedActions);
   }
 
   public static TransactionPinSettings defaults() {
@@ -97,7 +105,14 @@ public record TransactionPinSettings(
         !"false".equalsIgnoreCase(trim(properties.get("requirePasswordReauthentication"))),
         clamp(properties.get("passwordMaxAttempts"), 5, 3, 10),
         clamp(properties.get("passwordLockoutSeconds"), 900, 60, 86_400),
-        clamp(properties.get("retentionDays"), 30, 1, 365));
+        clamp(properties.get("retentionDays"), 30, 1, 365),
+        Boolean.parseBoolean(trim(properties.get("authenticatorAlways"))));
+  }
+
+  private static Set<StepUpAction> withPasswordChange() {
+    final Set<StepUpAction> actions = EnumSet.copyOf(ELIGIBLE_ACTIONS);
+    actions.add(StepUpAction.CHANGE_PASSWORD);
+    return Set.copyOf(actions);
   }
 
   /** {@code true} when the feature is on and {@code action} needs the PIN. */

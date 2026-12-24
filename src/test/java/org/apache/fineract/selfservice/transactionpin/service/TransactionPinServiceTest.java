@@ -615,4 +615,19 @@ class TransactionPinServiceTest {
     }
     verify(credentialRepository, never()).findByAppUserId(anyLong());
   }
+
+  @Test
+  void authenticatorAlways_needsTheAppForAnyAmountAndForOperationsWithoutOne() {
+    enrolled(PIN);
+    when(settingsProvider.current()).thenReturn(pinSettings("authenticatorAlways", "true"));
+
+    assertTrue(service.requiresAuthenticator());
+    assertTrue(service.status(USER).authenticatorAlways());
+    assertEquals(
+        Optional.of("authenticator.required"),
+        service.additionalFactorReason(USER, StepUpAction.TPT_TRANSFER, BigDecimal.ONE));
+    assertEquals(
+        Optional.of("authenticator.required"),
+        service.additionalFactorReason(USER, StepUpAction.CHANGE_PASSWORD, null));
+  }
 }
