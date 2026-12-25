@@ -74,6 +74,8 @@ public final class SelfServiceApiConstants {
       "error.msg.self.service.password.reset.username.required";
   public static final String ERROR_NO_CONTACT_CHANNEL =
       "error.msg.self.service.password.reset.no.contact.channel";
+  public static final String ERROR_SMS_UNAVAILABLE =
+      "error.msg.self.service.password.reset.sms.unavailable";
   public static final String ERROR_PASSWORD_REQUIRED =
       "error.msg.self.service.password.renew.password.required";
   public static final String ERROR_REPEAT_PASSWORD_REQUIRED =

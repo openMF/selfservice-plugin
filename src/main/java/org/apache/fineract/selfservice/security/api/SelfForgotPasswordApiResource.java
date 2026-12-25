@@ -67,6 +67,10 @@ public class SelfForgotPasswordApiResource {
     @ApiResponse(
         responseCode = "400",
         description = "Bad Request - Username is missing or invalid"),
+    @ApiResponse(
+        responseCode = "403",
+        description =
+            "Forbidden - No contact is registered, or no channel can reach the mobile number"),
     @ApiResponse(responseCode = "404", description = "Not Found - Username does not exist")
   })
   public String requestResetPassword(@Parameter(hidden = true) final String apiRequestBodyAsJson) {

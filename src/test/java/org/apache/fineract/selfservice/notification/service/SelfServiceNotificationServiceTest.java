@@ -15,6 +15,7 @@
 package org.apache.fineract.selfservice.notification.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -56,6 +57,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.slf4j.LoggerFactory;
@@ -214,6 +217,67 @@ class SelfServiceNotificationServiceTest {
 
     verify(smsProviderService).retrieveSmsProviders();
     verify(smsMessageRepository, never()).save(any());
+  }
+
+  // ---- Is the mobile number reachable ----
+
+  @ParameterizedTest
+  @CsvSource({
+    // enabled, host, sms, whatsapp, inApp, email, smsOrWhatsappOnly, expected without a provider
+    "true, http://gateway, true, false, false, false, true, true",
+    "true, http://gateway, false, true, false, false, true, true",
+    "true, http://gateway, false, false, true, true, true, false",
+    "true, http://gateway, false, false, true, false, false, true",
+    "true, http://gateway, false, false, false, true, false, true",
+    "true, , true, true, true, true, false, false",
+    "false, http://gateway, true, true, true, true, false, false",
+  })
+  void canReachMobile_checksTheExternalService(
+      boolean enabled,
+      String host,
+      boolean sms,
+      boolean whatsapp,
+      boolean inApp,
+      boolean email,
+      boolean smsOrWhatsappOnly,
+      boolean expected) {
+    when(externalNotificationSystemClient.resolveNotificationCredentials())
+        .thenReturn(
+            new NotificationCredentialsData()
+                .setEnabled(enabled)
+                .setHost(host)
+                .setSms(sms)
+                .setWhatsapp(whatsapp)
+                .setInApp(inApp)
+                .setEmail(email));
+
+    assertEquals(expected, service.canReachMobile(smsOrWhatsappOnly, "test@example.com").join());
+  }
+
+  @Test
+  void canReachMobile_needsAUsableSmsProvider() {
+    stubExternalNotificationDisabled();
+    SmsProviderData provider = mock(SmsProviderData.class);
+    when(provider.getId()).thenReturn(5L);
+    when(smsProviderService.retrieveSmsProviders())
+        .thenReturn(List.of(provider))
+        .thenReturn(List.of(provider, provider)) // several, and none is configured
+        .thenReturn(Collections.emptyList())
+        .thenThrow(new IllegalStateException("Mobile service provider not available."));
+
+    assertTrue(service.canReachMobile(true, null).join());
+    assertFalse(service.canReachMobile(true, null).join());
+    assertFalse(service.canReachMobile(true, null).join());
+    assertFalse(service.canReachMobile(true, null).join());
+  }
+
+  @Test
+  void canReachMobile_ignoresTheProviderWhenTheSmsGoesToAnExternalServiceWithoutHost() {
+    when(externalNotificationSystemClient.resolveNotificationCredentials())
+        .thenReturn(new NotificationCredentialsData().setEnabled(true).setSms(true));
+
+    assertFalse(service.canReachMobile(true, null).join());
+    verify(smsProviderService, never()).retrieveSmsProviders();
   }
 
   // ---- Feature flag tests ----

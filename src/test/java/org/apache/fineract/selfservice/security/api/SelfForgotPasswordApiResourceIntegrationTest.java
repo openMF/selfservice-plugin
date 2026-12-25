@@ -271,6 +271,26 @@ class SelfForgotPasswordApiResourceIntegrationTest extends SelfServiceIntegratio
     }
   }
 
+  @Test
+  @DisplayName("Without an SMS channel a code for the mobile is refused and the last one works")
+  void requestToTheMobileWithoutAChannel_isRefused() {
+    String username = enrolledUser();
+    String code = requestCode(username);
+
+    Response refused =
+        given(SelfServiceTestUtils.requestSpec(getFineractPort()))
+            .body(Map.of("username", username, "authenticationMode", "mobile"))
+            .post(SelfServiceTestUtils.SELF_PASSWORD_REQUEST_PATH);
+
+    assertEquals(403, refused.getStatusCode(), refused.asString());
+    assertEquals(
+        "error.msg.self.service.password.reset.sms.unavailable",
+        refused.path("errors[0].userMessageGlobalisationCode"),
+        refused.asString());
+    assertEquals(code, resetColumn("external_authorization_token", username));
+    assertEquals(200, renew(username, code).getStatusCode());
+  }
+
   private String enrolledUser() {
     String suffix = numericId();
     String username = "reset_user_" + suffix;

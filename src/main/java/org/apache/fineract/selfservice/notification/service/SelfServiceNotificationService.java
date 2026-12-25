@@ -12,6 +12,7 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
@@ -201,6 +202,47 @@ public class SelfServiceNotificationService {
       log.debug(
           "Reset tenant context on thread {} after notification processing",
           Thread.currentThread().getName());
+    }
+  }
+
+  /**
+   * Whether a message for a mobile number has a way out: the external notification service or an SMS
+   * provider. Asking the provider can be slow, so it runs in the background and the caller decides
+   * how long to wait.
+   *
+   * @param smsOrWhatsappOnly {@code false} also counts the external e-mail and in-app channels
+   * @param email e-mail address of the user (may be blank/null)
+   */
+  @Async("notificationExecutor")
+  public CompletableFuture<Boolean> canReachMobile(boolean smsOrWhatsappOnly, String email) {
+    NotificationCredentialsData external =
+        externalNotificationSystemClient == null
+            ? null
+            : externalNotificationSystemClient.resolveNotificationCredentials();
+    if (external != null && external.isEnabled()) {
+      boolean reachable =
+          external.isSms()
+              || external.isWhatsapp()
+              || (!smsOrWhatsappOnly
+                  && (external.isInApp() || (external.isEmail() && StringUtils.isNotBlank(email))));
+      if (reachable && StringUtils.isNotBlank(external.getHost())) {
+        return CompletableFuture.completedFuture(true);
+      }
+      if (external.isSms()) {
+        // The SMS goes to the external service, never to a provider, and without a host it is lost.
+        return CompletableFuture.completedFuture(false);
+      }
+    }
+    return CompletableFuture.completedFuture(hasSmsProvider());
+  }
+
+  private boolean hasSmsProvider() {
+    try {
+      Collection<SmsProviderData> providers = smsProviderService.retrieveSmsProviders();
+      return providers != null && !providers.isEmpty() && resolveSmsProviderId(providers) != null;
+    } catch (Exception e) {
+      log.warn("No SMS provider available: {}", e.getMessage());
+      return false;
     }
   }
 

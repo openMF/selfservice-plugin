@@ -42,6 +42,10 @@ Login uses HTTP Basic Auth and returns a session token (`base64EncodedAuthentica
 2. A reset token is sent via email or SMS.
 3. Customer sets the new password with `POST /v1/self/password/renew` and the token.
 
+The optional `authenticationMode` of the request (`email` or `mobile`) chooses where the token goes. When it would go to the mobile number and no SMS or WhatsApp channel is available, the request answers `403` with the code `error.msg.self.service.password.reset.sms.unavailable`. No token is created, and an earlier one keeps working. The client can offer e-mail instead.
+
+The renewal body:
+
 ```json
 {
   "username": "jdoe",

@@ -15,6 +15,7 @@ import org.apache.fineract.onboarding.service.SelfServiceOnboardingStepService;
 import org.apache.fineract.portfolio.client.domain.ClientRepositoryWrapper;
 import org.apache.fineract.portfolio.client.service.ClientWritePlatformService;
 import org.apache.fineract.selfservice.notification.NotificationCooldownCache;
+import org.apache.fineract.selfservice.notification.service.SelfServiceNotificationService;
 import org.apache.fineract.selfservice.notification.util.NotificationDeliveryModeUtil;
 import org.apache.fineract.selfservice.registration.data.SelfServiceForgotPasswordDataValidator;
 import org.apache.fineract.selfservice.registration.domain.SelfServiceRegistrationRepository;
@@ -125,7 +126,8 @@ public class SelfRegistrationConfiguration {
       NotificationDeliveryModeUtil notificationDeliveryModeUtil,
       NotificationCooldownCache notificationCooldownCache,
       StepUpSettingsProvider stepUpSettingsProvider,
-      SelfServiceAuthenticationTokenService authenticationTokenService) {
+      SelfServiceAuthenticationTokenService authenticationTokenService,
+      SelfServiceNotificationService notificationService) {
 
     return new SelfServiceForgotPasswordWritePlatformServiceImpl(
         dataValidator,
@@ -140,6 +142,7 @@ public class SelfRegistrationConfiguration {
         notificationDeliveryModeUtil,
         notificationCooldownCache,
         stepUpSettingsProvider,
-        authenticationTokenService);
+        authenticationTokenService,
+        notificationService);
   }
 }
