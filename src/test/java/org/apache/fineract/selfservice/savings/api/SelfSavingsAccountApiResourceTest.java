@@ -200,6 +200,24 @@ class SelfSavingsAccountApiResourceTest {
   }
 
   @ParameterizedTest
+  @CsvSource({
+    "1, 1, 0001-01-01,0001-01-31",
+    "2, 2024, 2024-02-01,2024-02-29",
+    "2, 2025, 2025-02-01,2025-02-28"
+  })
+  void retrieveSavings_formatsDateRangeAsIso(int month, int year, String start, String end) {
+    mockSavingsMapped();
+    when(savingsAccountsApiResource.retrieveOne(
+            eq(ACCOUNT_ID), eq(false), eq("all"), eq(start + "," + end), eq(uriInfo)))
+        .thenReturn(createDefaultSavingsAccountData());
+
+    resource.retrieveSavings(ACCOUNT_ID, "all", month, year, null, false, uriInfo);
+
+    verify(savingsAccountsApiResource)
+        .retrieveOne(ACCOUNT_ID, false, "all", start + "," + end, uriInfo);
+  }
+
+  @ParameterizedTest
   @CsvSource({"13, 2026", "0, 2026", "6, 1000000000"})
   void retrieveSavings_monthOrYearOutOfRange_isAValidationError(int month, int year) {
     mockSavingsMapped();
