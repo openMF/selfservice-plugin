@@ -97,7 +97,7 @@ public class SelfServiceSearchParameters {
   }
 
   public boolean hasLimit() {
-    return this.limit != null && this.limit > 0;
+    return getLimit() != null;
   }
 
   public boolean hasOffset() {
