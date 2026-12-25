@@ -42,6 +42,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
 
 @Configuration
 public class SelfRegistrationConfiguration {
@@ -127,7 +128,8 @@ public class SelfRegistrationConfiguration {
       NotificationCooldownCache notificationCooldownCache,
       StepUpSettingsProvider stepUpSettingsProvider,
       SelfServiceAuthenticationTokenService authenticationTokenService,
-      SelfServiceNotificationService notificationService) {
+      SelfServiceNotificationService notificationService,
+      PlatformTransactionManager transactionManager) {
 
     return new SelfServiceForgotPasswordWritePlatformServiceImpl(
         dataValidator,
@@ -143,6 +145,7 @@ public class SelfRegistrationConfiguration {
         notificationCooldownCache,
         stepUpSettingsProvider,
         authenticationTokenService,
-        notificationService);
+        notificationService,
+        transactionManager);
   }
 }

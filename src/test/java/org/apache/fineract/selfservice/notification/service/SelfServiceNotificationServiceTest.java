@@ -36,7 +36,12 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import org.apache.fineract.infrastructure.businessdate.domain.BusinessDateType;
 import org.apache.fineract.infrastructure.campaigns.sms.data.SmsProviderData;
 import org.apache.fineract.infrastructure.campaigns.sms.service.SmsCampaignDropdownReadPlatformService;
@@ -278,6 +283,30 @@ class SelfServiceNotificationServiceTest {
 
     assertFalse(service.canReachMobile(true, null).join());
     verify(smsProviderService, never()).retrieveSmsProviders();
+  }
+
+  @Test
+  void canReachMobile_runsForTheTenantAndRejectsChecksWhileEveryThreadWaits() throws Exception {
+    stubExternalNotificationDisabled();
+    CountDownLatch release = new CountDownLatch(1);
+    Set<String> tenants = ConcurrentHashMap.newKeySet();
+    when(smsProviderService.retrieveSmsProviders())
+        .thenAnswer(
+            call -> {
+              tenants.add(ThreadLocalContextUtil.getTenant().getTenantIdentifier());
+              release.await();
+              return Collections.emptyList();
+            });
+
+    List<CompletableFuture<Boolean>> waiting =
+        IntStream.range(0, 8).mapToObj(i -> service.canReachMobile(true, null)).toList();
+    try {
+      assertTrue(service.canReachMobile(true, null).isCompletedExceptionally());
+    } finally {
+      release.countDown();
+    }
+    waiting.forEach(check -> assertFalse(check.join()));
+    assertEquals(Set.of("default"), tenants);
   }
 
   // ---- Feature flag tests ----

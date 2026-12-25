@@ -47,7 +47,9 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Self-service forgot-password / renew-password flows.
@@ -92,26 +94,39 @@ public class SelfServiceForgotPasswordWritePlatformServiceImpl
   private final StepUpSettingsProvider stepUpSettingsProvider;
   private final SelfServiceAuthenticationTokenService authenticationTokenService;
   private final SelfServiceNotificationService notificationService;
+  private final PlatformTransactionManager transactionManager;
 
   // -------------------------------------------------------------------------
   // Request password reset
   // -------------------------------------------------------------------------
 
+  /**
+   * Asking for the mobile channel can take seconds, so it happens between two transactions and holds
+   * no database connection.
+   */
   @Override
-  @Transactional
   public SelfServiceRegistration createForgotPasswordRequest(final String apiRequestBodyAsJson) {
 
     // Fineract-style validation → PlatformApiDataValidationException on failure
     final String username = dataValidator.validateAndExtractUsername(apiRequestBodyAsJson);
+    // Optional channel chosen by the caller (e.g. the app resending an enrollment activation code
+    // to e-mail or to the mobile number); without it the configured delivery preference applies.
+    final String deliveryPreference = dataValidator.extractDeliveryPreference(apiRequestBodyAsJson);
 
-    // Multi-tenant: repository query runs against the current tenant's datasource
-    final AppSelfServiceUser user =
-        appSelfServiceUserRepository.findAppSelfServiceUserByName(username);
-    if (user == null) {
-      log.warn("Password reset request rejected: user '{}' not found", username);
-      throw new SelfServiceUserNotFoundException(username);
+    final TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+    final Route route = transaction.execute(status -> findRoute(username, deliveryPreference));
+    if (!route.emailMode() && !canReachMobile(deliveryPreference != null, route.email())) {
+      log.warn("Password reset request rejected: no channel to reach the mobile number");
+      throw new SelfServicePasswordResetSmsUnavailableException();
     }
+    return transaction.execute(status -> createRequest(username, route.emailMode()));
+  }
 
+  /** Where the code of a user goes. */
+  private record Route(String email, boolean emailMode) {}
+
+  private Route findRoute(final String username, final String deliveryPreference) {
+    final AppSelfServiceUser user = findUser(username);
     final String email = user.getEmail();
     final String mobileNumber = extractMobileNumber(user);
 
@@ -122,20 +137,28 @@ public class SelfServiceForgotPasswordWritePlatformServiceImpl
           username);
       throw new SelfServicePasswordResetNoContactException(username);
     }
-
-    // Optional channel chosen by the caller (e.g. the app resending an enrollment activation code
-    // to e-mail or to the mobile number); without it the configured delivery preference applies.
-    final String deliveryPreference = dataValidator.extractDeliveryPreference(apiRequestBodyAsJson);
-    final boolean emailMode =
+    return new Route(
+        email,
         deliveryPreference == null
-            ? notificationDeliveryModeUtil.determineMode(user.getEmail(), mobileNumber)
-            : notificationDeliveryModeUtil.determineMode(
-                user.getEmail(), mobileNumber, deliveryPreference);
+            ? notificationDeliveryModeUtil.determineMode(email, mobileNumber)
+            : notificationDeliveryModeUtil.determineMode(email, mobileNumber, deliveryPreference));
+  }
 
-    if (!emailMode && !canReachMobile(deliveryPreference != null, email)) {
-      log.warn("Password reset request rejected: no channel to reach the mobile number");
-      throw new SelfServicePasswordResetSmsUnavailableException();
+  private AppSelfServiceUser findUser(final String username) {
+    // Multi-tenant: repository query runs against the current tenant's datasource
+    final AppSelfServiceUser user =
+        appSelfServiceUserRepository.findAppSelfServiceUserByName(username);
+    if (user == null) {
+      log.warn("Password reset request rejected: user '{}' not found", username);
+      throw new SelfServiceUserNotFoundException(username);
     }
+    return user;
+  }
+
+  private SelfServiceRegistration createRequest(final String username, final boolean emailMode) {
+    final AppSelfServiceUser user = findUser(username);
+    final String email = user.getEmail();
+    final String mobileNumber = extractMobileNumber(user);
 
     final String token = selfServiceAuthorizationTokenService.generateToken();
     // Tenant-aware clock — never LocalDateTime.now() or system DateUtils

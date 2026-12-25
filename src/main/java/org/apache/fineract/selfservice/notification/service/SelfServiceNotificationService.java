@@ -13,6 +13,10 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
@@ -51,6 +55,20 @@ public class SelfServiceNotificationService {
   private final NotificationCooldownCache notificationCooldownCache;
   private final Environment env;
   private final ExternalNotificationSystemClient externalNotificationSystemClient;
+
+  /**
+   * Asks SMS providers whether they are there. It is apart from the notification executor, so a
+   * provider that hangs does not hold up the notifications, and their queue does not delay the
+   * answer. When every thread is waiting for a provider, new checks are rejected.
+   */
+  private final ThreadPoolExecutor mobileCheckExecutor =
+      new ThreadPoolExecutor(
+          0,
+          8,
+          30,
+          TimeUnit.SECONDS,
+          new SynchronousQueue<>(),
+          Thread.ofPlatform().daemon().name("mobile-check-", 1).factory());
 
   private final AtomicBoolean smtpConfigWarningLogged = new AtomicBoolean(false);
 
@@ -213,8 +231,25 @@ public class SelfServiceNotificationService {
    * @param smsOrWhatsappOnly {@code false} also counts the external e-mail and in-app channels
    * @param email e-mail address of the user (may be blank/null)
    */
-  @Async("notificationExecutor")
   public CompletableFuture<Boolean> canReachMobile(boolean smsOrWhatsappOnly, String email) {
+    FineractPlatformTenant tenant = ThreadLocalContextUtil.getTenant();
+    try {
+      return CompletableFuture.supplyAsync(
+          () -> {
+            ThreadLocalContextUtil.setTenant(tenant);
+            try {
+              return hasMobileChannel(smsOrWhatsappOnly, email);
+            } finally {
+              ThreadLocalContextUtil.reset();
+            }
+          },
+          mobileCheckExecutor);
+    } catch (RejectedExecutionException e) {
+      return CompletableFuture.failedFuture(e);
+    }
+  }
+
+  private boolean hasMobileChannel(boolean smsOrWhatsappOnly, String email) {
     NotificationCredentialsData external =
         externalNotificationSystemClient == null
             ? null
@@ -226,14 +261,14 @@ public class SelfServiceNotificationService {
               || (!smsOrWhatsappOnly
                   && (external.isInApp() || (external.isEmail() && StringUtils.isNotBlank(email))));
       if (reachable && StringUtils.isNotBlank(external.getHost())) {
-        return CompletableFuture.completedFuture(true);
+        return true;
       }
       if (external.isSms()) {
         // The SMS goes to the external service, never to a provider, and without a host it is lost.
-        return CompletableFuture.completedFuture(false);
+        return false;
       }
     }
-    return CompletableFuture.completedFuture(hasSmsProvider());
+    return hasSmsProvider();
   }
 
   private boolean hasSmsProvider() {

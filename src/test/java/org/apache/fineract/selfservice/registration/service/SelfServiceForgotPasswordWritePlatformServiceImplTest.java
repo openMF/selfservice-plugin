@@ -22,6 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -72,10 +73,12 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.core.env.Environment;
+import org.springframework.transaction.PlatformTransactionManager;
 
 @ExtendWith(MockitoExtension.class)
 class SelfServiceForgotPasswordWritePlatformServiceImplTest {
@@ -94,6 +97,7 @@ class SelfServiceForgotPasswordWritePlatformServiceImplTest {
   @Mock private StepUpSettingsProvider stepUpSettingsProvider;
   @Mock private SelfServiceAuthenticationTokenService authenticationTokenService;
   @Mock private SelfServiceNotificationService notificationService;
+  @Mock private PlatformTransactionManager transactionManager;
 
   private SelfServiceForgotPasswordWritePlatformServiceImpl service;
 
@@ -114,7 +118,8 @@ class SelfServiceForgotPasswordWritePlatformServiceImplTest {
             notificationCooldownCache,
             stepUpSettingsProvider,
             authenticationTokenService,
-            notificationService);
+            notificationService,
+            transactionManager);
 
     ThreadLocalContextUtil.setTenant(
         new FineractPlatformTenant(1L, "default", "Default", "UTC", null));
@@ -220,6 +225,14 @@ class SelfServiceForgotPasswordWritePlatformServiceImplTest {
         .thenReturn(CompletableFuture.completedFuture(true));
 
     service.createForgotPasswordRequest(body);
+
+    // the channel check waits with no transaction open
+    InOrder order = inOrder(transactionManager, notificationService);
+    order.verify(transactionManager).getTransaction(any());
+    order.verify(transactionManager).commit(any());
+    order.verify(notificationService).canReachMobile(true, "test@test.com");
+    order.verify(transactionManager).getTransaction(any());
+    order.verify(transactionManager).commit(any());
 
     ArgumentCaptor<SelfServiceNotificationEvent> eventCaptor =
         ArgumentCaptor.forClass(SelfServiceNotificationEvent.class);
