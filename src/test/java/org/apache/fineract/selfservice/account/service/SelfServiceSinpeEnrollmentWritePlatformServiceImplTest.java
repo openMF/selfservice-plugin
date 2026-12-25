@@ -17,6 +17,7 @@ import static org.mockito.Mockito.when;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import org.apache.fineract.infrastructure.core.data.ApiParameterError;
@@ -38,6 +39,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.function.Executable;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
@@ -92,6 +95,26 @@ class SelfServiceSinpeEnrollmentWritePlatformServiceImplTest {
     service.createSubscription(subscriptionRequest(null), OTP);
 
     assertEquals(OWN_CEDULA, sentRequest().getCustomerId());
+  }
+
+  @Test
+  @ResourceLock(Resources.LOCALE)
+  void createSubscription_normalizesIbanIndependentlyOfDefaultLocale() {
+    when(client.getExternalId()).thenReturn(new ExternalId(OWN_CEDULA));
+    final SinpeSubscriptionRequest request = subscriptionRequest(null);
+    request.setIban("cr12 abci");
+    final Locale original = Locale.getDefault();
+    final Locale display = Locale.getDefault(Locale.Category.DISPLAY);
+    final Locale format = Locale.getDefault(Locale.Category.FORMAT);
+    try {
+      Locale.setDefault(Locale.forLanguageTag("tr-TR"));
+      service.createSubscription(request, OTP);
+      assertEquals("CR12ABCI", sentRequest().getIban());
+    } finally {
+      Locale.setDefault(original);
+      Locale.setDefault(Locale.Category.DISPLAY, display);
+      Locale.setDefault(Locale.Category.FORMAT, format);
+    }
   }
 
   @Test
