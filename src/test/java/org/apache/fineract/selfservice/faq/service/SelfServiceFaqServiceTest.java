@@ -9,6 +9,7 @@ package org.apache.fineract.selfservice.faq.service;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
@@ -32,6 +33,9 @@ import org.apache.fineract.template.domain.TemplateRepository;
 import org.apache.fineract.template.domain.TemplateType;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionSynchronizationUtils;
 
 class SelfServiceFaqServiceTest {
 
@@ -134,6 +138,43 @@ class SelfServiceFaqServiceTest {
     service.record("t", 1L, "MOBILE", FaqEventType.VIEW, "MOBILE_1", null, null, null);
     service.record("t", 2L, "MOBILE", FaqEventType.VIEW, "MOBILE_1", null, null, null);
     verify(events, times(1)).deleteOlderThan(any(LocalDateTime.class));
+  }
+
+  @Test
+  void failedPurgeIsRetriedOnTheNextEvent() {
+    when(events.deleteOlderThan(any(LocalDateTime.class)))
+        .thenThrow(new IllegalStateException("database unavailable"))
+        .thenReturn(0);
+
+    assertThrows(
+        IllegalStateException.class,
+        () -> service.record("t", 1L, "MOBILE", FaqEventType.VIEW, "MOBILE_1", null, null, null));
+    assertTrue(service.record("t", 2L, "MOBILE", FaqEventType.VIEW, "MOBILE_1", null, null, null));
+    verify(events, times(2)).deleteOlderThan(any(LocalDateTime.class));
+  }
+
+  @Test
+  void rolledBackPurgeIsRetriedAndCommittedPurgeIsRemembered() {
+    TransactionSynchronizationManager.initSynchronization();
+    try {
+      service.record("t", 1L, "MOBILE", FaqEventType.VIEW, "MOBILE_1", null, null, null);
+      // No afterCommit callback runs for a rollback.
+      TransactionSynchronizationUtils.triggerAfterCompletion(
+          TransactionSynchronization.STATUS_ROLLED_BACK);
+    } finally {
+      TransactionSynchronizationManager.clearSynchronization();
+    }
+    TransactionSynchronizationManager.initSynchronization();
+    try {
+      service.record("t", 2L, "MOBILE", FaqEventType.VIEW, "MOBILE_1", null, null, null);
+      TransactionSynchronizationUtils.triggerAfterCommit();
+      TransactionSynchronizationUtils.triggerAfterCompletion(
+          TransactionSynchronization.STATUS_COMMITTED);
+    } finally {
+      TransactionSynchronizationManager.clearSynchronization();
+    }
+    service.record("t", 3L, "MOBILE", FaqEventType.VIEW, "MOBILE_1", null, null, null);
+    verify(events, times(2)).deleteOlderThan(any(LocalDateTime.class));
   }
 
   @Test

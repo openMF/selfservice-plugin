@@ -12,6 +12,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -28,6 +29,8 @@ import org.apache.fineract.template.domain.TemplateType;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * Frequently asked questions of the self-service channels, read from the tenant's {@code
@@ -44,6 +47,7 @@ public class SelfServiceFaqService {
   private final FaqEventRepository eventRepository;
   private final FaqEventThrottle throttle;
   private final Map<String, LocalDate> lastPurge = new ConcurrentHashMap<>();
+  private final Set<String> pendingPurges = ConcurrentHashMap.newKeySet();
 
   @Autowired
   public SelfServiceFaqService(
@@ -141,13 +145,46 @@ public class SelfServiceFaqService {
 
   private void purgeOncePerDay(final String tenant, final LocalDateTime now) {
     final LocalDate today = now.toLocalDate();
-    if (today.equals(lastPurge.put(tenant, today))) {
+    if (today.equals(lastPurge.get(tenant)) || !pendingPurges.add(tenant)) {
       return;
     }
-    final int removed = eventRepository.deleteOlderThan(now.minusDays(RETENTION_DAYS));
-    if (removed > 0) {
-      log.info("Removed {} FAQ usage events older than {} days", removed, RETENTION_DAYS);
+    boolean releaseOnCompletion = false;
+    try {
+      if (today.equals(lastPurge.get(tenant))) {
+        return;
+      }
+      final int removed = eventRepository.deleteOlderThan(now.minusDays(RETENTION_DAYS));
+      // The delete participates in the caller's transaction. A failed or rolled-back purge must
+      // remain eligible for retry on the next event.
+      if (TransactionSynchronizationManager.isSynchronizationActive()) {
+        TransactionSynchronizationManager.registerSynchronization(
+            new TransactionSynchronization() {
+              @Override
+              public void afterCommit() {
+                markPurged(tenant, today);
+              }
+
+              @Override
+              public void afterCompletion(final int status) {
+                pendingPurges.remove(tenant);
+              }
+            });
+        releaseOnCompletion = true;
+      } else {
+        markPurged(tenant, today);
+      }
+      if (removed > 0) {
+        log.info("Removed {} FAQ usage events older than {} days", removed, RETENTION_DAYS);
+      }
+    } finally {
+      if (!releaseOnCompletion) {
+        pendingPurges.remove(tenant);
+      }
     }
+  }
+
+  private void markPurged(final String tenant, final LocalDate day) {
+    lastPurge.merge(tenant, day, (previous, next) -> previous.isAfter(next) ? previous : next);
   }
 
   /**
