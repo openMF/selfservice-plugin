@@ -193,6 +193,12 @@ public class SelfSupportApiResource {
     for (final String name : json.keySet()) {
       if (!PARAMS.contains(name)) {
         errors.add(error("unsupported", "Unsupported parameter '" + name + "'.", name));
+      } else {
+        final JsonElement value = json.get(name);
+        if (!value.isJsonNull()
+            && (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString())) {
+          errors.add(error("type.invalid", "The parameter must be a string.", name));
+        }
       }
     }
     final String requestId = string(json, "requestId");
@@ -200,7 +206,7 @@ public class SelfSupportApiResource {
       errors.add(error("requestId.invalid", "Send a unique requestId (a UUID).", "requestId"));
     }
     final SupportTopic topic = SupportTopic.parse(string(json, "topic")).orElse(null);
-    if (topic == null) {
+    if (topic == null || topic == SupportTopic.CHAT) {
       errors.add(error("topic.invalid", "Unknown area.", "topic"));
     }
     final String subject = string(json, "subject").replaceAll("\\p{Cntrl}+", " ").trim();
@@ -255,7 +261,9 @@ public class SelfSupportApiResource {
 
   private static String string(final JsonObject json, final String name) {
     final JsonElement el = json.get(name);
-    return el == null || !el.isJsonPrimitive() ? "" : el.getAsString().trim();
+    return el == null || !el.isJsonPrimitive() || !el.getAsJsonPrimitive().isString()
+        ? ""
+        : el.getAsString().trim();
   }
 
   private static ApiParameterError error(
