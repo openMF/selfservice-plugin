@@ -53,11 +53,16 @@ class SelfSupportApiResourceTest {
           "[]",
           "{",
           body("SALES", "Asunto", "Un mensaje largo"),
+          body("CHAT", "Asunto", "Un mensaje largo"),
           body("UNE", "ab", "Un mensaje largo"),
           body("UNE", "Asunto", "corto"),
           body("UNE", "x".repeat(81), "Un mensaje largo"),
           body("UNE", "Asunto", "x".repeat(2001)),
           body("UNE", "Asunto", "Un mensaje largo").replace("requestId", "id"),
+          body("UNE", "Asunto", "Un mensaje largo").replace("\"Asunto\"", "12345"),
+          body("UNE", "Asunto", "Un mensaje largo")
+              .replace("\"locale\"", "\"channel\":true,\"locale\""),
+          body("UNE", "Asunto", "Un mensaje largo").replace("\"en-US\"", "true"),
           body("UNE", "Asunto", "Un mensaje largo").replace("locale", "email")
         }) {
       assertThrows(
