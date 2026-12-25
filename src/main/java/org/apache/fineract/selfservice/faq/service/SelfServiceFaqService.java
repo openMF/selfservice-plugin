@@ -99,7 +99,7 @@ public class SelfServiceFaqService {
     Integer number = null;
     String query = null;
     if (type.needsQuestion()) {
-      number = publishedNumber(channel, faqKey);
+      number = publishedNumber(channel, faqKey, FaqCatalog.language(locale));
       if (number == null) {
         return false;
       }
@@ -127,7 +127,8 @@ public class SelfServiceFaqService {
   }
 
   /** The number of a published question of {@code channel}, or null. */
-  private Integer publishedNumber(final String channel, final String faqKey) {
+  private Integer publishedNumber(
+      final String channel, final String faqKey, final String language) {
     if (faqKey == null || !faqKey.startsWith(channel + "_")) {
       return null;
     }
@@ -136,7 +137,7 @@ public class SelfServiceFaqService {
       return null;
     }
     final int number = Integer.parseInt(suffix);
-    return items(channel, null).stream().anyMatch(i -> i.getNumber() == number) ? number : null;
+    return items(channel, language).stream().anyMatch(i -> i.getNumber() == number) ? number : null;
   }
 
   private void purgeOncePerDay(final String tenant, final LocalDateTime now) {
@@ -154,10 +155,10 @@ public class SelfServiceFaqService {
    * Usage of {@code channel} in the last {@code days} days (UTC), top {@code limit} of each list.
    */
   @Transactional(readOnly = true)
-  public FaqStatsData stats(final String channel, final int days, final int limit) {
+  public FaqStatsData stats(final String channel, final int days, final int limit, final String locale) {
     final LocalDateTime from = LocalDateTime.now(ZoneOffset.UTC).minusDays(days);
     final Map<Integer, FaqItemData> published =
-        items(channel, null).stream()
+        items(channel, FaqCatalog.language(locale)).stream()
             .collect(Collectors.toMap(FaqItemData::getNumber, Function.identity(), (a, b) -> a));
     final List<QuestionUsage> questions = new ArrayList<>();
     for (final FaqEventRepository.QuestionCounts c :
