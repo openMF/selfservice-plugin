@@ -13,6 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import java.math.BigDecimal;
 import java.util.HashMap;
 import java.util.Map;
 import org.apache.fineract.selfservice.activity.domain.ActivityType;
@@ -111,6 +112,24 @@ class ActivityDetailsTest {
 
     assertEquals("12.5", details.get("amount").getAsString());
     assertEquals(100, details.get("toName").getAsString().length());
+  }
+
+  @Test
+  void scientificAmountsAreStoredAsPlainDecimalsWithinTheExistingBounds() {
+    for (final var example :
+        Map.of("1E+6", "1000000", "1.25E+3", "1250", "1E-6", "0.000001").entrySet()) {
+      final JsonObject details =
+          json(
+              ActivityDetails.toJson(
+                  ActivityType.TRANSFER_CONFIRMED,
+                  Map.of("transactionAmount", new BigDecimal(example.getKey()))));
+      assertEquals(example.getValue(), details.get("amount").getAsString());
+    }
+    for (final String invalid : new String[] {"1E+15", "1E-7", "1E+99", "1E-99"}) {
+      assertNull(
+          ActivityDetails.toJson(
+              ActivityType.TRANSFER_CONFIRMED, Map.of("transactionAmount", invalid)));
+    }
   }
 
   @Test
