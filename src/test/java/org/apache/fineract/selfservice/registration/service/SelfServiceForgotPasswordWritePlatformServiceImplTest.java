@@ -18,21 +18,25 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import org.apache.fineract.infrastructure.core.data.CommandProcessingResult;
 import org.apache.fineract.infrastructure.core.domain.FineractPlatformTenant;
 import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidationException;
@@ -42,6 +46,7 @@ import org.apache.fineract.infrastructure.security.service.PlatformPasswordEncod
 import org.apache.fineract.portfolio.client.domain.Client;
 import org.apache.fineract.selfservice.notification.NotificationCooldownCache;
 import org.apache.fineract.selfservice.notification.SelfServiceNotificationEvent;
+import org.apache.fineract.selfservice.notification.service.SelfServiceNotificationService;
 import org.apache.fineract.selfservice.notification.util.NotificationDeliveryModeUtil;
 import org.apache.fineract.selfservice.registration.SelfServiceApiConstants;
 import org.apache.fineract.selfservice.registration.data.SelfServiceForgotPasswordDataValidator;
@@ -50,6 +55,7 @@ import org.apache.fineract.selfservice.registration.domain.SelfServiceRegistrati
 import org.apache.fineract.selfservice.registration.domain.SelfServiceRegistrationRepository;
 import org.apache.fineract.selfservice.registration.domain.SelfServiceRequestType;
 import org.apache.fineract.selfservice.registration.exception.SelfServicePasswordResetNoContactException;
+import org.apache.fineract.selfservice.registration.exception.SelfServicePasswordResetSmsUnavailableException;
 import org.apache.fineract.selfservice.registration.exception.SelfServicePasswordResetTokenException;
 import org.apache.fineract.selfservice.registration.exception.SelfServiceUserNotFoundException;
 import org.apache.fineract.selfservice.security.service.SelfServiceAuthenticationTokenService;
@@ -67,10 +73,12 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.core.env.Environment;
+import org.springframework.transaction.PlatformTransactionManager;
 
 @ExtendWith(MockitoExtension.class)
 class SelfServiceForgotPasswordWritePlatformServiceImplTest {
@@ -88,6 +96,8 @@ class SelfServiceForgotPasswordWritePlatformServiceImplTest {
   @Mock private NotificationCooldownCache notificationCooldownCache;
   @Mock private StepUpSettingsProvider stepUpSettingsProvider;
   @Mock private SelfServiceAuthenticationTokenService authenticationTokenService;
+  @Mock private SelfServiceNotificationService notificationService;
+  @Mock private PlatformTransactionManager transactionManager;
 
   private SelfServiceForgotPasswordWritePlatformServiceImpl service;
 
@@ -107,7 +117,9 @@ class SelfServiceForgotPasswordWritePlatformServiceImplTest {
             notificationDeliveryModeUtil,
             notificationCooldownCache,
             stepUpSettingsProvider,
-            authenticationTokenService);
+            authenticationTokenService,
+            notificationService,
+            transactionManager);
 
     ThreadLocalContextUtil.setTenant(
         new FineractPlatformTenant(1L, "default", "Default", "UTC", null));
@@ -209,8 +221,18 @@ class SelfServiceForgotPasswordWritePlatformServiceImplTest {
     when(dataValidator.extractDeliveryPreference(body)).thenReturn("mobile");
     when(notificationDeliveryModeUtil.determineMode("test@test.com", "5551234567", "mobile"))
         .thenReturn(false);
+    when(notificationService.canReachMobile(true, "test@test.com"))
+        .thenReturn(CompletableFuture.completedFuture(true));
 
     service.createForgotPasswordRequest(body);
+
+    // the channel check waits with no transaction open
+    InOrder order = inOrder(transactionManager, notificationService);
+    order.verify(transactionManager).getTransaction(any());
+    order.verify(transactionManager).commit(any());
+    order.verify(notificationService).canReachMobile(true, "test@test.com");
+    order.verify(transactionManager).getTransaction(any());
+    order.verify(transactionManager).commit(any());
 
     ArgumentCaptor<SelfServiceNotificationEvent> eventCaptor =
         ArgumentCaptor.forClass(SelfServiceNotificationEvent.class);
@@ -231,6 +253,66 @@ class SelfServiceForgotPasswordWritePlatformServiceImplTest {
     verify(applicationEventPublisher).publishEvent(eventCaptor.capture());
     assertTrue(eventCaptor.getValue().isEmailMode());
     verify(notificationDeliveryModeUtil).determineMode("test@test.com", "5551234567");
+  }
+
+  @ParameterizedTest
+  @CsvSource({"mobile, true", ", false"})
+  void createForgotPasswordRequest_refusesWhenTheMobileNumberCannotBeReached(
+      String preference, boolean smsOrWhatsappOnly) {
+    stubMobileRequest(preference);
+    when(notificationService.canReachMobile(smsOrWhatsappOnly, "test@test.com"))
+        .thenReturn(CompletableFuture.completedFuture(false));
+
+    assertMobileRefused();
+  }
+
+  @Test
+  void createForgotPasswordRequest_refusesWhenTheChannelCheckFails() {
+    stubMobileRequest("mobile");
+    when(notificationService.canReachMobile(true, "test@test.com"))
+        .thenReturn(CompletableFuture.failedFuture(new IllegalStateException("down")));
+
+    assertMobileRefused();
+  }
+
+  @Test
+  void createForgotPasswordRequest_doesNotWaitForeverForTheChannelCheck() {
+    stubMobileRequest("mobile");
+    when(notificationService.canReachMobile(true, "test@test.com"))
+        .thenReturn(new CompletableFuture<>());
+
+    assertTimeoutPreemptively(Duration.ofSeconds(15), this::assertMobileRefused);
+  }
+
+  /** User "jdoe" with an e-mail address and a mobile number, whose code goes to the mobile. */
+  private void stubMobileRequest(String preference) {
+    when(dataValidator.validateAndExtractUsername(any())).thenReturn("jdoe");
+    when(dataValidator.extractDeliveryPreference(any())).thenReturn(preference);
+    lenient().when(notificationDeliveryModeUtil.determineMode(any(), any())).thenReturn(false);
+    lenient()
+        .when(notificationDeliveryModeUtil.determineMode(any(), any(), any()))
+        .thenReturn(false);
+    Client client = mock(Client.class);
+    when(client.getMobileNo()).thenReturn("5551234567");
+    AppSelfServiceUserClientMapping mapping = mock(AppSelfServiceUserClientMapping.class);
+    when(mapping.getClient()).thenReturn(client);
+    AppSelfServiceUser appUser = mock(AppSelfServiceUser.class);
+    when(appUser.getEmail()).thenReturn("test@test.com");
+    when(appUser.getAppUserClientMappings()).thenReturn(Set.of(mapping));
+    when(appSelfServiceUserRepository.findAppSelfServiceUserByName("jdoe")).thenReturn(appUser);
+  }
+
+  /** Refused with its own code, and nothing is created or sent. */
+  private void assertMobileRefused() {
+    SelfServicePasswordResetSmsUnavailableException refused =
+        assertThrows(
+            SelfServicePasswordResetSmsUnavailableException.class,
+            () -> service.createForgotPasswordRequest("{}"));
+    assertEquals(
+        SelfServiceApiConstants.ERROR_SMS_UNAVAILABLE, refused.getGlobalisationMessageCode());
+    verify(selfServiceRegistrationRepository, never())
+        .saveAndFlush(any(SelfServiceRegistration.class));
+    verify(applicationEventPublisher, never()).publishEvent(any());
   }
 
   @Test

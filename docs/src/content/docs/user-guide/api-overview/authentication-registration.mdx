@@ -42,6 +42,17 @@ Login uses HTTP Basic Auth and returns a session token (`base64EncodedAuthentica
 2. A reset token is sent via email or SMS.
 3. Customer sets the new password with `POST /v1/self/password/renew` and the token.
 
+The optional `authenticationMode` of the request (`email` or `mobile`) is the preferred channel. Without it, the configured delivery preference applies. It does not restrict the other channels: when the external notification service has more channels turned on, such as e-mail or WhatsApp, they receive the token too.
+
+A request that prefers the mobile number is refused when the token cannot be delivered:
+
+- With `authenticationMode: mobile`, an SMS or WhatsApp channel must be available.
+- Without `authenticationMode`, the e-mail and in-app channels of the external notification service are enough too.
+
+The answer is `403` with the code `error.msg.self.service.password.reset.sms.unavailable`. No token is created, and an earlier one keeps working. The client can offer e-mail instead.
+
+The renewal body:
+
 ```json
 {
   "username": "jdoe",
