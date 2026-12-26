@@ -21,6 +21,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -49,6 +50,7 @@ import org.apache.fineract.portfolio.client.data.ClientIdentifierCreateRequest;
 import org.apache.fineract.portfolio.client.data.ClientIdentifierCreateResponse;
 import org.apache.fineract.portfolio.client.domain.Client;
 import org.apache.fineract.portfolio.client.domain.ClientRepositoryWrapper;
+import org.apache.fineract.portfolio.client.domain.LegalForm;
 import org.apache.fineract.portfolio.client.exception.ClientNotFoundException;
 import org.apache.fineract.portfolio.client.service.ClientWritePlatformService;
 import org.apache.fineract.selfservice.api.data.TransactionDateRequest;
@@ -65,6 +67,10 @@ import org.apache.fineract.selfservice.registration.exception.SelfServiceUserNot
 import org.apache.fineract.selfservice.security.service.SelfServiceDeviceFingerprintService;
 import org.apache.fineract.selfservice.security.util.DeviceFingerprintUtil;
 import org.apache.fineract.selfservice.security.util.DeviceFingerprintUtil.DeviceSignals;
+import org.apache.fineract.selfservice.shareholder.domain.CompanyActivatedEvent;
+import org.apache.fineract.selfservice.shareholder.domain.CompanyEnrolledEvent;
+import org.apache.fineract.selfservice.shareholder.domain.OwnershipDeclaration;
+import org.apache.fineract.selfservice.shareholder.service.OwnershipParser;
 import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUser;
 import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUserClientMappingRepository;
 import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceUserRepository;
@@ -600,6 +606,13 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
       officeIdFrom(originalJson.get(SelfServiceApiConstants.officeIdParamName));
     }
 
+    // Checked before anything is created
+    final Optional<OwnershipDeclaration> ownership =
+        OwnershipParser.isSent(originalJson)
+            ? OwnershipParser.parse(
+                originalJson, enrollmentLegalForm(originalJson) == LEGAL_FORM_ENTITY)
+            : Optional.empty();
+
     validateForDuplicateUsernameForEnrollment(username);
 
     // CRITICAL: normalize + force tenant dates (override any client-submitted submittedOnDate /
@@ -709,6 +722,11 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
               selfServiceAuthorizationTokenService.calculateExpiry(createdAt));
 
       this.selfServiceRegistrationRepository.saveAndFlush(registration);
+
+      ownership.ifPresent(
+          declared ->
+              applicationEventPublisher.publishEvent(
+                  new CompanyEnrolledEvent(newClientId, declared)));
 
       publishEnrollmentTokenEvent(registration, isEmailAuthenticationMode);
 
@@ -868,6 +886,13 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
             }
           }
         });
+
+    // The shareholders of a company are invited once its representative is active
+    final Client confirmedClient = request.getClient();
+    if (confirmedClient != null
+        && LegalForm.ENTITY.getValue().equals(confirmedClient.getLegalForm())) {
+      applicationEventPublisher.publishEvent(new CompanyActivatedEvent(confirmedClient.getId()));
+    }
 
     initOnboardingThroughConfirmation(appUser.getId());
 
@@ -1107,6 +1132,14 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
     }
   }
 
+  /** Person or company, with the default of the installation when it is not sent. */
+  private int enrollmentLegalForm(final JsonObject originalJson) {
+    return originalJson.has(SelfServiceApiConstants.legalFormIdParamName)
+        ? legalFormIdFrom(originalJson.get(SelfServiceApiConstants.legalFormIdParamName))
+        : Integer.parseInt(
+            env.getProperty("fineract.selfservice.enrollment.default-legal-form-id", "1"));
+  }
+
   private void validateForDuplicateUsernameForEnrollment(String username) {
     boolean isDuplicateUserName = this.appUserReadPlatformService.isUsernameExist(username);
     if (isDuplicateUserName) throw buildDuplicateUsernameConflict(username);
@@ -1316,11 +1349,7 @@ public class SelfServiceRegistrationWritePlatformServiceImpl
   private JsonObject normalizeSelfEnrollmentClientPayload(JsonObject originalJson) {
     JsonObject sanitizedJson = new JsonObject();
 
-    int legalFormId =
-        originalJson.has(SelfServiceApiConstants.legalFormIdParamName)
-            ? legalFormIdFrom(originalJson.get(SelfServiceApiConstants.legalFormIdParamName))
-            : Integer.parseInt(
-                env.getProperty("fineract.selfservice.enrollment.default-legal-form-id", "1"));
+    int legalFormId = enrollmentLegalForm(originalJson);
     sanitizedJson.addProperty(SelfServiceApiConstants.legalFormIdParamName, legalFormId);
 
     final boolean isEntity = legalFormId == LEGAL_FORM_ENTITY;

@@ -1,0 +1,276 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Copyright since 2026 Mifos Initiative
+    This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+    If a copy of the MPL was not distributed with this file, You can obtain one at
+    http://mozilla.org/MPL/2.0/.
+-->
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.24.xsd">
+
+    <!--
+        Shareholders with 25 % or more of a company, declared when it enrols. Each one gets a link by
+        e-mail to verify their identity in the online banking, and staff review it. Only hashes of the
+        link and of the session are stored. invite_*, token_* and session_* use UTC; the other dates,
+        the clock of the tenant.
+    -->
+    <changeSet id="ss-0113-1" author="fineract">
+        <preConditions onFail="MARK_RAN">
+            <not>
+                <tableExists tableName="m_selfservice_company_ownership"/>
+            </not>
+        </preConditions>
+        <comment>Who owns each company, as declared: with or without shareholders of 25 %.</comment>
+        <createTable tableName="m_selfservice_company_ownership">
+            <column name="client_id" type="BIGINT">
+                <constraints primaryKey="true" nullable="false"/>
+            </column>
+            <column name="no_major_shareholders" type="BOOLEAN" remarks="Declared that nobody has 25 % or more">
+                <constraints nullable="false"/>
+            </column>
+            <column name="declared_at" type="DATETIME">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+        <addForeignKeyConstraint baseTableName="m_selfservice_company_ownership" baseColumnNames="client_id" constraintName="fk_ss_ownership_client" referencedTableName="m_client" referencedColumnNames="id"/>
+    </changeSet>
+
+    <changeSet id="ss-0113-2" author="fineract">
+        <preConditions onFail="MARK_RAN">
+            <not>
+                <tableExists tableName="m_selfservice_shareholder"/>
+            </not>
+        </preConditions>
+        <createTable tableName="m_selfservice_shareholder">
+            <column name="id" type="BIGINT" autoIncrement="true">
+                <constraints primaryKey="true" nullable="false"/>
+            </column>
+            <column name="folio" type="VARCHAR(30)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="client_id" type="BIGINT" remarks="The company">
+                <constraints nullable="false"/>
+            </column>
+            <column name="full_name" type="VARCHAR(150)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="percentage" type="DECIMAL(5, 2)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="phone" type="VARCHAR(20)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="email" type="VARCHAR(150)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="status" type="VARCHAR(20)" remarks="DECLARED, IN_PROGRESS, SUBMITTED, APPROVED or REJECTED">
+                <constraints nullable="false"/>
+            </column>
+            <column name="declared_at" type="DATETIME">
+                <constraints nullable="false"/>
+            </column>
+            <column name="invite_status" type="VARCHAR(10)" remarks="WAITING for the company to be active, PENDING, SENT or FAILED">
+                <constraints nullable="false"/>
+            </column>
+            <column name="invite_attempts" type="INT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="invite_next_at" type="DATETIME"/>
+            <column name="invited_at" type="DATETIME"/>
+            <column name="invite_error" type="VARCHAR(200)"/>
+            <column name="token_hash" type="VARCHAR(64)"/>
+            <column name="token_expires_at" type="DATETIME"/>
+            <column name="phone_failures" type="INT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="session_hash" type="VARCHAR(64)"/>
+            <column name="session_expires_at" type="DATETIME"/>
+            <column name="consents" type="TEXT" remarks="JSON: version of the notice, time and address"/>
+            <column name="kyc_data" type="TEXT" remarks="JSON by section: persona, domicilio, perfil"/>
+            <column name="submission" type="TEXT" remarks="JSON: declaration, place, time and address"/>
+            <column name="submitted_at" type="DATETIME"/>
+            <column name="correction" type="VARCHAR(500)" remarks="What staff asked to correct; the person reads it"/>
+            <column name="decided_by" type="BIGINT"/>
+            <column name="decided_at" type="DATETIME"/>
+            <column name="decision_note" type="VARCHAR(500)" remarks="Only for staff"/>
+        </createTable>
+        <addUniqueConstraint tableName="m_selfservice_shareholder" columnNames="folio" constraintName="uq_ss_shareholder_folio"/>
+        <addUniqueConstraint tableName="m_selfservice_shareholder" columnNames="token_hash" constraintName="uq_ss_shareholder_token"/>
+        <addUniqueConstraint tableName="m_selfservice_shareholder" columnNames="session_hash" constraintName="uq_ss_shareholder_session"/>
+        <addForeignKeyConstraint baseTableName="m_selfservice_shareholder" baseColumnNames="client_id" constraintName="fk_ss_shareholder_client" referencedTableName="m_client" referencedColumnNames="id"/>
+        <createIndex tableName="m_selfservice_shareholder" indexName="idx_ss_shareholder_status">
+            <column name="status"/>
+        </createIndex>
+        <createIndex tableName="m_selfservice_shareholder" indexName="idx_ss_shareholder_invite">
+            <column name="invite_status"/>
+            <column name="invite_next_at"/>
+        </createIndex>
+    </changeSet>
+
+    <changeSet id="ss-0113-3" author="fineract">
+        <preConditions onFail="MARK_RAN">
+            <not>
+                <tableExists tableName="m_selfservice_shareholder_document"/>
+            </not>
+        </preConditions>
+        <comment>Files of a shareholder. The content is kept only until they are sent: then they are documents of the client.</comment>
+        <createTable tableName="m_selfservice_shareholder_document">
+            <column name="id" type="BIGINT" autoIncrement="true">
+                <constraints primaryKey="true" nullable="false"/>
+            </column>
+            <column name="shareholder_id" type="BIGINT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="kind" type="VARCHAR(30)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="media_type" type="VARCHAR(50)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="file_size" type="BIGINT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="content" type="LONGBLOB"/>
+            <column name="document_id" type="BIGINT" remarks="m_document, once sent"/>
+        </createTable>
+        <addUniqueConstraint tableName="m_selfservice_shareholder_document" columnNames="shareholder_id, kind" constraintName="uq_ss_shareholder_document"/>
+        <addForeignKeyConstraint baseTableName="m_selfservice_shareholder_document" baseColumnNames="shareholder_id" constraintName="fk_ss_shareholder_document" referencedTableName="m_selfservice_shareholder" referencedColumnNames="id"/>
+    </changeSet>
+
+    <changeSet id="ss-0113-9" author="fineract">
+        <preConditions onFail="MARK_RAN">
+            <not>
+                <tableExists tableName="m_selfservice_shareholder_action"/>
+            </not>
+        </preConditions>
+        <comment>What staff did with each shareholder: who, when, and the address or the note.</comment>
+        <createTable tableName="m_selfservice_shareholder_action">
+            <column name="id" type="BIGINT" autoIncrement="true">
+                <constraints primaryKey="true" nullable="false"/>
+            </column>
+            <column name="shareholder_id" type="BIGINT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="command" type="VARCHAR(20)" remarks="RESEND, RETURN, APPROVE or REJECT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="staff_id" type="BIGINT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="created_at" type="DATETIME">
+                <constraints nullable="false"/>
+            </column>
+            <column name="previous_email" type="VARCHAR(150)" remarks="Only when RESEND corrected it"/>
+            <column name="note" type="VARCHAR(500)"/>
+        </createTable>
+        <addForeignKeyConstraint baseTableName="m_selfservice_shareholder_action" baseColumnNames="shareholder_id" constraintName="fk_ss_shareholder_action" referencedTableName="m_selfservice_shareholder" referencedColumnNames="id"/>
+    </changeSet>
+
+    <!--
+        Per-tenant configuration (ShareholderSettings). Seeded OFF: the shareholders are stored, and
+        their invitations wait until it is switched on.
+
+          enabled          true|false                                            (false)
+          portalUrl        https address of the online banking, e.g. https://portal.example.org/
+          institutionName  name the person reads in the e-mail; required
+          replyTo          mailbox for the answers to the e-mail; empty = the sender
+          linkDays         days a link works, 1..30                              (7)
+          noticeVersion    version of the privacy notice the online banking shows (accionista-2026-12)
+    -->
+    <changeSet id="ss-0113-4" author="fineract">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM c_external_service WHERE name = 'SELF_SERVICE_SHAREHOLDERS'
+            </sqlCheck>
+        </preConditions>
+        <insert tableName="c_external_service">
+            <column name="name" value="SELF_SERVICE_SHAREHOLDERS"/>
+        </insert>
+    </changeSet>
+
+    <changeSet id="ss-0113-5" author="fineract">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM c_external_service_properties esp
+                WHERE esp.external_service_id = (SELECT id FROM c_external_service WHERE name = 'SELF_SERVICE_SHAREHOLDERS')
+            </sqlCheck>
+        </preConditions>
+        <insert tableName="c_external_service_properties">
+            <column name="external_service_id" valueComputed="(SELECT id FROM c_external_service WHERE name='SELF_SERVICE_SHAREHOLDERS')"/>
+            <column name="name" value="enabled"/>
+            <column name="value" value="false"/>
+        </insert>
+        <insert tableName="c_external_service_properties">
+            <column name="external_service_id" valueComputed="(SELECT id FROM c_external_service WHERE name='SELF_SERVICE_SHAREHOLDERS')"/>
+            <column name="name" value="portalUrl"/>
+            <column name="value" value=""/>
+        </insert>
+        <insert tableName="c_external_service_properties">
+            <column name="external_service_id" valueComputed="(SELECT id FROM c_external_service WHERE name='SELF_SERVICE_SHAREHOLDERS')"/>
+            <column name="name" value="institutionName"/>
+            <column name="value" value=""/>
+        </insert>
+        <insert tableName="c_external_service_properties">
+            <column name="external_service_id" valueComputed="(SELECT id FROM c_external_service WHERE name='SELF_SERVICE_SHAREHOLDERS')"/>
+            <column name="name" value="replyTo"/>
+            <column name="value" value=""/>
+        </insert>
+        <insert tableName="c_external_service_properties">
+            <column name="external_service_id" valueComputed="(SELECT id FROM c_external_service WHERE name='SELF_SERVICE_SHAREHOLDERS')"/>
+            <column name="name" value="linkDays"/>
+            <column name="value" value="7"/>
+        </insert>
+        <insert tableName="c_external_service_properties">
+            <column name="external_service_id" valueComputed="(SELECT id FROM c_external_service WHERE name='SELF_SERVICE_SHAREHOLDERS')"/>
+            <column name="name" value="noticeVersion"/>
+            <column name="value" value="accionista-2026-12"/>
+        </insert>
+    </changeSet>
+
+    <!-- Staff permissions; assign them to the roles that need them. -->
+    <changeSet id="ss-0113-6" author="fineract">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM m_permission WHERE code = 'READ_SELFSERVICE_SHAREHOLDER'
+            </sqlCheck>
+        </preConditions>
+        <insert tableName="m_permission">
+            <column name="grouping" value="selfservice"/>
+            <column name="code" value="READ_SELFSERVICE_SHAREHOLDER"/>
+            <column name="entity_name" value="SELFSERVICE_SHAREHOLDER"/>
+            <column name="action_name" value="READ"/>
+            <column name="can_maker_checker" valueBoolean="false"/>
+        </insert>
+    </changeSet>
+    <changeSet id="ss-0113-7" author="fineract">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM m_permission WHERE code = 'UPDATE_SELFSERVICE_SHAREHOLDER'
+            </sqlCheck>
+        </preConditions>
+        <insert tableName="m_permission">
+            <column name="grouping" value="selfservice"/>
+            <column name="code" value="UPDATE_SELFSERVICE_SHAREHOLDER"/>
+            <column name="entity_name" value="SELFSERVICE_SHAREHOLDER"/>
+            <column name="action_name" value="UPDATE"/>
+            <column name="can_maker_checker" valueBoolean="false"/>
+        </insert>
+    </changeSet>
+    <changeSet id="ss-0113-8" author="fineract">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM m_permission WHERE code = 'REVIEW_SELFSERVICE_SHAREHOLDER'
+            </sqlCheck>
+        </preConditions>
+        <insert tableName="m_permission">
+            <column name="grouping" value="selfservice"/>
+            <column name="code" value="REVIEW_SELFSERVICE_SHAREHOLDER"/>
+            <column name="entity_name" value="SELFSERVICE_SHAREHOLDER"/>
+            <column name="action_name" value="REVIEW"/>
+            <column name="can_maker_checker" valueBoolean="false"/>
+        </insert>
+    </changeSet>
+</databaseChangeLog>

@@ -54,6 +54,11 @@ public final class SelfServiceApiConstants {
   public static final String addressParamName = "address";
   public static final String datatablesParamName = "datatables";
   public static final String familyMembersParamName = "familyMembers";
+
+  /** Owners of a company with 25 % or more; see {@code OwnershipParser}. */
+  public static final String shareholdersParamName = "shareholders";
+
+  public static final String noMajorShareholdersParamName = "noMajorShareholders";
   public static final String externalIdParamName = "externalId";
   public static final String externalIDParamName = "externalID";
   public static final String legalFormIdParamName = "legalFormId";
@@ -167,6 +172,8 @@ public final class SelfServiceApiConstants {
                   addressParamName,
                   datatablesParamName,
                   familyMembersParamName,
+                  shareholdersParamName,
+                  noMajorShareholdersParamName,
                   externalIdParamName,
                   externalIDParamName,
                   legalFormIdParamName,

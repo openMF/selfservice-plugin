@@ -41,6 +41,18 @@ public class SelfServiceEnrollmentRequest {
   @Schema(example = "APOLO CAPITAL LIMITADA")
   public String fullname;
 
+  @Schema(
+      description =
+          "Only for a company: up to four people with 25 % or more, each one {fullName, percentage,"
+              + " phone (10 digits), email}. They get an e-mail to verify their identity once the"
+              + " representative confirms the enrolment.")
+  public List<Map<String, Object>> shareholders;
+
+  @Schema(
+      example = "false",
+      description = "Only for a company, instead of shareholders: nobody has 25 % or more.")
+  public Boolean noMajorShareholders;
+
   @Schema(example = "5522649498", requiredMode = Schema.RequiredMode.REQUIRED)
   public String mobileNumber;
 

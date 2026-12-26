@@ -58,6 +58,7 @@ export default defineConfig({
                 { label: 'Contact requests', slug: 'user-guide/configuration/support-requests' },
                 { label: 'Chat', slug: 'user-guide/configuration/chat' },
                 { label: 'Transaction profile', slug: 'user-guide/configuration/transaction-profile' },
+                { label: 'Company shareholders', slug: 'user-guide/configuration/company-shareholders' },
                 { label: 'Transaction PIN', slug: 'user-guide/configuration/transaction-pin' },
                 { label: 'Transaction PIN Threat Model', slug: 'user-guide/configuration/transaction-pin-threat-model' },
               ],

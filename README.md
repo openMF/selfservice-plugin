@@ -236,6 +236,7 @@ All endpoints live under `/v1/self/`. Here's a summary of the available resource
 | Base Path | Resource | Methods |
 |---|---|---|
 | `/v1/self/registration` | Self-Registration & Enrollment | `POST` |
+| `/v1/self/registration/shareholder` | Verification of the shareholders of a company, from the link of their e-mail (public) | `GET`, `POST`, `PUT`, `DELETE` |
 | `/v1/self/registration/company-types` | Company types for entity self-enrollment (public) | `GET` |
 | `/v1/self/authentication` | Login (HTTP Basic) | `POST` |
 | `/v1/self/password` | Forgot Password / Reset | `POST` |
@@ -484,6 +485,10 @@ It is **off** until the tenant reviews the mailboxes and sets `enabled` to `true
 ## Transaction profile
 
 `PUT /v1/self/transaction-profile` updates the operations a client expects to do with the account. It needs the transaction PIN or a verification code, keeps every change with its previous values, date, time and channel, and sends it to the transaction monitoring. Rules of each tenant decide which changes wait for a member of staff. Off by default; see [Transaction profile](docs/src/content/docs/user-guide/configuration/transaction-profile.mdx).
+
+## Company shareholders
+
+A company declares the people with 25 % or more when it enrols. Once its representative activates the access, each one gets an e-mail with a personal link to complete the identification and anti-money-laundering data in the online banking, and staff review it. Off until `SELF_SERVICE_SHAREHOLDERS` is configured (Liquibase `113`): [Company shareholders](docs/src/content/docs/user-guide/configuration/company-shareholders.mdx).
 
 ## Chat
 
