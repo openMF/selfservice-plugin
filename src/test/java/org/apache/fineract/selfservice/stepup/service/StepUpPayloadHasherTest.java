@@ -314,4 +314,15 @@ class StepUpPayloadHasherTest {
           value);
     }
   }
+  @Test
+  void extremeNumericExponentsDoNotExpandDuringCanonicalization() {
+    final String canonical =
+        StepUpPayloadHasher.canonicalize(
+            StepUpAction.TPT_TRANSFER, tpt("1e10000", "2", "1e10000"));
+    assertTrue(canonical.length() < 300);
+    assertTrue(canonical.contains("1e10000"));
+    assertNotEquals(
+        StepUpPayloadHasher.hash(StepUpAction.TPT_TRANSFER, tpt("1", "2", "1")),
+        StepUpPayloadHasher.hash(StepUpAction.TPT_TRANSFER, tpt("1e10000", "2", "1e10000")));
+  }
 }

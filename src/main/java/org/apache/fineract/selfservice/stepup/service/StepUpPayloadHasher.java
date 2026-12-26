@@ -34,6 +34,9 @@ public final class StepUpPayloadHasher {
 
   private static final String VERSION = "v1";
 
+  // Bound decimal expansion before converting exponent notation to plain strings or integers.
+  private static final int MAX_NUMERIC_DIGITS = 256;
+
   private StepUpPayloadHasher() {}
 
   /** Lower-case hex SHA-256 of the canonical payload (64 chars). */
@@ -120,7 +123,8 @@ public final class StepUpPayloadHasher {
       return "";
     }
     try {
-      return new BigDecimal(trimmed).toBigIntegerExact().toString();
+      final BigDecimal value = boundedDecimal(trimmed);
+      return value == null ? trimmed : value.toBigIntegerExact().toString();
     } catch (NumberFormatException | ArithmeticException e) {
       return trimmed;
     }
@@ -132,10 +136,25 @@ public final class StepUpPayloadHasher {
       return "";
     }
     try {
-      final BigDecimal amount = new BigDecimal(trimmed).stripTrailingZeros();
+      final BigDecimal value = boundedDecimal(trimmed);
+      if (value == null) {
+        return trimmed;
+      }
+      final BigDecimal amount = value.stripTrailingZeros();
       return amount.signum() == 0 ? "0" : amount.toPlainString();
-    } catch (NumberFormatException e) {
+    } catch (NumberFormatException | ArithmeticException e) {
       return trimmed;
     }
+  }
+  /** Return null when expanding a numeric value could exceed the supported bound. */
+  private static BigDecimal boundedDecimal(final String raw) {
+    if (raw.length() > MAX_NUMERIC_DIGITS) {
+      return null;
+    }
+    final BigDecimal value = new BigDecimal(raw);
+    return value.precision() > MAX_NUMERIC_DIGITS
+            || Math.abs((long) value.scale()) > MAX_NUMERIC_DIGITS
+        ? null
+        : value;
   }
 }
