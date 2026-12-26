@@ -105,7 +105,7 @@ public class KycDocumentValidator {
   }
 
   /** Media type recognised from the first bytes, or null. */
-  static String detect(final byte[] b) {
+  public static String detect(final byte[] b) {
     if (startsWith(b, 0xFF, 0xD8, 0xFF)) {
       return "image/jpeg";
     }
@@ -178,7 +178,7 @@ public class KycDocumentValidator {
     return out.toByteArray();
   }
 
-  static String sha256(final byte[] content) {
+  public static String sha256(final byte[] content) {
     try {
       return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content));
     } catch (NoSuchAlgorithmException e) {

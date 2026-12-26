@@ -1,0 +1,81 @@
+---
+title: Company shareholders
+description: Shareholders with 25 % or more declared when a company enrols, and the verification of each one in the online banking
+---
+
+# Company shareholders
+
+When a company enrols, its representative declares who has **25 % or more** of it. Each of those people gets an e-mail with a personal link to complete the identification (KYC) and anti-money-laundering data in the online banking, and staff review it.
+
+## Declaration
+
+`POST /v1/self/registration/client-user`, only with `legalFormId` 2, accepts one of these:
+
+```
+"shareholders": [{"fullName":"…","percentage":50.5,"phone":"5500000001","email":"…"}]     (1 to 4)
+"noMajorShareholders": true
+```
+
+- `percentage` goes from 25 to 100 with up to two decimals, and together they cannot exceed 100. Each person needs a different e-mail.
+- Anything wrong is a `400` before the client is created (`validation.msg.selfservice.shareholder.…`). With both, with an empty list, or for a person, also `400`.
+- Client applications that send neither keep working. Those companies appear with `declared: false`.
+
+## Invitations
+
+- **Nobody is written to until the representative activates the company** with the code sent by e-mail. Otherwise the public enrolment could be used to send messages to other people.
+- The link works `linkDays` days. The token travels in the fragment of the address, so it stays out of the logs of the servers. The database only keeps its hash.
+- What fails is retried with growing waits, 8 times. After that `inviteStatus` is `FAILED` and staff can send it again.
+- While the service is off, the declarations are stored and the invitations wait.
+- Retries need a node with the batch manager enabled, as the other scheduled jobs.
+
+## Endpoints for the person
+
+Public: the person has no user. The link and the last 4 digits of the phone open a session of 15 idle minutes. Send it in `X-Shareholder-Session`. Five wrong tries block the link.
+
+| Endpoint, under `/v1/self/registration/shareholder` | Use |
+|---|---|
+| `GET /config` | Name of the institution and version of the privacy notice |
+| `POST /open` | `{token, phoneDigits, privacy, financial, noticeVersion}` → `{token, application}` |
+| `GET /current` | What the person has so far |
+| `PUT /current/sections/{persona, domicilio or perfil}` | Save a section; `422` with `fields` when something is wrong |
+| `PUT`, `DELETE /current/documents/{kind}` | `ine_frente`, `ine_reverso`, `pasaporte`, `comprobante_domicilio`; the file as `application/octet-stream`, up to 10 MB |
+| `POST /current/submit` | `{truthful, locationConsent, geolocation: {lat, lon, accuracy}}` |
+
+Errors are `{code, message, fields}`. Once sent, the files become documents of the company client, named `ACCIONISTA_<folio>_…`, and the temporary copies are deleted, also the ones that were not needed in the end. The data and files of a person who never finishes are deleted 30 days after the link expires.
+
+Publish these paths only through the online banking, with a body limit of 11 MB.
+
+## Endpoints for staff
+
+| Endpoint | Permission |
+|---|---|
+| `GET /v1/selfservice/shareholders?status=SUBMITTED` — by status, 50 per page (`offset`) | `READ_SELFSERVICE_SHAREHOLDER` |
+| `GET /v1/selfservice/shareholders/clients/{clientId}` — owners of a company | `READ_SELFSERVICE_SHAREHOLDER` |
+| `GET /v1/selfservice/shareholders/{folio}` — data, consents, place and documents | `READ_SELFSERVICE_SHAREHOLDER` |
+| `POST /v1/selfservice/shareholders/{folio}?command=resend`, optional `{"email":"…"}` to correct the address | `UPDATE_SELFSERVICE_SHAREHOLDER` |
+| `POST …?command=return` with `{"note":"…"}`, which the person reads, to ask for a correction | `REVIEW_SELFSERVICE_SHAREHOLDER` |
+| `POST …?command=approve` or `reject`, optional `{"note":"…"}` only for staff | `REVIEW_SELFSERVICE_SHAREHOLDER` |
+
+- Liquibase creates the permissions and assigns them to no role.
+- Staff only see and decide on companies of their own office and of the offices below it. Any other one is a `404`.
+- The detail has a `history` with every command: who, when, the note, and the previous address when `resend` corrected it.
+- `nameMatches: false` means that the declared name is not the captured one. It does not block: staff decide.
+- **The identity is reviewed by a person.** There is no selfie, liveness check or validation with INE or RENAPO here, and no search in sanctions or PEP lists.
+- The decision does not change the client, its accounts or its limits.
+
+## Configuration
+
+External service `SELF_SERVICE_SHAREHOLDERS` (Liquibase `113`), one per tenant, **off** at first:
+
+| Property | Use |
+|---|---|
+| `enabled` | `true` to send the invitations and open the links |
+| `portalUrl` | `https` address of the online banking of this institution; required |
+| `institutionName` | Name the person reads in the e-mail; required |
+| `replyTo` | Mailbox that gets the answers to the e-mail. Empty: the sender |
+| `linkDays` | Days a link works, 1 to 30 (7) |
+| `noticeVersion` | Version of the privacy notice; it has to be the one the online banking shows (`accionista-2026-12`) |
+
+While it is off, companies still declare their shareholders and the invitations wait. The links already sent answer `503`; they work again once it is on, if their days are not over.
+
+On MariaDB or MySQL, `max_allowed_packet` has to be 16 MB or more (the default) for files of 10 MB.
