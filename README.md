@@ -539,12 +539,19 @@ UPDATE c_external_service_properties SET value = 'true' WHERE name = 'enabled'
 - **Approver OTP:** the tenant must have step-up enabled with `APPROVE_SECOND_SIGNATURE` in `protectedActions`. Otherwise a transfer that needs approval is refused (`validation.msg.transferapproval.approvalId.otp.not.configured`) instead of being held where nobody could approve it.
 - **Another signatory:** the client needs at least one active signatory other than the initiator. Otherwise the transfer is refused (`validation.msg.transferapproval.approvalId.no.other.signatory`), because nobody could decide it.
 
-```sql
-INSERT INTO m_selfservice_client_approval_threshold (client_id, currency_code, threshold_amount)
-VALUES (<entityClientId>, 'CRC', 1000000);
-INSERT INTO m_selfservice_entity_signatory (client_id, appuser_id, is_active, created_at)
-VALUES (<entityClientId>, <selfServiceUserId>, true, CURRENT_TIMESTAMP);
-```
+Staff set up thresholds and signatories with the back-office API (MX-504), under `/v1/dualapproval/clients/{clientId}`. Only ENTITY clients are accepted.
+
+| Request | Body | Permission |
+|---|---|---|
+| `GET /signatories` | | `READ_SSSIGNATORY` |
+| `POST /signatories` | `{ "appUserId": 12 }`, an enabled self-service user | `CREATE_SSSIGNATORY` |
+| `PUT /signatories/{id}` | `{ "active": false }` revokes, `true` restores | `UPDATE_SSSIGNATORY` |
+| `GET /thresholds` | | `READ_SSAPPROVALTHRESHOLD` |
+| `POST /thresholds` | `{ "currencyCode": "CRC", "amount": 1000000 }`, a currency of the organisation | `CREATE_SSAPPROVALTHRESHOLD` |
+| `PUT /thresholds/{id}` | `{ "amount": 2000000 }` | `UPDATE_SSAPPROVALTHRESHOLD` |
+| `DELETE /thresholds/{id}` | | `DELETE_SSAPPROVALTHRESHOLD` |
+
+The permissions (Liquibase 110), and their `_CHECKER` counterparts, are not granted to any role: give them to the staff roles that may assign signing authority. Staff only reach clients of their own office and the offices below it, and can only add or restore self-service users from those offices. Writes go through the command pipeline, so a tenant can require maker-checker for any of them (global `maker-checker` configuration plus the permission's maker-checker flag). Signatories are never deleted, only revoked. Revoking one answers `pendingApprovalsWithoutApprover`: held transfers that no active signatory other than their initiator can decide any more. They stay `PENDING` until a signatory is added or restored.
 
 | Step | Who | Request |
 |---|---|---|

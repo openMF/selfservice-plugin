@@ -1,0 +1,26 @@
+info:
+  name: 06. STAFF - ADD SIGNATORY
+  type: http
+  seq: 6
+
+http:
+  method: POST
+  url: http://localhost:8080/fineract-provider/api/v1/dualapproval/clients/{{entityClientId}}/signatories
+  headers:
+    - name: Fineract-Platform-TenantId
+      value: default
+    - name: Authorization
+      value: Basic {{adminBasicAuth}}
+  body:
+    type: json
+    data: |-
+      {
+          "appUserId": {{selfServiceUserId}}
+      }
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5

@@ -1,0 +1,26 @@
+info:
+  name: 07. STAFF - REVOKE SIGNATORY
+  type: http
+  seq: 7
+
+http:
+  method: PUT
+  url: http://localhost:8080/fineract-provider/api/v1/dualapproval/clients/{{entityClientId}}/signatories/{{signatoryId}}
+  headers:
+    - name: Fineract-Platform-TenantId
+      value: default
+    - name: Authorization
+      value: Basic {{adminBasicAuth}}
+  body:
+    type: json
+    data: |-
+      {
+          "active": false
+      }
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
