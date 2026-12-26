@@ -83,6 +83,21 @@ class TransactionPinSettingsTest {
   }
 
   @Test
+  void oversizedIntegersAreClampedWithoutTreatingMalformedValuesAsNumbers() {
+    final TransactionPinSettings s =
+        TransactionPinSettings.fromProperties(
+            Map.of(
+                "maxAttempts", "999999999999999999999999999999",
+                "lockoutSeconds", "-999999999999999999999999999999",
+                "historySize", "999999999999999999999999x",
+                "grantTtlSeconds", "+999999999999999999999999"));
+    assertEquals(10, s.maxAttempts());
+    assertEquals(60, s.lockoutSeconds());
+    assertEquals(3, s.historySize());
+    assertEquals(300, s.grantTtlSeconds());
+  }
+
+  @Test
   void amountThresholdIsInclusiveAndOptional() {
     final TransactionPinSettings s =
         TransactionPinSettings.fromProperties(Map.of("additionalFactorThreshold", "5000.00"));
