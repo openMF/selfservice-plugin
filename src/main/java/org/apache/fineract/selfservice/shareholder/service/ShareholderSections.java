@@ -12,6 +12,7 @@ import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import org.apache.fineract.selfservice.shareholder.exception.ShareholderException;
@@ -100,7 +101,7 @@ public final class ShareholderSections {
     if (!mexican && !nationality.isEmpty()) {
       in.pattern("pais", NAME, "Escribe el país.", true);
     }
-    final String curp = in.text("curp").toUpperCase();
+    final String curp = in.text("curp").toUpperCase(Locale.ROOT);
     if (!curp.isEmpty() || mexican) {
       if (!isCurp(curp)) {
         in.wrong("curp", "Revisa la CURP: tiene 18 caracteres y un dígito verificador.");
@@ -154,7 +155,11 @@ public final class ShareholderSections {
 
   private static String yymmdd(final LocalDate date) {
     return String.format(
-        "%02d%02d%02d", date.getYear() % 100, date.getMonthValue(), date.getDayOfMonth());
+        Locale.ROOT,
+        "%02d%02d%02d",
+        date.getYear() % 100,
+        date.getMonthValue(),
+        date.getDayOfMonth());
   }
 
   /** Reads the fields one by one and gathers what is wrong. */

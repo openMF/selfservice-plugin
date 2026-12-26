@@ -98,6 +98,12 @@ public final class ShareholderException extends RuntimeException {
     return new ShareholderException(404, "not_found", "No encontrado.", Map.of());
   }
 
+  /** For staff: the person sent it again after the staff member read it. */
+  public static ShareholderException changed() {
+    return new ShareholderException(
+        409, "changed", "La información cambió. Revísala otra vez antes de decidir.", Map.of());
+  }
+
   /** For staff: the command does not apply to the state it is in. */
   public static ShareholderException badState(final String status) {
     return new ShareholderException(

@@ -41,7 +41,7 @@ Public: the person has no user. The link and the last 4 digits of the phone open
 | `PUT`, `DELETE /current/documents/{kind}` | `ine_frente`, `ine_reverso`, `pasaporte`, `comprobante_domicilio`; the file as `application/octet-stream`, up to 10 MB |
 | `POST /current/submit` | `{truthful, locationConsent, geolocation: {lat, lon, accuracy}}` |
 
-Errors are `{code, message, fields}`. Once sent, the files become documents of the company client, named `ACCIONISTA_<folio>_…`, and the temporary copies are deleted, also the ones that were not needed in the end. The data and files of a person who never finishes are deleted 30 days after the link expires.
+Errors are `{code, message, fields}`. Once sent, the files become documents of the company client, named `ACCIONISTA_<folio>_…`, and the temporary copies are deleted, also the ones that were not needed in the end. The data, consents and files of a person who never finishes are deleted 30 days after the link expires, and so are the files left without sending after a correction was asked.
 
 Publish these paths only through the online banking, with a body limit of 11 MB.
 
@@ -58,6 +58,8 @@ Publish these paths only through the online banking, with a body limit of 11 MB.
 
 - Liquibase creates the permissions and assigns them to no role.
 - Staff only see and decide on companies of their own office and of the offices below it. Any other one is a `404`.
+- With `submittedAt` of the detail in the body, `return`, `approve` and `reject` answer `409` (`changed`) when the person sent it again since it was read.
+- A command answers the detail only to who has `READ_SELFSERVICE_SHAREHOLDER`; to the others, the folio and the states.
 - The detail has a `history` with every command: who, when, the note, and the previous address when `resend` corrected it.
 - `nameMatches: false` means that the declared name is not the captured one. It does not block: staff decide.
 - **The identity is reviewed by a person.** There is no selfie, liveness check or validation with INE or RENAPO here, and no search in sanctions or PEP lists.

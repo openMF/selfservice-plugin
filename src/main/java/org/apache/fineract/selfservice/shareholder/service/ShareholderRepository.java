@@ -61,6 +61,7 @@ public class ShareholderRepository {
   public record StaffAction(
       String command, Long staffId, LocalDateTime at, String previousEmail, String note) {}
 
+  /** What the company declared; once per company, in the transaction of its enrolment. */
   public void insertOwnership(
       final Long clientId, final boolean none, final LocalDateTime tenantNow) {
     jdbcTemplate.update(
@@ -83,6 +84,7 @@ public class ShareholderRepository {
         .findFirst();
   }
 
+  /** A declared shareholder, not invited yet; in the transaction of the enrolment. */
   public void insert(
       final Long clientId,
       final String folio,
@@ -104,16 +106,20 @@ public class ShareholderRepository {
   }
 
   /**
+   * Finds one for staff.
+   *
    * @param hierarchy the one of the office of the staff member
    */
   public Optional<Shareholder> findByFolio(final String folio, final String hierarchy) {
     return list("s.folio = ? AND " + IN_OFFICE, 1, 0, folio, hierarchy + "%").stream().findFirst();
   }
 
+  /** The one whose current link has this hash, also when it is over. */
   public Optional<Shareholder> findByTokenHash(final String hash) {
     return list("s.token_hash = ?", 1, 0, hash).stream().findFirst();
   }
 
+  /** The one with this session, while it is open. */
   public Optional<Shareholder> findBySession(final String hash, final LocalDateTime utc) {
     return list(
             "s.session_hash = ? AND s.session_expires_at > ?", 1, 0, hash, Timestamp.valueOf(utc))
@@ -121,6 +127,7 @@ public class ShareholderRepository {
         .findFirst();
   }
 
+  /** The declared shareholders of a company. */
   public List<Shareholder> findByClient(final Long clientId) {
     return list("s.client_id = ?", 100, 0, clientId);
   }
@@ -136,12 +143,16 @@ public class ShareholderRepository {
         .isEmpty();
   }
 
+  /** A page for staff, oldest first. */
   public List<Shareholder> findByStatus(
       final Status status, final String hierarchy, final int limit, final int offset) {
     return list("s.status = ? AND " + IN_OFFICE, limit, offset, status.name(), hierarchy + "%");
   }
 
-  /** Changes of one person go one after another. Call it first in the transaction. */
+  /**
+   * Changes of one person go one after another. Call it before any other read of the transaction:
+   * MariaDB and MySQL would go on showing what there was at the first read.
+   */
   public void lock(final Long id) {
     jdbcTemplate.queryForList(
         "SELECT id FROM " + TABLE + " WHERE id = ? FOR UPDATE", Long.class, id);
@@ -161,6 +172,7 @@ public class ShareholderRepository {
         true);
   }
 
+  /** Invitations to send now. */
   public List<Long> dueInvitations(final LocalDateTime utc, final int limit) {
     return jdbcTemplate.queryForList(
         "SELECT id FROM "
@@ -207,10 +219,12 @@ public class ShareholderRepository {
             .findFirst();
   }
 
+  /** By its internal id, for any office. */
   public Optional<Shareholder> findById(final Long id) {
     return list("s.id = ?", 1, 0, id).stream().findFirst();
   }
 
+  /** The e-mail went out; it does nothing when the link was replaced meanwhile. */
   public void markInvited(final Long id, final String tokenHash, final LocalDateTime tenantNow) {
     jdbcTemplate.update(
         "UPDATE "
@@ -222,6 +236,7 @@ public class ShareholderRepository {
         tokenHash);
   }
 
+  /** The e-mail did not go out; it does nothing when the link was replaced meanwhile. */
   public void markInviteError(
       final Long id,
       final String tokenHash,
@@ -255,26 +270,31 @@ public class ShareholderRepository {
 
   // What the person does -------------------------------------------------------------------------
 
+  /** Call it with the row locked. */
   public void addPhoneFailure(final Long id) {
     jdbcTemplate.update(
         "UPDATE " + TABLE + " SET phone_failures = phone_failures + 1 WHERE id = ?", id);
   }
 
-  /** One session per person: opening the link again closes the earlier one. */
+  /**
+   * One session per person: opening the link again closes the earlier one. Once it was sent, the
+   * consents stay as they were then.
+   */
   public void openSession(
       final Long id, final String hash, final LocalDateTime expiresAt, final String consents) {
     jdbcTemplate.update(
         "UPDATE "
             + TABLE
-            + " SET session_hash = ?, session_expires_at = ?, phone_failures = 0, consents = ?,"
-            + " status = CASE WHEN status = 'DECLARED' THEN 'IN_PROGRESS' ELSE status END"
-            + " WHERE id = ?",
+            + " SET session_hash = ?, session_expires_at = ?, phone_failures = 0, consents = CASE"
+            + " WHEN status IN ('DECLARED', 'IN_PROGRESS') THEN ? ELSE consents END, status = CASE"
+            + " WHEN status = 'DECLARED' THEN 'IN_PROGRESS' ELSE status END WHERE id = ?",
         hash,
         Timestamp.valueOf(expiresAt),
         consents,
         id);
   }
 
+  /** Keeps the open session for longer. */
   public void extendSession(final Long id, final LocalDateTime expiresAt) {
     jdbcTemplate.update(
         "UPDATE " + TABLE + " SET session_expires_at = ? WHERE id = ?",
@@ -282,10 +302,12 @@ public class ShareholderRepository {
         id);
   }
 
+  /** Replaces everything captured, JSON by section. Call it with the row locked. */
   public void saveData(final Long id, final String data) {
     jdbcTemplate.update("UPDATE " + TABLE + " SET kyc_data = ? WHERE id = ?", data, id);
   }
 
+  /** Leaves it for staff. Call it with the row locked, once its files are with the client. */
   public void markSubmitted(final Long id, final String submission, final LocalDateTime tenantNow) {
     jdbcTemplate.update(
         "UPDATE "
@@ -297,6 +319,7 @@ public class ShareholderRepository {
         id);
   }
 
+  /** The files of a person, without their content. */
   public List<StoredDocument> documents(final Long shareholderId) {
     return jdbcTemplate.query(
         "SELECT id, kind, media_type, file_size, document_id FROM "
@@ -312,6 +335,7 @@ public class ShareholderRepository {
         shareholderId);
   }
 
+  /** Replaces the file of that kind. Two writes: call it in a transaction with the row locked. */
   public void putDocument(
       final Long shareholderId,
       final ShareholderDocumentKind kind,
@@ -337,6 +361,7 @@ public class ShareholderRepository {
         kind.name());
   }
 
+  /** Of a file that was not sent yet. */
   public byte[] content(final Long documentRowId) {
     return jdbcTemplate
         .query(
@@ -361,25 +386,33 @@ public class ShareholderRepository {
         shareholderId);
   }
 
-  /** Data and files of the people who never finished, once their link has been over for a while. */
+  /**
+   * Deletes the data, consents and files of the people who never finished, and the files that were
+   * not sent after a correction was asked.
+   *
+   * @param utc links that ended before this
+   * @return how many people had something captured
+   */
   public int purgeAbandoned(final LocalDateTime utc) {
-    final String abandoned =
-        " (SELECT id FROM "
-            + TABLE
-            + " WHERE status = 'IN_PROGRESS' AND submitted_at IS NULL AND token_expires_at < ?)";
     jdbcTemplate.update(
-        "DELETE FROM " + DOCUMENT + " WHERE document_id IS NULL AND shareholder_id IN" + abandoned,
+        "DELETE FROM "
+            + DOCUMENT
+            + " WHERE document_id IS NULL AND shareholder_id IN (SELECT id FROM "
+            + TABLE
+            + " WHERE status = 'IN_PROGRESS' AND token_expires_at < ?)",
         Timestamp.valueOf(utc));
     return jdbcTemplate.update(
         "UPDATE "
             + TABLE
-            + " SET kyc_data = NULL WHERE kyc_data IS NOT NULL AND status = 'IN_PROGRESS'"
+            + " SET kyc_data = NULL, consents = NULL"
+            + " WHERE (kyc_data IS NOT NULL OR consents IS NOT NULL) AND status = 'IN_PROGRESS'"
             + " AND submitted_at IS NULL AND token_expires_at < ?",
         Timestamp.valueOf(utc));
   }
 
   // Staff ----------------------------------------------------------------------------------------
 
+  /** What staff decided. Call it with the row locked, on a submitted one. */
   public void decide(
       final Long id,
       final Status status,
@@ -409,6 +442,7 @@ public class ShareholderRepository {
         .findFirst();
   }
 
+  /** Adds to the history of staff, in the transaction of what they did. */
   public void insertAction(final Long shareholderId, final StaffAction action) {
     jdbcTemplate.update(
         "INSERT INTO "

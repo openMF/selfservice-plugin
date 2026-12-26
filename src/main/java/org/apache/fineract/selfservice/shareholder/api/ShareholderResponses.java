@@ -17,7 +17,6 @@ import java.text.Normalizer;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
-import java.util.TreeSet;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.fineract.selfservice.shareholder.domain.Shareholder;
 import org.apache.fineract.selfservice.shareholder.domain.ShareholderDocumentKind;
@@ -68,6 +67,15 @@ final class ShareholderResponses {
       files.add(file);
     }
     out.add("documents", files);
+    return out;
+  }
+
+  /** Without personal data. */
+  static JsonObject states(final Shareholder shareholder) {
+    final JsonObject out = new JsonObject();
+    out.addProperty("folio", shareholder.folio());
+    out.addProperty("status", shareholder.status().name());
+    out.addProperty("inviteStatus", shareholder.inviteStatus());
     return out;
   }
 
@@ -147,14 +155,17 @@ final class ShareholderResponses {
     return words(declared).equals(words(name.toString()));
   }
 
-  private static TreeSet<String> words(final String name) {
-    return new TreeSet<>(
-        Arrays.asList(
+  /** Sorted, with the repeated ones: two equal surnames are two words. */
+  private static List<String> words(final String name) {
+    return Arrays.stream(
             Normalizer.normalize(name, Normalizer.Form.NFD)
                 .replaceAll("\\p{M}+", "")
                 .toUpperCase(Locale.ROOT)
                 .trim()
-                .split("[^A-Z]+")));
+                .split("[^\\p{L}]+"))
+        .filter(word -> !word.isEmpty())
+        .sorted()
+        .toList();
   }
 
   /** The body of a request. */
