@@ -46,6 +46,8 @@ class NotificationDeliveryModeUtilTest {
     assertTrue(delivery.determineMode("user@example.org", "12345678", " EMAIL "));
     assertFalse(delivery.determineMode("user@example.org", "12345678", " "));
     assertFalse(delivery.determineMode("user@example.org", "12345678", " SMS "));
+    assertFalse(delivery.determineMode("user@example.org", "12345678", "mobile"));
+    assertFalse(delivery.determineMode("user@example.org", "12345678", " MOBILE "));
   }
 
   @Test

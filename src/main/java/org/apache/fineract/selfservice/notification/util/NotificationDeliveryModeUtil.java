@@ -84,8 +84,9 @@ public class NotificationDeliveryModeUtil {
     return useEmailForPreference(pref);
   }
 
-  /** Only an explicit SMS preference selects SMS when both channels are available. */
+  /** Explicit SMS and mobile preferences select the mobile channel. */
   private static boolean useEmailForPreference(String preference) {
-    return !"sms".equalsIgnoreCase(StringUtils.trimToEmpty(preference));
+    String normalized = StringUtils.trimToEmpty(preference);
+    return !"sms".equalsIgnoreCase(normalized) && !"mobile".equalsIgnoreCase(normalized);
   }
 }
