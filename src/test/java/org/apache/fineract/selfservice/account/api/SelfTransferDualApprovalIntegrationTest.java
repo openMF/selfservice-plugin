@@ -382,11 +382,36 @@ class SelfTransferDualApprovalIntegrationTest extends SelfServiceIntegrationTest
   }
 
   @Test
+  @DisplayName("PIN: a malformed debitedAmount from the gateway is accepted once with fallback")
+  void pinTransfer_malformedDebitedAmount_isAcceptedOnce() {
+    // MX-846: once the gateway accepted the transfer, a malformed numeric field must not fail the
+    // confirm or trigger a rollback/retry. It falls back to the requested amount.
+    resetPinGateway("{\"operationId\":\"PIN-OP-1\",\"debitedAmount\":\"n/a\"}");
+    Company company = newCompany();
+    long approvalId = holdPin(company, "100.00");
+
+    Response approved = approve(company.approver(), approvalId, approvalToken(company, approvalId));
+
+    assertEquals(200, approved.statusCode(), approved.asString());
+    assertEquals("APPROVED", approvalStatus(approvalId));
+    assertEquals(
+        0,
+        new BigDecimal("100.00")
+            .compareTo(new BigDecimal(approved.jsonPath().getString("data.debitedAmount"))));
+    assertEquals(1, pinTransferCalls());
+
+    Response retry = approve(company.approver(), approvalId, approvalToken(company, approvalId));
+    assertEquals(400, retry.statusCode(), retry.asString());
+    assertEquals("validation.msg.transferapproval.approvalId.already.decided", errorCode(retry));
+    assertEquals(1, pinTransferCalls(), "the gateway must not be called a second time");
+  }
+
+  @Test
   @DisplayName("PIN: a failure after the gateway accepted ends as FAILED and is never sent again")
   void pinTransfer_failureAfterTheSend_isFinal() {
-    // The gateway accepts the transfer but answers with an amount that is not a number, so the
-    // plugin fails after the money left. The approval must not go back to PENDING.
-    resetPinGateway("{\"operationId\":\"PIN-OP-1\",\"debitedAmount\":\"n/a\"}");
+    // The gateway responds with a failure after dispatch (stateCode 128), so the approval fails
+    // and must not go back to PENDING.
+    resetPinGateway("{\"operationId\":\"PIN-OP-1\",\"stateCode\":128}");
     Company company = newCompany();
     long approvalId = holdPin(company, "100.00");
 
