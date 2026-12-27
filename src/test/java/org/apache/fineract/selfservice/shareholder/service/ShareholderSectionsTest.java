@@ -14,9 +14,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import java.time.LocalDate;
+import java.util.Locale;
 import java.util.Set;
 import org.apache.fineract.selfservice.shareholder.exception.ShareholderException;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class ShareholderSectionsTest {
 
@@ -49,6 +52,20 @@ class ShareholderSectionsTest {
             ShareholderException.class, () -> ShareholderSections.validate(section, json, TODAY))
         .getFields()
         .keySet();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"ar-EG", "tr-TR"})
+  void theLanguageOfTheServerDoesNotMatter(final String language) {
+    final Locale before = Locale.getDefault();
+    Locale.setDefault(Locale.forLanguageTag(language));
+    try {
+      final JsonObject json = person();
+      json.addProperty("curp", fakeCurp("PIFL900514MGTRCC0").toLowerCase(Locale.ROOT));
+      ShareholderSections.validate("persona", json, TODAY);
+    } finally {
+      Locale.setDefault(before);
+    }
   }
 
   @Test

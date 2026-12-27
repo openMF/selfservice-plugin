@@ -62,12 +62,15 @@ public class ShareholderVerificationService {
       throw ShareholderException.badLink();
     }
     requireConsents(body, settings);
+    final String hash = ShareholderTokens.hash(token);
+    // Before the transaction: on MariaDB a read before the lock would freeze what is seen after it.
+    final Long id =
+        repository.findByTokenHash(hash).orElseThrow(ShareholderException::badLink).id();
     // A wrong try is counted, so the transaction ends before the error is thrown.
     final Supplier<Opened> outcome =
         transactionTemplate.execute(
             status -> {
-              final String hash = ShareholderTokens.hash(token);
-              repository.findByTokenHash(hash).ifPresent(found -> repository.lock(found.id()));
+              repository.lock(id);
               final Shareholder shareholder = repository.findByTokenHash(hash).orElse(null);
               if (shareholder == null || shareholder.tokenExpiresAt().isBefore(now())) {
                 return fail(ShareholderException.badLink());
@@ -111,10 +114,10 @@ public class ShareholderVerificationService {
 
   public Shareholder saveSection(
       final String session, final String section, final JsonObject body) {
-    final Shareholder shareholder = current(session);
+    current(session);
     final JsonObject clean = ShareholderSections.validate(section, body, tenantNow().toLocalDate());
     return change(
-        shareholder,
+        session,
         locked -> {
           final JsonObject data = dataOf(locked);
           data.add(section, clean);
@@ -123,7 +126,7 @@ public class ShareholderVerificationService {
   }
 
   public Shareholder putDocument(final String session, final String kindKey, final byte[] content) {
-    final Shareholder shareholder = current(session);
+    current(session);
     final ShareholderDocumentKind kind = kind(kindKey);
     if (content == null || content.length == 0) {
       throw ShareholderException.document("El archivo está vacío.");
@@ -138,20 +141,19 @@ public class ShareholderVerificationService {
               ? "Usa un archivo PDF, JPG o PNG."
               : "Usa una foto JPG o PNG.");
     }
-    return change(
-        shareholder, locked -> repository.putDocument(locked.id(), kind, mediaType, content));
+    return change(session, locked -> repository.putDocument(locked.id(), kind, mediaType, content));
   }
 
   public Shareholder removeDocument(final String session, final String kindKey) {
     final ShareholderDocumentKind kind = kind(kindKey);
-    return change(current(session), locked -> repository.removeDocument(locked.id(), kind));
+    return change(session, locked -> repository.removeDocument(locked.id(), kind));
   }
 
   /** Files go to the documents of the company client, and staff take it from there. */
   public Shareholder submit(final String session, final JsonObject body, final String ip) {
     final JsonObject submission = submissionOf(body, ip);
     return change(
-        current(session),
+        session,
         locked -> {
           final JsonObject data = dataOf(locked);
           if (!ShareholderSections.ALL.stream().allMatch(data::has)) {
@@ -220,13 +222,18 @@ public class ShareholderVerificationService {
     repository.moveDocument(document.id(), documentId);
   }
 
-  /** One change at a time, and none once it was sent. */
+  /** One change at a time, only with the session that is open now, and none once it was sent. */
   private Shareholder change(
-      final Shareholder shareholder, final java.util.function.Consumer<Shareholder> action) {
+      final String session, final java.util.function.Consumer<Shareholder> action) {
+    final Long id = current(session).id();
     return transactionTemplate.execute(
         status -> {
-          repository.lock(shareholder.id());
-          final Shareholder locked = repository.findById(shareholder.id()).orElseThrow();
+          repository.lock(id);
+          // Staff could have sent another link since the session was read.
+          final Shareholder locked =
+              repository
+                  .findBySession(ShareholderTokens.hash(session), now())
+                  .orElseThrow(ShareholderException::sessionExpired);
           if (!locked.status().isOpen()) {
             throw ShareholderException.closed();
           }

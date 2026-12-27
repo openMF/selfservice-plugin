@@ -148,6 +148,8 @@ class ShareholderApiIntegrationTest extends SelfServiceIntegrationTestBase {
                     + " AND (d.content IS NOT NULL OR d.document_id IS NULL)"))
         .isEqualTo("0");
 
+    final String reviewed = json(staff().get(STAFF + "/" + folio), 200).getString("submittedAt");
+
     // staff ask for a correction and the person sends it again
     json(staff().body("{}").post(STAFF + "/" + folio + "?command=return"), 422);
     json(
@@ -161,9 +163,19 @@ class ShareholderApiIntegrationTest extends SelfServiceIntegrationTestBase {
     json(upload(second, "ine_frente", PNG), 200);
     json(submit(second), 200);
 
+    // who read the first one cannot decide on the second one
+    assertThat(
+            json(
+                    staff()
+                        .body(Map.of("submittedAt", reviewed))
+                        .post(STAFF + "/" + folio + "?command=approve"),
+                    409)
+                .getString("code"))
+        .isEqualTo("changed");
+    final String current = json(staff().get(STAFF + "/" + folio), 200).getString("submittedAt");
     json(
         staff()
-            .body(Map.of("note", "Coincide con la lista interna"))
+            .body(Map.of("note", "Coincide con la lista interna", "submittedAt", current))
             .post(STAFF + "/" + folio + "?command=approve"),
         200);
     json(staff().body("{}").post(STAFF + "/" + folio + "?command=reject"), 409);
@@ -275,7 +287,9 @@ class ShareholderApiIntegrationTest extends SelfServiceIntegrationTestBase {
     final String updater = newStaff(1, "UPDATE_SELFSERVICE_SHAREHOLDER");
     json(as(updater).get(one), 403);
     json(as(updater).body("{}").post(one + "?command=approve"), 403);
-    json(as(updater).body("{}").post(one + "?command=resend"), 200);
+    final Response resent = as(updater).body("{}").post(one + "?command=resend");
+    json(resent, 200);
+    assertThat(resent.asString()).contains(folio).doesNotContain("PRUEBA", "5500001234", "@");
     final String reviewer = newStaff(1, "REVIEW_SELFSERVICE_SHAREHOLDER");
     json(as(reviewer).body("{}").post(one + "?command=approve"), 409); // allowed, not sent yet
 

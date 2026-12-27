@@ -32,6 +32,7 @@ import org.apache.fineract.selfservice.shareholder.exception.ShareholderExceptio
 import org.apache.fineract.selfservice.shareholder.service.ShareholderRepository;
 import org.apache.fineract.selfservice.shareholder.service.ShareholderReviewService;
 import org.apache.fineract.selfservice.shareholder.service.ShareholderReviewService.Command;
+import org.apache.fineract.selfservice.shareholder.service.ShareholderReviewService.Details;
 import org.springframework.stereotype.Component;
 
 /** Back office of the shareholders: consult them, send the link again and review what they sent. */
@@ -123,9 +124,11 @@ public class ShareholderAdminApiResource {
           "command=resend with an optional {email} that replaces the address (needs"
               + " UPDATE_SELFSERVICE_SHAREHOLDER); command=return with a {note} the person reads;"
               + " command=approve or command=reject with an optional {note} only for staff (need"
-              + " REVIEW_SELFSERVICE_SHAREHOLDER).")
+              + " REVIEW_SELFSERVICE_SHAREHOLDER). With {submittedAt} of the detail, the review is"
+              + " refused when the person sent it again since. Without READ_SELFSERVICE_SHAREHOLDER"
+              + " the answer only has the folio and the states.")
   @ApiResponse(responseCode = "200", description = "OK")
-  @ApiResponse(responseCode = "409", description = "Not possible in its state")
+  @ApiResponse(responseCode = "409", description = "Not possible in its state, or it changed")
   public String command(
       @PathParam("folio") final String folio,
       @QueryParam("command") final String command,
@@ -155,9 +158,23 @@ public class ShareholderAdminApiResource {
     if (wanted == Command.RETURN && note == null) {
       throw ShareholderException.invalid(Map.of("note", "Escribe qué debe corregir."));
     }
-    return detail(
+    final Shareholder changed =
         reviewService.run(
-            folio, hierarchy(), wanted, context.authenticatedUser().getId(), email, note));
+            folio,
+            hierarchy(),
+            wanted,
+            context.authenticatedUser().getId(),
+            new Details(
+                email,
+                note,
+                StringUtils.trimToNull(ShareholderResponses.string(json, "submittedAt"))));
+    // To run a command does not give access to the personal data.
+    return context
+            .authenticatedUser()
+            .hasNotPermissionForAnyOf(
+                "ALL_FUNCTIONS", "ALL_FUNCTIONS_READ", "READ_" + RESOURCE_NAME_FOR_PERMISSIONS)
+        ? ShareholderResponses.GSON.toJson(ShareholderResponses.states(changed))
+        : detail(changed);
   }
 
   /** Staff see the companies of their office and of the ones below it. */

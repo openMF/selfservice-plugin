@@ -40,25 +40,35 @@ public class ShareholderReviewService {
   private final TransactionTemplate transactionTemplate;
 
   /**
-   * @param hierarchy of the office of the staff member: the others do not exist for them
+   * What staff send with a command.
+   *
    * @param email corrected address for {@code RESEND}, {@code null} to keep the one it has
+   * @param submittedAt which submission was reviewed, as the detail shows it; {@code null} for the
+   *     current one
+   */
+  public record Details(String email, String note, String submittedAt) {}
+
+  /**
+   * Runs a command and records who did it.
+   *
+   * @param hierarchy of the office of the staff member: the others do not exist for them
+   * @return the shareholder as it is now
    */
   public Shareholder run(
       final String folio,
       final String hierarchy,
       final Command command,
       final Long staffId,
-      final String email,
-      final String note) {
+      final Details details) {
+    // Before the transaction: on MariaDB a read before the lock would freeze what is seen after it.
+    final Long id =
+        repository.findByFolio(folio, hierarchy).orElseThrow(ShareholderException::notFound).id();
+    final String email = command == Command.RESEND ? details.email() : null;
     final Shareholder changed =
         transactionTemplate.execute(
             status -> {
-              final Shareholder found =
-                  repository
-                      .findByFolio(folio, hierarchy)
-                      .orElseThrow(ShareholderException::notFound);
-              repository.lock(found.id());
-              final Shareholder locked = repository.findById(found.id()).orElseThrow();
+              repository.lock(id);
+              final Shareholder locked = repository.findById(id).orElseThrow();
               final boolean allowed =
                   command == Command.RESEND
                       ? locked.status().isOpen()
@@ -67,7 +77,12 @@ public class ShareholderReviewService {
               if (!allowed || "WAITING".equals(locked.inviteStatus())) {
                 throw ShareholderException.badState(locked.status().name());
               }
-              apply(locked, command, staffId, email, note);
+              if (command != Command.RESEND
+                  && details.submittedAt() != null
+                  && !details.submittedAt().equals(String.valueOf(locked.submittedAt()))) {
+                throw ShareholderException.changed();
+              }
+              apply(locked, command, staffId, email, details.note());
               repository.insertAction(
                   locked.id(),
                   new StaffAction(
@@ -75,7 +90,7 @@ public class ShareholderReviewService {
                       staffId,
                       tenantNow(),
                       email == null || email.equals(locked.email()) ? null : locked.email(),
-                      note));
+                      details.note()));
               return repository.findById(locked.id()).orElseThrow();
             });
     if (command == Command.RESEND || command == Command.RETURN) {
