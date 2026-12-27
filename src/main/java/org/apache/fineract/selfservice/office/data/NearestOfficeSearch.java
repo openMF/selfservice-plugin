@@ -135,19 +135,22 @@ public record NearestOfficeSearch(
       }
       return null;
     }
-    final double number;
+    final BigDecimal number;
     try {
-      number = Double.parseDouble(value);
+      number = new BigDecimal(value);
     } catch (NumberFormatException e) {
       validator.failWithCode("must.be.a.number");
       return null;
     }
-    if (!Double.isFinite(number)) {
-      validator.failWithCode("must.be.a.number");
+    final BigDecimal lower = BigDecimal.valueOf(min);
+    final BigDecimal upper = BigDecimal.valueOf(max);
+    // Validate the decimal before converting to double, which can round values just
+    // outside the allowed range back onto the boundary.
+    if (number.compareTo(lower) < 0 || number.compareTo(upper) > 0) {
+      validator.failWithCode("amount.is.not.within.min.max.range", lower, upper);
       return null;
     }
-    validator.inMinAndMaxAmountRange(BigDecimal.valueOf(min), BigDecimal.valueOf(max));
-    return number < min || number > max ? null : number;
+    return number.doubleValue();
   }
 
   private static int parseLimit(DataValidatorBuilder validator, String raw, int maxLimit) {
