@@ -157,6 +157,18 @@ class StepUpSettingsTest {
   }
 
   @Test
+  void totpIssuer_doesNotSplitASurrogatePairAtTheLengthLimit() {
+    final String prefix = "x".repeat(39);
+    assertEquals(
+        prefix,
+        StepUpSettings.fromProperties(Map.of("totpIssuer", prefix + "😀 bank")).totpIssuer());
+    assertEquals(
+        "x".repeat(38) + "😀",
+        StepUpSettings.fromProperties(Map.of("totpIssuer", "x".repeat(38) + "😀 bank"))
+            .totpIssuer());
+  }
+
+  @Test
   void managingTheAuthenticator_isProtectedWheneverItIsOn_evenWithACustomList() {
     final StepUpSettings custom =
         StepUpSettings.fromProperties(
