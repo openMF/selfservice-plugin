@@ -44,6 +44,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.stream.Collectors;
@@ -157,8 +158,8 @@ public class SelfSavingsAccountApiResource {
                     "Month must be between 1 and 12 and year between 1 and 9999",
                     month < 1 || month > 12 ? "month" : "year")));
       }
-      String fromDate = String.format("%d-%02d-01", year, month);
-      String toDate = String.format("%d-%02d-%02d", year, month, getLastDayOfMonth(year, month));
+      String fromDate = String.format(Locale.ROOT, "%04d-%02d-01", year, month);
+      String toDate = String.format(Locale.ROOT, "%04d-%02d-%02d", year, month, getLastDayOfMonth(year, month));
       dateRange = fromDate + "," + toDate;
     }
 

@@ -27,6 +27,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidationException;
 import org.apache.fineract.infrastructure.core.exception.UnrecognizedQueryParamException;
 import org.apache.fineract.portfolio.client.exception.ClientNotFoundException;
@@ -47,6 +48,8 @@ import org.apache.fineract.selfservice.useradministration.domain.AppSelfServiceU
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -197,6 +200,26 @@ class SelfSavingsAccountApiResourceTest {
         resource.retrieveSavings(ACCOUNT_ID, "all", null, null, null, false, uriInfo);
 
     assertEquals(List.of(dividend, overdraft), new ArrayList<>(result.getTransactions()));
+  }
+
+  @Test
+  @ResourceLock(Resources.LOCALE)
+  void retrieveSavings_usesIsoDatesForNonLatinFormatLocale() {
+    Locale original = Locale.getDefault(Locale.Category.FORMAT);
+    try {
+      Locale.setDefault(Locale.Category.FORMAT, Locale.forLanguageTag("ar-EG"));
+      mockSavingsMapped();
+      when(savingsAccountsApiResource.retrieveOne(
+              eq(ACCOUNT_ID), eq(false), eq("all"), eq("2026-02-01,2026-02-28"), eq(uriInfo)))
+          .thenReturn(createDefaultSavingsAccountData());
+
+      resource.retrieveSavings(ACCOUNT_ID, "all", 2, 2026, null, false, uriInfo);
+
+      verify(savingsAccountsApiResource)
+          .retrieveOne(ACCOUNT_ID, false, "all", "2026-02-01,2026-02-28", uriInfo);
+    } finally {
+      Locale.setDefault(Locale.Category.FORMAT, original);
+    }
   }
 
   @ParameterizedTest
