@@ -83,12 +83,39 @@ For more on coding standards, common patterns, and API design conventions, see *
 
 ---
 
+## Video Evidence
+
+This plugin is the backend of the reference app,
+[openMF/mobile-banking](https://github.com/openMF/mobile-banking), so a change must not break anything else.
+**Every pull request that changes the plugin needs a video. Without it, the pull request is not merged.**
+
+The video shows a Fineract server that runs the plugin built from your branch, and on it:
+
+1. **The change.** Show the requests and their answers (terminal, Swagger or an API client), or the app if people can see
+   the change there. For a fix, also show the problem before it.
+2. **That the rest still works.** Use the reference app with that server and go through the main flows: sign in, accounts
+   and movements, a transfer, beneficiaries, and sign out. If you changed the registration, the PIN, the authenticator or
+   the notifications, show those flows too.
+
+How to add it:
+
+- Drag the file into the description of the pull request and write in one line what each video shows. Several short videos
+  are fine.
+- Record on your own test server with made-up data. The video is public: no real names, IDs, faces or phone numbers, and
+  no passwords, tokens or keys of a server that other people use.
+
+The tests are still required: the video does not replace them. Only a change that cannot affect the plugin, such as
+documentation, needs no video. Say so in the description.
+
+---
+
 ## How to Contribute
 
 1. **Fork** the repository and create a feature branch from `develop`.
 2. **Write tests** — new features must include test coverage. See [TESTING.md](TESTING.md) for conventions.
 3. **Follow the code style** — run `./mvnw spotless:apply` before committing.
-4. **Open a Pull Request** against `develop` with a clear description of your changes.
+4. **Record the video** that shows your change and that the main flows still work. See [Video Evidence](#video-evidence).
+5. **Open a Pull Request** against `develop` with a clear description of your changes and the video.
 
 You can also contribute by:
 - Reviewing PRs from other contributors
