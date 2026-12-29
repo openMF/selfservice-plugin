@@ -18,6 +18,14 @@ import org.springframework.transaction.annotation.Transactional;
 public class SelfServiceRateLimitPropertyReader {
   private final ExternalServiceConfigurationService configurationService;
 
+  /**
+   * Reads a positive rate-limit setting in an independent read-only transaction.
+   *
+   * @param key property to read
+   * @param defaultValue value returned when the property is missing or non-positive
+   * @return the configured value or the supplied default
+   * @throws NumberFormatException if the configured value is not an integer
+   */
   @Transactional(propagation = Propagation.REQUIRES_NEW, readOnly = true)
   public int getIntProperty(String key, int defaultValue) {
     ExternalServiceConfigurationData config =
