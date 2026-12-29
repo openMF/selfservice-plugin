@@ -21,6 +21,9 @@ public class SelfServiceRateLimitPropertyReader {
   /**
    * Reads a positive rate-limit setting in an independent read-only transaction.
    *
+   * Missing or non-positive values use the default. Configuration read failures and malformed
+   * integers propagate to the caller.
+   *
    * @param key property to read
    * @param defaultValue value returned when the property is missing or non-positive
    * @return the configured value or the supplied default
