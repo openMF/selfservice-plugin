@@ -1,0 +1,27 @@
+info:
+  name: 09. STAFF - ADD THRESHOLD
+  type: http
+  seq: 9
+
+http:
+  method: POST
+  url: http://localhost:8080/fineract-provider/api/v1/dualapproval/clients/{{entityClientId}}/thresholds
+  headers:
+    - name: Fineract-Platform-TenantId
+      value: default
+    - name: Authorization
+      value: Basic {{adminBasicAuth}}
+  body:
+    type: json
+    data: |-
+      {
+          "currencyCode": "CRC",
+          "amount": 1000000
+      }
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5

@@ -131,6 +131,44 @@ public class CommandWrapperBuilderSelfService {
     return this;
   }
 
+  public CommandWrapperBuilderSelfService createSignatory(final Long clientId) {
+    return dualApproval("CREATE", "SSSIGNATORY", clientId, null, "signatories");
+  }
+
+  public CommandWrapperBuilderSelfService updateSignatory(
+      final Long clientId, final Long signatoryId) {
+    return dualApproval("UPDATE", "SSSIGNATORY", clientId, signatoryId, "signatories");
+  }
+
+  public CommandWrapperBuilderSelfService createApprovalThreshold(final Long clientId) {
+    return dualApproval("CREATE", "SSAPPROVALTHRESHOLD", clientId, null, "thresholds");
+  }
+
+  public CommandWrapperBuilderSelfService updateApprovalThreshold(
+      final Long clientId, final Long thresholdId) {
+    return dualApproval("UPDATE", "SSAPPROVALTHRESHOLD", clientId, thresholdId, "thresholds");
+  }
+
+  public CommandWrapperBuilderSelfService deleteApprovalThreshold(
+      final Long clientId, final Long thresholdId) {
+    return dualApproval("DELETE", "SSAPPROVALTHRESHOLD", clientId, thresholdId, "thresholds");
+  }
+
+  private CommandWrapperBuilderSelfService dualApproval(
+      final String action,
+      final String entity,
+      final Long withClientId,
+      final Long id,
+      final String collection) {
+    this.actionName = action;
+    this.entityName = entity;
+    this.clientId = withClientId;
+    this.entityId = id;
+    this.href =
+        "/dualapproval/clients/" + withClientId + "/" + collection + (id == null ? "" : "/" + id);
+    return this;
+  }
+
   public CommandWrapperBuilderSelfService withLoanId(final Long withLoanId) {
     this.loanId = withLoanId;
     return this;

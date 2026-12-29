@@ -9,6 +9,7 @@ package org.apache.fineract.selfservice.testing.support;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -327,5 +328,19 @@ public abstract class SelfServiceIntegrationTestBase {
    */
   protected static String nextProductShortName() {
     return String.format("%04d", PRODUCT_COUNTER.incrementAndGet());
+  }
+
+  /** Waits until a database backend matches {@code condition} on pg_stat_activity. */
+  protected static void awaitBackend(String condition) throws InterruptedException {
+    for (int attempt = 0; attempt < 50; attempt++) {
+      if (!"0"
+          .equals(
+              querySingleValueInPostgres(
+                  "SELECT COUNT(*) FROM pg_stat_activity WHERE " + condition))) {
+        return;
+      }
+      TimeUnit.MILLISECONDS.sleep(100);
+    }
+    throw new IllegalStateException("no database backend reached " + condition);
   }
 }
