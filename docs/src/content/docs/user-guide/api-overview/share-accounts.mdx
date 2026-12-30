@@ -11,10 +11,12 @@ Endpoints under `/v1/self/shareaccounts` for managing share accounts.
 
 | Endpoint | Method | Description |
 |---|---|---|
-| `/v1/self/shareaccounts` | `GET` | List share accounts |
 | `/v1/self/shareaccounts` | `POST` | Apply for a new share account |
 | `/v1/self/shareaccounts/{accountId}` | `GET` | Get share account details |
+| `/v1/self/shareaccounts/template` | `GET` | Get share account template |
 | `/v1/self/products/share` | `GET` | List available share products |
+
+To list the share accounts of a client, use `GET /v1/self/clients/{clientId}/accounts`.
 
 ## What You Can Do
 

@@ -11,11 +11,12 @@ Endpoints for running pre-configured reports and participating in surveys.
 
 | Endpoint | Method | Description |
 |---|---|---|
-| `/v1/self/runreports` | `GET` | Run self-service reports |
+| `/v1/self/runreports` | `GET` | List the reports available to the user |
 | `/v1/self/runreports/{reportName}` | `GET` | Run a specific report |
+| `/v1/self/runreports/{reportName}/parameters` | `GET` | Get the parameters of a report |
 | `/v1/self/surveys` | `GET` | List surveys (SPM) |
-| `/v1/self/surveys/scorecards` | `GET` | List survey scorecards |
-| `/v1/self/surveys/scorecards` | `POST` | Submit a scorecard |
+| `/v1/self/surveys/scorecards/clients/{clientId}` | `GET` | List the scorecards of a client |
+| `/v1/self/surveys/scorecards/{surveyId}` | `POST` | Submit a scorecard |
 
 ## What You Can Do
 
