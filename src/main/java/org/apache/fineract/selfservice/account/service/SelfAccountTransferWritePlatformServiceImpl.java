@@ -1488,12 +1488,12 @@ public class SelfAccountTransferWritePlatformServiceImpl
         String infoJsonResponse =
             this.pinExternalTransferService.getAccountInfo(request.getToAccount());
 
-        if (infoJsonResponse != null
-            && !infoJsonResponse.contains("\"disabled\"")
-            && !infoJsonResponse.contains("\"error\"")) {
+        if (infoJsonResponse != null) {
           Map<String, Object> infoMap = this.gson.fromJson(infoJsonResponse, Map.class);
 
-          if (infoMap != null) {
+          if (infoMap != null
+              && !isGatewayDisabledOrErrorStatus(infoMap)
+              && !hasGatewayError(infoMap.get("error"))) {
             if (infoMap.get("holder") != null) destinationName = infoMap.get("holder").toString();
             if (infoMap.get("holderId") != null) destinationId = infoMap.get("holderId").toString();
             if (infoMap.get("currencyCode") != null)
@@ -1578,21 +1578,20 @@ public class SelfAccountTransferWritePlatformServiceImpl
           "CONFIRM PIN: Data successfully validated. Dispatching funds to the external gateway...");
       String pinServiceResponse = this.pinExternalTransferService.executePinTransfer(pinRequest);
 
-      if (pinServiceResponse != null
-          && (pinServiceResponse.contains("\"disabled\"")
-              || pinServiceResponse.contains("\"error\""))) {
+      Map<String, Object> externalData = readAcceptedGatewayResponse("PIN", pinServiceResponse);
+      if (isGatewayRejected(externalData)) {
+        throw new IllegalArgumentException("The external PIN gateway rejected the transaction.");
+      }
+
+      Map<String, Object> homologatedData =
+          normalizeGatewayResponse(externalData, request.getTransferAmount(), dynamicCurrencyCode);
+      if (Integer.valueOf(128).equals(homologatedData.get("stateCode"))) {
         throw new IllegalArgumentException("The external PIN gateway rejected the transaction.");
       }
 
       log.info("CONFIRM PIN: Successfully processed and debited by the external service.");
 
       BigDecimal collectedFee = executeFeeTransaction(request, sourceSavingsAccount, confirmedFee);
-
-      Map<String, Object> externalData = readAcceptedGatewayResponse("PIN", pinServiceResponse);
-
-      Map<String, Object> homologatedData =
-          homologateResponseData(externalData, request.getTransferAmount(), dynamicCurrencyCode);
-
       homologatedData.put("commissionAmount", collectedFee);
 
       Map<String, Object> response = new HashMap<>();
@@ -1641,23 +1640,21 @@ public class SelfAccountTransferWritePlatformServiceImpl
     String sinpeServiceResponse =
         sinpeResponse instanceof String ? (String) sinpeResponse : gson.toJson(sinpeResponse);
 
-    if (sinpeServiceResponse != null
-        && (sinpeServiceResponse.contains("\"disabled\"")
-            || sinpeServiceResponse.contains("\"error\"")
-            || sinpeServiceResponse.contains("\"successful\":false"))) {
+    Map<String, Object> externalData =
+        readAcceptedGatewayResponse("SINPE_MOVIL", sinpeServiceResponse);
+    if (isGatewayRejected(externalData)) {
       log.error(
           "CONFIRM SINPE_MOVIL: External gateway rejected the transaction. Response: {}",
           sinpeServiceResponse);
       throw new IllegalArgumentException("The external SINPE gateway rejected the transaction.");
     }
 
-    Map<String, Object> externalData =
-        readAcceptedGatewayResponse("SINPE_MOVIL", sinpeServiceResponse);
     Map<String, Object> homologatedData =
-        normalizeSinpeResponse(externalData, request.getTransferAmount());
-    if (Integer.valueOf(128).equals(homologatedData.get("stateCode"))
-        || (externalData != null
-            && "false".equalsIgnoreCase(String.valueOf(externalData.get("successful"))))) {
+        normalizeGatewayResponse(externalData, request.getTransferAmount(), "CRC");
+    if (Integer.valueOf(128).equals(homologatedData.get("stateCode"))) {
+      log.error(
+          "CONFIRM SINPE_MOVIL: External gateway rejected the transaction. Response: {}",
+          sinpeServiceResponse);
       throw new IllegalArgumentException("The external SINPE gateway rejected the transaction.");
     }
 
@@ -2460,15 +2457,21 @@ public class SelfAccountTransferWritePlatformServiceImpl
       try {
         String accountInfoResponse = pinExternalTransferService.getAccountInfo(cleanAccount);
 
-        if (accountInfoResponse == null || accountInfoResponse.contains("\"disabled\"")) {
+        if (accountInfoResponse == null) {
           throw new IllegalArgumentException(
               "The account validation service (PIN/Same Bank) is not available.");
         }
 
         Map<String, Object> accountData = gson.fromJson(accountInfoResponse, Map.class);
 
-        if (accountData.containsKey("error")
-            || (accountData.containsKey("message") && accountInfoResponse.contains("not found"))) {
+        if (accountData == null || isGatewayDisabledOrErrorStatus(accountData)) {
+          throw new IllegalArgumentException(
+              "The account validation service (PIN/Same Bank) is not available.");
+        }
+
+        if (hasGatewayError(accountData.get("error"))
+            || (accountData.get("message") instanceof String message
+                && StringUtils.containsIgnoreCase(message, "not found"))) {
           throw new IllegalArgumentException(
               "The destination account does not exist in the financial system.");
         }
@@ -2892,8 +2895,47 @@ public class SelfAccountTransferWritePlatformServiceImpl
     }
   }
 
-  private Map<String, Object> normalizeSinpeResponse(
-      Map<String, Object> rawData, BigDecimal requestedAmount) {
+  private static boolean isGatewayDisabledOrErrorStatus(Map<String, Object> data) {
+    if (data == null) {
+      return false;
+    }
+    Object status = data.get("status");
+    if (status instanceof String s) {
+      return "disabled".equalsIgnoreCase(s.trim()) || "error".equalsIgnoreCase(s.trim());
+    }
+    return false;
+  }
+
+  private static boolean hasGatewayError(Object errorValue) {
+    if (errorValue == null) {
+      return false;
+    }
+    if (errorValue instanceof Boolean b) {
+      return b;
+    }
+    if (errorValue instanceof String s) {
+      return StringUtils.isNotBlank(s);
+    }
+    if (errorValue instanceof java.util.Collection<?> c) {
+      return !c.isEmpty();
+    }
+    if (errorValue instanceof Map<?, ?> m) {
+      return !m.isEmpty();
+    }
+    return true;
+  }
+
+  private static boolean isGatewayRejected(Map<String, Object> data) {
+    if (data == null) {
+      return false;
+    }
+    return isGatewayDisabledOrErrorStatus(data)
+        || hasGatewayError(data.get("error"))
+        || "false".equalsIgnoreCase(String.valueOf(data.get("successful")));
+  }
+
+  private Map<String, Object> normalizeGatewayResponse(
+      Map<String, Object> rawData, BigDecimal requestedAmount, String fallbackCurrency) {
     Map<String, Object> data = rawData == null ? new HashMap<>() : new HashMap<>(rawData);
     Object debit =
         data.get("debitedAmount") != null ? data.get("debitedAmount") : data.get("amount");
@@ -2901,12 +2943,18 @@ public class SelfAccountTransferWritePlatformServiceImpl
     // The locally collected commission replaces the gateway value.
     data.remove("commissionAmount");
     data.put("exchangeRate", responseDecimal(data.get("exchangeRate"), BigDecimal.ONE));
-    return homologateResponseData(data, requestedAmount, "CRC");
+    return homologateResponseData(data, requestedAmount, fallbackCurrency);
   }
 
   private static BigDecimal responseDecimal(Object value, BigDecimal fallback) {
+    if (value == null) {
+      return fallback;
+    }
+    if (value instanceof BigDecimal decimal) {
+      return decimal;
+    }
     try {
-      return value == null ? fallback : new BigDecimal(value.toString());
+      return new BigDecimal(value.toString());
     } catch (NumberFormatException ignored) {
       // The gateway already accepted the transfer. Keep the remaining response fields.
       return fallback;
@@ -2943,28 +2991,21 @@ public class SelfAccountTransferWritePlatformServiceImpl
 
     Object rawDebited =
         data.get("debitedAmount") != null ? data.get("debitedAmount") : data.get("amount");
-    BigDecimal debitedAmount =
-        rawDebited != null ? new BigDecimal(rawDebited.toString()) : fallbackAmount;
+    BigDecimal debitedAmount = responseDecimal(rawDebited, fallbackAmount);
 
     String debitCurrencyCode =
         data.get("debitCurrencyCode") != null
             ? data.get("debitCurrencyCode").toString()
             : (data.get("currency") != null ? data.get("currency").toString() : fallbackCurrency);
 
-    BigDecimal commissionAmount =
-        data.get("commissionAmount") != null
-            ? new BigDecimal(data.get("commissionAmount").toString())
-            : BigDecimal.ZERO;
+    BigDecimal commissionAmount = responseDecimal(data.get("commissionAmount"), BigDecimal.ZERO);
 
     String commissionCurrency =
         data.get("commissionCurrency") != null
             ? data.get("commissionCurrency").toString()
             : (debitCurrencyCode != null ? debitCurrencyCode : "");
 
-    BigDecimal exchangeRate =
-        data.get("exchangeRate") != null
-            ? new BigDecimal(data.get("exchangeRate").toString())
-            : BigDecimal.ONE;
+    BigDecimal exchangeRate = responseDecimal(data.get("exchangeRate"), BigDecimal.ONE);
 
     String registrationDate =
         data.get("registrationDate") != null ? data.get("registrationDate").toString() : "";

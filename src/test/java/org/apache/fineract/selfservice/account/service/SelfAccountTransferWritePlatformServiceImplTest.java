@@ -691,7 +691,17 @@ class SelfAccountTransferWritePlatformServiceImplTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"{\"successful\": false}", "{\"stateCode\":128}", "{\"state\":\"128\"}"})
+  @ValueSource(
+      strings = {
+        "{\"successful\": false}",
+        "{\"successful\": \"false\"}",
+        "{\"stateCode\":128}",
+        "{\"state\":\"128\"}",
+        "{\"status\":\"disabled\",\"message\":\"SINPE service is disabled\"}",
+        "{\"status\":\"error\",\"message\":\"SINPE error\"}",
+        "{\"error\":\"gateway rejected\"}",
+        "{\"error\":{\"code\":\"E1\"}}"
+      })
   void rejectedSinpeTransferDoesNotContributeToDailyTotal(String response) throws Exception {
     ownSourceWithValidOtp();
     when(sinpeExternalApiClient.transferToPhone(any())).thenReturn(response);
@@ -701,6 +711,189 @@ class SelfAccountTransferWritePlatformServiceImplTest {
         () -> service.confirmTransfer(confirmRequest("SINPE_MOVIL"), httpRequest));
 
     verifyNoInteractions(feeCollectionService, transferAuditRepository);
+  }
+
+  @Test
+  void malformedAcceptedPinAmountsSurviveFeeAndAuditRollback() throws Exception {
+    var registration = ownSourceWithValidOtp();
+    when(pinExternalTransferService.getAccountInfo("DEST-IBAN"))
+        .thenReturn(
+            """
+            {"holder":"Receiver","holderId":"1","holderIdType":1,"currencyCode":"CRC"}
+            """);
+    when(pinExternalTransferService.executePinTransfer(any()))
+        .thenReturn(
+            """
+            {"debitedAmount":"bad","commissionAmount":"bad","exchangeRate":"bad","operationId":"PIN-123"}
+            """);
+    when(feeCollectionService.collectFee(any())).thenThrow(new IllegalStateException("Fee failed"));
+    when(transferAuditRepository.saveAndFlush(any()))
+        .thenThrow(new IllegalStateException("Audit failed"));
+
+    var response = (Map<?, ?>) service.confirmTransfer(confirmRequest("PIN"), httpRequest);
+
+    var data = (Map<?, ?>) response.get("data");
+    assertEquals(BigDecimal.TEN, data.get("debitedAmount"));
+    assertEquals(BigDecimal.ZERO, data.get("commissionAmount"));
+    assertEquals(BigDecimal.ONE, data.get("exchangeRate"));
+    assertEquals("PIN-123", data.get("operationId"));
+    verify(transactionManager).rollback(any());
+    verify(registration).markConsumed();
+    verify(pinExternalTransferService).executePinTransfer(any());
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "{\"operationId\":\"PIN-1\",\"stateCode\":32,\"error\":null,\"customData\":{\"autoRetry\":\"disabled\"}}",
+        "{\"operationId\":\"PIN-2\",\"stateCode\":32,\"error\":\"\",\"note\":\"error\"}",
+        "{\"operationId\":\"PIN-3\",\"stateCode\":32,\"error\":false,\"status\":\"completed\"}",
+        "{\"operationId\":\"PIN-4\",\"stateCode\":32,\"error\":[],\"customData\":{\"sms\":\"disabled\"}}",
+        "{\"operationId\":\"PIN-5\",\"stateCode\":32,\"error\":{}}"
+      })
+  void acceptedPinResponseContainingErrorOrDisabledSubstringsIsNotRolledBack(String gatewayBody)
+      throws Exception {
+    var registration = ownSourceWithValidOtp();
+    when(pinExternalTransferService.getAccountInfo("DEST-IBAN"))
+        .thenReturn(
+            """
+            {"holder":"Receiver","holderId":"1","holderIdType":1,"currencyCode":"CRC","error":null}
+            """);
+    when(pinExternalTransferService.executePinTransfer(any())).thenReturn(gatewayBody);
+
+    var response = (Map<?, ?>) service.confirmTransfer(confirmRequest("PIN"), httpRequest);
+
+    assertEquals("PIN", response.get("transferType"));
+    verify(registration).markConsumed();
+    verify(feeCollectionService).collectFee(any());
+    verify(applicationEventPublisher).publishEvent(any());
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "{\"status\":\"disabled\",\"message\":\"PIN service is disabled\"}",
+        "{\"status\":\"error\",\"message\":\"PIN error\"}",
+        "{\"error\":\"insufficient funds\"}",
+        "{\"error\":{\"code\":\"E1\"}}",
+        "{\"error\":true}",
+        "{\"successful\":false}",
+        "{\"successful\":\"false\"}",
+        "{\"stateCode\":128}",
+        "{\"state\":\"128\"}"
+      })
+  void rejectedPinTransferDoesNotCollectFeeOrPublishNotification(String gatewayBody)
+      throws Exception {
+    ownSourceWithValidOtp();
+    when(pinExternalTransferService.getAccountInfo("DEST-IBAN"))
+        .thenReturn(
+            """
+            {"holder":"Receiver","holderId":"1","holderIdType":1,"currencyCode":"CRC"}
+            """);
+    when(pinExternalTransferService.executePinTransfer(any())).thenReturn(gatewayBody);
+
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> service.confirmTransfer(confirmRequest("PIN"), httpRequest));
+
+    verifyNoInteractions(feeCollectionService, transferAuditRepository, applicationEventPublisher);
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "{\"operationId\":\"SINPE-1\",\"stateCode\":32,\"error\":null,\"customData\":{\"sms\":\"disabled\"}}",
+        "{\"operationId\":\"SINPE-2\",\"stateCode\":32,\"successful\":true,\"nested\":{\"successful\":false},\"error\":\"\"}",
+        "{\"operationId\":\"SINPE-3\",\"stateCode\":32,\"error\":false,\"status\":\"completed\"}"
+      })
+  void acceptedSinpeResponseContainingErrorOrDisabledSubstringsIsNotRolledBack(String gatewayBody)
+      throws Exception {
+    var registration = ownSourceWithValidOtp();
+    when(sinpeExternalApiClient.transferToPhone(any())).thenReturn(gatewayBody);
+
+    var response = (Map<?, ?>) service.confirmTransfer(confirmRequest("SINPE_MOVIL"), httpRequest);
+
+    assertEquals("SINPE_MOVIL", response.get("transferType"));
+    verify(registration).markConsumed();
+    verify(feeCollectionService).collectFee(any());
+    verify(applicationEventPublisher).publishEvent(any());
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "{\"status\":\"disabled\",\"message\":\"PIN service is disabled\"}",
+        "{\"error\":\"Account not found\"}"
+      })
+  void confirmTransfer_pinAccountInfoErrorOrDisabled_failsBeforeTransferDispatch(
+      String accountInfoBody) {
+    ownSourceWithValidOtp();
+    when(pinExternalTransferService.getAccountInfo("DEST-IBAN")).thenReturn(accountInfoBody);
+
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> service.confirmTransfer(confirmRequest("PIN"), httpRequest));
+
+    verify(pinExternalTransferService, never()).executePinTransfer(any());
+    verifyNoInteractions(feeCollectionService, transferAuditRepository, applicationEventPublisher);
+  }
+
+  @Test
+  void prepareTransfer_pinAccountInfoWithNestedDisabledTextAndNullError_isAccepted() {
+    SavingsAccount ownSavings = savingsAccount(SAVINGS_ID, ownClient, new BigDecimal("100.00"));
+    numericSourceAccount(SAVINGS_ID, ownSavings);
+    AccountTransferPrepareRequest request = prepareRequest(String.valueOf(SAVINGS_ID));
+    request.setTransferType("PIN");
+    request.setToAccount("DEST-IBAN");
+    when(pinExternalTransferService.getAccountInfo("DEST-IBAN"))
+        .thenReturn(
+            """
+            {"state":"1","stateDescription":"Active","entityName":"Test Bank","error":null,"customData":{"alerts":"disabled"}}
+            """);
+    when(quoteService.calculateFee(any(), any(Client.class)))
+        .thenReturn(
+            new AccountTransferQuoteResponse(BigDecimal.ZERO, BigDecimal.TEN, "CRC", "fee"));
+
+    assertDoesNotThrow(() -> service.prepareTransfer(request));
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "{\"status\":\"disabled\",\"message\":\"PIN service is disabled\"}",
+        "{\"status\":\"error\",\"message\":\"PIN service failed\"}"
+      })
+  void prepareTransfer_pinAccountInfoDisabledOrErrorStatus_isRejected(String accountInfoBody) {
+    SavingsAccount ownSavings = savingsAccount(SAVINGS_ID, ownClient, new BigDecimal("100.00"));
+    numericSourceAccount(SAVINGS_ID, ownSavings);
+    AccountTransferPrepareRequest request = prepareRequest(String.valueOf(SAVINGS_ID));
+    request.setTransferType("PIN");
+    request.setToAccount("DEST-IBAN");
+    when(pinExternalTransferService.getAccountInfo("DEST-IBAN")).thenReturn(accountInfoBody);
+
+    IllegalArgumentException error =
+        assertThrows(IllegalArgumentException.class, () -> service.prepareTransfer(request));
+
+    assertEquals(
+        "The account validation service (PIN/Same Bank) is not available.", error.getMessage());
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {"{\"error\":\"Account not found\"}", "{\"message\":\"Account NOT FOUND\"}"})
+  void prepareTransfer_pinAccountInfoErrorOrNotFoundMessage_isRejected(String accountInfoBody) {
+    SavingsAccount ownSavings = savingsAccount(SAVINGS_ID, ownClient, new BigDecimal("100.00"));
+    numericSourceAccount(SAVINGS_ID, ownSavings);
+    AccountTransferPrepareRequest request = prepareRequest(String.valueOf(SAVINGS_ID));
+    request.setTransferType("PIN");
+    request.setToAccount("DEST-IBAN");
+    when(pinExternalTransferService.getAccountInfo("DEST-IBAN")).thenReturn(accountInfoBody);
+
+    IllegalArgumentException error =
+        assertThrows(IllegalArgumentException.class, () -> service.prepareTransfer(request));
+
+    assertEquals(
+        "The destination account does not exist in the financial system.", error.getMessage());
   }
 
   @Test
