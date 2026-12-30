@@ -40,7 +40,7 @@ The Self Service Plugin sits between client applications (mobile app, web portal
 
 ## How It Works
 
-1. **Client calls** an endpoint such as `POST /v1/self/registration` or `GET /v1/self/savingsaccounts`.
+1. **Client calls** an endpoint such as `POST /v1/self/registration` or `GET /v1/self/savingsaccounts/{accountId}`.
 2. **The plugin's JAX-RS resource** receives the request, validates input, and delegates to a service layer.
 3. **The service layer** calls Fineract's platform services (via `ReadPlatformService` / `WritePlatformService` abstractions) to perform the operation on behalf of the authenticated self-service user.
 4. **Fineract core** persists the result in the multi-tenant database and returns a response.

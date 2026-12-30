@@ -11,12 +11,16 @@ Endpoints under `/v1/self/savingsaccounts` for managing savings accounts and tra
 
 | Endpoint | Method | Description |
 |---|---|---|
-| `/v1/self/savingsaccounts` | `GET` | List savings accounts |
 | `/v1/self/savingsaccounts` | `POST` | Apply for a new savings account |
 | `/v1/self/savingsaccounts/{accountId}` | `GET` | Get savings account details |
-| `/v1/self/savingsaccounts/{accountId}/transactions` | `GET` | List savings account transactions |
+| `/v1/self/savingsaccounts/{accountId}` | `PUT` | Update a savings application |
+| `/v1/self/savingsaccounts/{accountId}` | `POST` | Withdraw a savings application (`?command=withdrawnByApplicant`) |
+| `/v1/self/savingsaccounts/{accountId}/transactions/{transactionId}` | `GET` | Get a savings account transaction |
 | `/v1/self/savingsaccounts/{accountId}/charges` | `GET` | List savings account charges |
+| `/v1/self/savingsaccounts/{accountId}/charges/{chargeId}` | `GET` | Get a savings account charge |
 | `/v1/self/savingsaccounts/template` | `GET` | Get savings account template |
+
+To list the savings accounts of a client, use `GET /v1/self/clients/{clientId}/accounts`. To list the transactions of an account, use `GET /v1/self/savingsaccounts/{accountId}?associations=transactions`.
 
 ## What You Can Do
 
