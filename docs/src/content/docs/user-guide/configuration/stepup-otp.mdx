@@ -49,7 +49,7 @@ WHERE name = 'enabled'
 |---|---|---|
 | `enabled` | `false` | Master switch |
 | `hmacSecret` | placeholder | Key used to hash this tenant's OTPs (at least 32 characters) |
-| `protectedActions` | `TPT_TRANSFER,CONFIRM_TRANSFER,CHANGE_PASSWORD` | Also available: `OWN_TRANSFER` |
+| `protectedActions` | `TPT_TRANSFER,CONFIRM_TRANSFER,CHANGE_PASSWORD` | Also available: `OWN_TRANSFER`, `APPROVE_SECOND_SIGNATURE` |
 | `channels` | `SMS,EMAIL` | Channels offered to the user |
 | `otpLength` | `6` (4–8) | Digits of the code |
 | `otpTtlSeconds` | `300` (60–900) | Validity of a code |
@@ -88,6 +88,7 @@ The token works **once**, only for the same user, same session, same action, and
 | `TPT_TRANSFER` | `POST /v1/self/accounttransfers?type=tpt` | `fromAccountId, fromAccountType, toAccountId, toAccountType, transferAmount` |
 | `OWN_TRANSFER` | `POST /v1/self/accounttransfers` | Same as above |
 | `CONFIRM_TRANSFER` | `POST /v1/self/accounttransfers/confirm` | `fromAccount, fromAccountType, toAccount, toAccountType, toPhoneNumber, transferType, currencyCode, transferAmount` |
+| `APPROVE_SECOND_SIGNATURE` | `POST /v1/self/accounttransfers/approvals/{approvalId}?command=approve` | `approvalId` |
 | `CHANGE_PASSWORD` | `PUT /v1/self/user` | The action only; all sessions are revoked afterwards |
 
 When step-up protects `CONFIRM_TRANSFER`, the older in-line transfer OTP is replaced: `/quote` no longer sends a code, `/confirm` expects the step-up token instead of `otp`, and `/otp/resend` answers `stepup.legacy.otp.disabled`.

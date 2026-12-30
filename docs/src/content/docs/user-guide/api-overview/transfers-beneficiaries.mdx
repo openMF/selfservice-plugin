@@ -18,8 +18,8 @@ Endpoints for transferring funds between accounts and managing third-party trans
 | `/v1/self/accounttransfers/confirm` | `POST` | Confirm a transfer (step-up protected) |
 | `/v1/self/accounttransfers/otp/resend` | `POST` | Resend the confirmation code of a transfer |
 | `/v1/self/accounttransfers/approvals` | `GET` | List the transfers waiting for a second signature |
-| `/v1/self/accounttransfers/approvals/{approvalId}` | `POST` | Approve or reject a transfer (`?command=approve` or `?command=reject`) |
-| `/v1/self/accounttransfers/{accountId}/details/{txnId}` | `GET` | Get the details of a transaction |
+| `/v1/self/accounttransfers/approvals/{approvalId}` | `POST` | Approve or reject a transfer (`?command=approve` or `?command=reject`, see [Second signature](#second-signature)) |
+| `/v1/self/accounttransfers/{accountId}/details/{txnId}` | `GET` | Get the details of a transaction (see [Transaction details](#transaction-details)) |
 | `/v1/self/beneficiaries/tpt` | `GET` | List third-party transfer beneficiaries |
 | `/v1/self/beneficiaries/tpt/template` | `GET` | Get beneficiary template |
 | `/v1/self/beneficiaries/tpt` | `POST` | Add a beneficiary |
@@ -36,6 +36,27 @@ Endpoints for transferring funds between accounts and managing third-party trans
 ## Step-up Protection
 
 Sensitive transfer operations (TPT, confirm transfer, change password) can require step-up OTP verification when enabled for the tenant. See [Step-up OTP Authentication](/user-guide/configuration/stepup-otp).
+
+## Second Signature
+
+Approving a transfer needs a grant for the action `APPROVE_SECOND_SIGNATURE` with the payload `approvalId`. The tenant must protect this action with the transaction PIN or with step-up, otherwise the approval is refused.
+
+| Protected by | Header of the approval request |
+|---|---|
+| [Transaction PIN](/user-guide/configuration/transaction-pin) | `X-Transaction-Authorization` |
+| [Step-up OTP](/user-guide/configuration/stepup-otp) | `X-Step-Up-Token` |
+
+If both protect the action, the transaction PIN is used. Rejecting a transfer does not need a grant.
+
+## Transaction Details
+
+`GET /v1/self/accounttransfers/{accountId}/details/{txnId}` takes the query parameter `transferType`. It defaults to `SAME_BANK`, so send the type of the transfer for anything else, for example `?transferType=SINPE`.
+
+| `transferType` | Transaction |
+|---|---|
+| `SAME_BANK` or `APOLO` | Transfer inside the same bank |
+| `FEE` | Fee of a transfer |
+| `PIN`, `SINPE` or `SINPE_MOVIL` | Transfer to another bank |
 
 ## Beneficiary Limits
 
