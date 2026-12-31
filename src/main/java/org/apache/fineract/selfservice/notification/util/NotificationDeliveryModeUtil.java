@@ -23,7 +23,7 @@ import org.springframework.stereotype.Component;
  *   <li>Email present, mobile absent → email
  *   <li>Mobile present, email absent → SMS
  *   <li>Both or neither → {@code fineract.selfservice.notification.login.delivery-preference}
- *       (default {@code email})
+ *       (default {@code email}, also used for unrecognized values)
  * </ul>
  */
 @Component
@@ -57,7 +57,7 @@ public class NotificationDeliveryModeUtil {
     }
 
     String pref = env.getProperty(DELIVERY_PREFERENCE_PROPERTY, DEFAULT_PREFERENCE);
-    boolean emailMode = "email".equalsIgnoreCase(pref);
+    boolean emailMode = useEmailForPreference(pref);
     log.info(
         "NotificationDeliveryModeUtil: both/neither present, preference='{}' → emailMode={}",
         pref,
@@ -81,6 +81,12 @@ public class NotificationDeliveryModeUtil {
         StringUtils.isNotBlank(preferenceOverride)
             ? preferenceOverride
             : env.getProperty(DELIVERY_PREFERENCE_PROPERTY, DEFAULT_PREFERENCE);
-    return "email".equalsIgnoreCase(pref);
+    return useEmailForPreference(pref);
+  }
+
+  /** Explicit SMS and mobile preferences select the mobile channel. */
+  private static boolean useEmailForPreference(String preference) {
+    String normalized = StringUtils.trimToEmpty(preference);
+    return !"sms".equalsIgnoreCase(normalized) && !"mobile".equalsIgnoreCase(normalized);
   }
 }
