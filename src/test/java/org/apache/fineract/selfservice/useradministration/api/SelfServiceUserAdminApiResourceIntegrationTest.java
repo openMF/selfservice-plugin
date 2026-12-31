@@ -10,6 +10,7 @@ import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.hasSize;
+import static org.hamcrest.Matchers.is;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.time.LocalDate;
@@ -66,6 +67,20 @@ class SelfServiceUserAdminApiResourceIntegrationTest extends SelfServiceIntegrat
         .body(
             "find { it.id == " + first + " }.selectedRoles.name",
             containsInAnyOrder(reader, writer))
+        .body(
+            "find { it.id == "
+                + first
+                + " }.selectedRoles.find { it.name == '"
+                + writer
+                + "' }.disabled",
+            is(true))
+        .body(
+            "find { it.id == "
+                + first
+                + " }.selectedRoles.find { it.name == '"
+                + reader
+                + "' }.disabled",
+            is(false))
         .body("find { it.id == " + second + " }.selectedRoles.name", containsInAnyOrder(reader))
         .body("find { it.id == " + withoutRoles + " }.selectedRoles", empty());
   }
