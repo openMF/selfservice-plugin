@@ -150,11 +150,28 @@ public record TransactionPinSettings(
     if (raw == null || raw.isBlank()) {
       return fallback;
     }
-    try {
-      return Math.max(min, Math.min(max, Integer.parseInt(raw.trim())));
-    } catch (NumberFormatException e) {
+    final String value = raw.trim();
+    if (value.isEmpty()) {
       return fallback;
     }
+    final boolean negative = value.charAt(0) == '-';
+    final int start = negative || value.charAt(0) == '+' ? 1 : 0;
+    if (start == value.length()) {
+      return fallback;
+    }
+    // Saturate while parsing so an oversized integer is clamped just like any other
+    // out-of-range value. Continue validating digits after saturation.
+    final long bound = Math.max(Math.abs((long) min), Math.abs((long) max));
+    long magnitude = 0;
+    for (int i = start; i < value.length(); i++) {
+      final int digit = Character.digit(value.charAt(i), 10);
+      if (digit < 0) {
+        return fallback;
+      }
+      magnitude = Math.min(bound, magnitude * 10 + digit);
+    }
+    final long parsed = negative ? -magnitude : magnitude;
+    return (int) Math.max(min, Math.min(max, parsed));
   }
 
   private static BigDecimal parseAmount(final String raw) {
