@@ -44,4 +44,25 @@ class DeviceFingerprintUtilTest {
 
     assertEquals("192.0.2.4", DeviceFingerprintUtil.resolveClientIp(request));
   }
+
+  @Test
+  void truncationDoesNotSplitSurrogatePairsInStoredSignalsOrLabels() {
+    HttpServletRequest request = mock(HttpServletRequest.class);
+    when(request.getHeader("User-Agent")).thenReturn("a".repeat(79) + "😀" + "b".repeat(432));
+    when(request.getHeader("Accept-Language")).thenReturn("x".repeat(127) + "😀");
+
+    DeviceFingerprintUtil.DeviceSignals signals = DeviceFingerprintUtil.from(request, null);
+
+    assertEquals("a".repeat(79) + "😀" + "b".repeat(431), signals.userAgent());
+    assertEquals("x".repeat(127), signals.acceptLanguage());
+    assertEquals("a".repeat(79), signals.deviceLabel());
+  }
+
+  @Test
+  void storedUserAgentKeepsCompleteCharactersAtTheLimit() {
+    HttpServletRequest request = mock(HttpServletRequest.class);
+    when(request.getHeader("User-Agent")).thenReturn("a".repeat(511) + "😀");
+
+    assertEquals("a".repeat(511), DeviceFingerprintUtil.from(request, null).userAgent());
+  }
 }

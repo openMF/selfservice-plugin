@@ -110,7 +110,15 @@ public class DeviceFingerprintUtil {
     if (v == null) {
       return null;
     }
-    return v.length() <= max ? v : v.substring(0, max);
+    if (v.length() <= max) {
+      return v;
+    }
+    // Avoid splitting a surrogate pair at the truncation boundary.
+    int end =
+        Character.isHighSurrogate(v.charAt(max - 1)) && Character.isLowSurrogate(v.charAt(max))
+            ? max - 1
+            : max;
+    return v.substring(0, end);
   }
 
   private static String buildLabel(String userAgent, String platform, String ip) {
@@ -119,7 +127,7 @@ public class DeviceFingerprintUtil {
       j.add(platform);
     }
     if (StringUtils.isNotBlank(userAgent)) {
-      j.add(userAgent.length() > 80 ? userAgent.substring(0, 80) : userAgent);
+      j.add(truncate(userAgent, 80));
     }
     if (StringUtils.isNotBlank(ip)) {
       j.add(ip);
