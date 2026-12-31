@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.util.List;
 import org.apache.fineract.selfservice.office.data.SelfOfficeWorkingHoursData.Day;
 import org.junit.jupiter.api.Test;
@@ -47,6 +48,22 @@ class OfficeOpeningHoursTest {
     assertEquals(true, OfficeOpeningHours.isOpen(WEEKDAYS_9_TO_5, monday("09:00")));
     assertEquals(false, OfficeOpeningHours.isOpen(WEEKDAYS_9_TO_5, monday("17:00")));
     assertEquals(true, OfficeOpeningHours.isOpen(WEEKDAYS_9_TO_5, monday("16:59:59")));
+  }
+
+  @Test
+  void storedSecondsArePreservedWhenEvaluatingOfficeHours() {
+    final String opening =
+        SelfServiceOfficeReadPlatformServiceImpl.formatTime(LocalTime.of(9, 0, 30));
+    final String closing =
+        SelfServiceOfficeReadPlatformServiceImpl.formatTime(LocalTime.of(17, 0, 45));
+    final List<Day> schedule = List.of(new Day("MONDAY", true, opening, closing));
+
+    assertEquals(false, OfficeOpeningHours.isOpen(schedule, monday("09:00:29")));
+    assertEquals(true, OfficeOpeningHours.isOpen(schedule, monday("09:00:30")));
+    assertEquals(true, OfficeOpeningHours.isOpen(schedule, monday("17:00:44")));
+    assertEquals(false, OfficeOpeningHours.isOpen(schedule, monday("17:00:45")));
+    assertEquals("09:00", SelfServiceOfficeReadPlatformServiceImpl.formatTime(LocalTime.of(9, 0)));
+    assertNull(SelfServiceOfficeReadPlatformServiceImpl.formatTime(null));
   }
 
   @Test
