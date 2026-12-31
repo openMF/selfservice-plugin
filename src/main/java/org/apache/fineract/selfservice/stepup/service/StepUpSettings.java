@@ -177,10 +177,17 @@ public record StepUpSettings(
   }
 
   private static boolean parseBoolean(final String raw, final boolean fallback) {
-    if (raw == null || raw.isBlank()) {
+    if (raw == null) {
       return fallback;
     }
-    return "true".equalsIgnoreCase(raw.trim());
+    final String value = raw.trim();
+    if ("true".equalsIgnoreCase(value)) {
+      return true;
+    }
+    if ("false".equalsIgnoreCase(value)) {
+      return false;
+    }
+    return fallback;
   }
 
   private static int parseInt(final String raw, final int fallback, final int min, final int max) {

@@ -44,6 +44,36 @@ class StepUpSettingsTest {
         "a password change must revoke sessions even when step-up is unconfigured");
   }
 
+  @Test
+  void malformedBooleanSettingsKeepTheirDocumentedDefaults() {
+    final StepUpSettings settings =
+        StepUpSettings.fromProperties(
+            Map.of(
+                "enabled", "yes",
+                "totpEnabled", "1",
+                "invalidateSessionsOnPasswordChange", "typo",
+                "totpExclusive", " "));
+    assertFalse(settings.enabled());
+    assertFalse(settings.totpEnabled());
+    assertTrue(settings.invalidateSessionsOnPasswordChange());
+    assertTrue(settings.totpExclusive());
+  }
+
+  @Test
+  void explicitBooleanValuesRemainConfigurable() {
+    final StepUpSettings settings =
+        StepUpSettings.fromProperties(
+            Map.of(
+                "enabled", " TRUE ",
+                "totpEnabled", "False",
+                "invalidateSessionsOnPasswordChange", "false",
+                "totpExclusive", "FALSE"));
+    assertTrue(settings.enabled());
+    assertFalse(settings.totpEnabled());
+    assertFalse(settings.invalidateSessionsOnPasswordChange());
+    assertFalse(settings.totpExclusive());
+  }
+
   // ---- authenticator app (TOTP) ---------------------------------------------------------------
 
   @Test
