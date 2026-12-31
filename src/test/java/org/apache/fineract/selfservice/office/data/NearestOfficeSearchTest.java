@@ -62,6 +62,29 @@ class NearestOfficeSearchTest {
   }
 
   @ParameterizedTest
+  @CsvSource({
+    "90.000000000000000001,0,latitude",
+    "-90.000000000000000001,0,latitude",
+    "0,180.000000000000000001,longitude",
+    "0,-180.000000000000000001,longitude",
+    "0x1.0p0,0,latitude"
+  })
+  void coordinatesOutsideDecimalBoundsOrNotDecimal_areRejected(
+      String latitude, String longitude, String parameter) {
+    assertEquals(List.of(parameter), errorParameters(() -> parse(latitude, longitude)));
+  }
+
+  @Test
+  void radiusJustAboveMaximum_isRejectedBeforeRounding() {
+    assertEquals(
+        List.of("radiusKm"),
+        errorParameters(
+            () ->
+                NearestOfficeSearch.parse(
+                    "0", "0", null, "20037.500000000000000001", null, null, null, null, null, null, null, 5)));
+  }
+
+  @ParameterizedTest
   @CsvSource({"abc", "NaN", "Infinity", "1e999"})
   void nonNumericLatitude_isRejected(String latitude) {
     assertEquals(List.of("latitude"), errorParameters(() -> parse(latitude, "0")));
