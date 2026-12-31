@@ -5,8 +5,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.fineract.infrastructure.configuration.data.ExternalServiceConfigurationData;
 import org.apache.fineract.infrastructure.configuration.service.ExternalServiceConfigurationService;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Propagation;
-import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Configuration properties for self-service rate limiting. Fetches values dynamically from the
@@ -20,18 +18,19 @@ import org.springframework.transaction.annotation.Transactional;
 public class SelfServiceRateLimitProperties {
 
   private final ExternalServiceConfigurationService externalServiceConfigurationService;
+  private final SelfServiceRateLimitPropertyReader propertyReader;
   private static final String SERVICE_NAME = "SELF_SERVICE_RATE_LIMIT";
 
   public int perResource() {
-    return getIntProperty("perResource", 10);
+    return readIntProperty("perResource", 10);
   }
 
   public int global() {
-    return getIntProperty("global", 25);
+    return readIntProperty("global", 25);
   }
 
   public int windowMinutes() {
-    return getIntProperty("windowMinutes", 15);
+    return readIntProperty("windowMinutes", 15);
   }
 
   /**
@@ -57,37 +56,17 @@ public class SelfServiceRateLimitProperties {
     return days;
   }
 
-  /**
-   * Runs in its own transaction (REQUIRES_NEW) so any SQLException (missing table, wrong tenant,
-   * etc.) is completely isolated.
-   */
-  @Transactional(propagation = Propagation.REQUIRES_NEW, readOnly = true)
-  protected int getIntProperty(String key, int defaultValue) {
+  private int readIntProperty(String key, int defaultValue) {
     try {
-      ExternalServiceConfigurationData config =
-          externalServiceConfigurationService.getConfiguration(SERVICE_NAME);
-      if (config != null
-          && config.getProperties() != null
-          && config.getProperties().containsKey(key)) {
-        int parsedValue = Integer.parseInt(config.get(key));
-        if (parsedValue > 0) {
-          return parsedValue;
-        }
-        log.warn(
-            "Rate limit property '{}' must be > 0 but was {}. Falling back to default {}",
-            key,
-            parsedValue,
-            defaultValue);
-      }
-    } catch (Exception e) {
-      // Table may not exist, tenant context may be missing, etc.
+      return propertyReader.getIntProperty(key, defaultValue);
+    } catch (RuntimeException e) {
+      // Catch outside the transactional proxy so the failed transaction is rolled back first.
       log.warn(
-          "Failed to fetch rate-limit property '{}' from external service configuration "
-              + "(falling back to default {}). Cause: {}",
+          "Failed to fetch rate-limit property '{}' (falling back to default {}). Cause: {}",
           key,
           defaultValue,
           e.getMessage());
+      return defaultValue;
     }
-    return defaultValue;
   }
 }
