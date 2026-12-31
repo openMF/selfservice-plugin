@@ -63,6 +63,7 @@ import org.apache.fineract.selfservice.account.service.SelfBeneficiariesTPTWrite
 import org.apache.fineract.selfservice.notification.SelfServiceNotificationEvent;
 import org.apache.fineract.selfservice.notification.util.NotificationDeliveryModeUtil;
 import org.apache.fineract.selfservice.security.service.PlatformSelfServiceSecurityContext;
+import org.apache.fineract.selfservice.security.util.ForwardedHeader;
 import org.apache.fineract.selfservice.stepup.domain.StepUpAction;
 import org.apache.fineract.selfservice.stepup.service.StepUpGuard;
 import org.apache.fineract.selfservice.stepup.service.StepUpPayloadHasher;
@@ -415,7 +416,7 @@ public class SelfBeneficiariesTPTApiResource {
     if (httpRequest == null) return null;
     String xForwardedFor = httpRequest.getHeader("X-Forwarded-For");
     if (StringUtils.isNotBlank(xForwardedFor)) {
-      String firstToken = xForwardedFor.split(",")[0].trim();
+      String firstToken = ForwardedHeader.firstAddress(xForwardedFor);
       if (StringUtils.isNotBlank(firstToken)) return firstToken;
     }
     return httpRequest.getRemoteAddr();
