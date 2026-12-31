@@ -147,9 +147,15 @@ public record StepUpSettings(
     if (clean.isEmpty()) {
       return DEFAULT_TOTP_ISSUER;
     }
-    return clean.length() > MAX_TOTP_ISSUER_LENGTH
-        ? clean.substring(0, MAX_TOTP_ISSUER_LENGTH).trim()
-        : clean;
+    if (clean.length() <= MAX_TOTP_ISSUER_LENGTH) {
+      return clean;
+    }
+    int end = MAX_TOTP_ISSUER_LENGTH;
+    if (Character.isHighSurrogate(clean.charAt(end - 1))
+        && Character.isLowSurrogate(clean.charAt(end))) {
+      end--;
+    }
+    return clean.substring(0, end).trim();
   }
 
   private static String blankToNull(final String raw) {
