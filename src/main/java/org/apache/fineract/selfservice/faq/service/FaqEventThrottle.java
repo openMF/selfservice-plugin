@@ -27,7 +27,9 @@ public final class FaqEventThrottle {
   /** Keys kept before stale windows are swept. */
   private static final int SWEEP_AT = 10_000;
 
-  private final ConcurrentHashMap<String, long[]> windows = new ConcurrentHashMap<>();
+  private record Window(long startedAt, long count) {}
+
+  private final ConcurrentHashMap<String, Window> windows = new ConcurrentHashMap<>();
   private final LongSupplier clock;
   private final int maxEvents;
   private final long windowMs;
@@ -46,19 +48,20 @@ public final class FaqEventThrottle {
   public boolean tryAcquire(final String tenant, final Long userId) {
     final long now = clock.getAsLong();
     if (windows.size() > SWEEP_AT) {
-      windows.values().removeIf(w -> now - w[0] >= windowMs);
+      windows.values().removeIf(w -> now - w.startedAt() >= windowMs);
     }
     final String key = tenant + ":" + userId;
-    final long[] window =
+    final Window window =
         windows.compute(
             key,
             (k, w) -> {
-              if (w == null || now - w[0] >= windowMs) {
-                return new long[] {now, 1};
+              if (w == null || now - w.startedAt() >= windowMs) {
+                return new Window(now, 1);
               }
-              w[1]++;
-              return w;
+              // Each caller must observe its own count even when other callers acquire
+              // concurrently. Saturate after the limit so a long-running window cannot overflow.
+              return new Window(w.startedAt(), Math.min(w.count() + 1, (long) maxEvents + 1));
             });
-    return window[1] <= maxEvents;
+    return window.count() <= maxEvents;
   }
 }
