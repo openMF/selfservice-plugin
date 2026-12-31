@@ -50,6 +50,9 @@ class IpAddressMaskerTest {
   void ipv4MappedIpv6_isTreatedAsIpv4() {
     assertEquals("203.0.x.x", IpAddressMasker.mask("::ffff:203.0.113.9"));
     assertEquals("203.0.x.x", IpAddressMasker.mask("::FFFF:203.0.113.9"));
+    assertEquals("203.0.x.x", IpAddressMasker.mask("0:0:0:0:0:ffff:203.0.113.9"));
+    assertEquals("203.0.x.x", IpAddressMasker.mask("::ffff:cb00:7109"));
+    assertEquals("2001:db8:x:x:x:x:x:x", IpAddressMasker.mask("2001:db8::192.0.2.1"));
   }
 
   @Test

@@ -6,6 +6,7 @@
  */
 package org.apache.fineract.selfservice.activity.service;
 
+import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.util.Locale;
 import java.util.regex.Pattern;
@@ -27,7 +28,7 @@ public final class IpAddressMasker {
 
   private static final Pattern IPV4 =
       Pattern.compile("(25[0-5]|2[0-4]\\d|1?\\d?\\d)(\\.(25[0-5]|2[0-4]\\d|1?\\d?\\d)){3}");
-  private static final Pattern IPV6_CHARS = Pattern.compile("[0-9a-f:]+");
+  private static final Pattern IPV6_CHARS = Pattern.compile("[0-9a-f:.]+");
   private static final Pattern IPV6_ZONE = Pattern.compile("[a-z0-9_.~-]+");
 
   private IpAddressMasker() {}
@@ -71,7 +72,13 @@ public final class IpAddressMasker {
     }
     try {
       // Parse a literal only, without resolving a hostname.
-      InetAddress.ofLiteral(address);
+      final InetAddress parsed = InetAddress.ofLiteral(address);
+      // The JDK returns an Inet4Address for IPv4-mapped IPv6 literals, including
+      // expanded and hexadecimal forms.
+      if (parsed instanceof Inet4Address) {
+        final byte[] bytes = parsed.getAddress();
+        return (bytes[0] & 0xff) + "." + (bytes[1] & 0xff) + ".x.x";
+      }
     } catch (final IllegalArgumentException invalidAddress) {
       return null;
     }
