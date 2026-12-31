@@ -10,8 +10,13 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import com.google.gson.JsonParser;
+import java.util.ArrayList;
+import org.apache.fineract.infrastructure.core.data.ApiParameterError;
 import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidationException;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class SelfFaqApiResourceTest {
 
@@ -34,6 +39,27 @@ class SelfFaqApiResourceTest {
     assertNull(SelfFaqApiResource.firstLanguage(null));
     assertEquals("", SelfFaqApiResource.firstLanguage(","));
     assertEquals("", SelfFaqApiResource.firstLanguage(";"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"0.9", "-0.1", "4294967296", "10001", "true", "[1]", "{}"})
+  void resultCountRejectsFractionsOverflowAndNonNumbers(String value) {
+    final var errors = new ArrayList<ApiParameterError>();
+    assertNull(
+        SelfFaqApiResource.parseResultCount(
+            JsonParser.parseString("{\"resultCount\":" + value + "}").getAsJsonObject(), errors));
+    assertEquals(1, errors.size());
+  }
+
+  @Test
+  void resultCountAcceptsWholeNumbersWithinBounds() {
+    final var errors = new ArrayList<ApiParameterError>();
+    assertEquals(
+        10000,
+        SelfFaqApiResource.parseResultCount(
+            JsonParser.parseString("{\"resultCount\":10000}").getAsJsonObject(), errors));
+    assertNull(SelfFaqApiResource.parseResultCount(JsonParser.parseString("{}").getAsJsonObject(), errors));
+    assertEquals(0, errors.size());
   }
 
   @Test

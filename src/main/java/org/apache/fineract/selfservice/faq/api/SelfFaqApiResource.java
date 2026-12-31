@@ -25,6 +25,7 @@ import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -185,14 +186,18 @@ public class SelfFaqApiResource {
     }
   }
 
-  private static Integer parseResultCount(
+  static Integer parseResultCount(
       final JsonObject json, final List<ApiParameterError> errors) {
     final JsonElement el = json.get("resultCount");
     if (el == null || el.isJsonNull()) {
       return null;
     }
     try {
-      final int value = el.getAsInt();
+      // Gson getAsInt truncates fractions and can wrap oversized numeric values.
+      if (!el.isJsonPrimitive()) {
+        throw new IllegalArgumentException("Expected a number");
+      }
+      final int value = new BigDecimal(el.getAsString()).intValueExact();
       if (value >= 0 && value <= 10_000) {
         return value;
       }
