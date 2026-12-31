@@ -124,7 +124,8 @@ public class ShareholderAdminApiResource {
           "command=resend with an optional {email} that replaces the address (needs"
               + " UPDATE_SELFSERVICE_SHAREHOLDER); command=return with a {note} the person reads;"
               + " command=approve or command=reject with an optional {note} only for staff (need"
-              + " REVIEW_SELFSERVICE_SHAREHOLDER). With {submittedAt} of the detail, the review is"
+              + " REVIEW_SELFSERVICE_SHAREHOLDER). Send submission.version from the detail as"
+              + " submissionVersion (legacy fallback: submittedAt). The review is"
               + " refused when the person sent it again since. Without READ_SELFSERVICE_SHAREHOLDER"
               + " the answer only has the folio and the states.")
   @ApiResponse(responseCode = "200", description = "OK")
@@ -167,7 +168,8 @@ public class ShareholderAdminApiResource {
             new Details(
                 email,
                 note,
-                StringUtils.trimToNull(ShareholderResponses.string(json, "submittedAt"))));
+                StringUtils.trimToNull(ShareholderResponses.string(json, "submittedAt")),
+                StringUtils.trimToNull(ShareholderResponses.string(json, "submissionVersion"))));
     // To run a command does not give access to the personal data.
     return context
             .authenticatedUser()

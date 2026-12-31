@@ -148,7 +148,9 @@ class ShareholderApiIntegrationTest extends SelfServiceIntegrationTestBase {
                     + " AND (d.content IS NOT NULL OR d.document_id IS NULL)"))
         .isEqualTo("0");
 
-    final String reviewed = json(staff().get(STAFF + "/" + folio), 200).getString("submittedAt");
+    final String reviewed =
+        json(staff().get(STAFF + "/" + folio), 200).getString("submission.version");
+    assertThat(reviewed).isNotBlank();
 
     // staff ask for a correction and the person sends it again
     json(staff().body("{}").post(STAFF + "/" + folio + "?command=return"), 422);
@@ -167,15 +169,17 @@ class ShareholderApiIntegrationTest extends SelfServiceIntegrationTestBase {
     assertThat(
             json(
                     staff()
-                        .body(Map.of("submittedAt", reviewed))
+                        .body(Map.of("submissionVersion", reviewed))
                         .post(STAFF + "/" + folio + "?command=approve"),
                     409)
                 .getString("code"))
         .isEqualTo("changed");
-    final String current = json(staff().get(STAFF + "/" + folio), 200).getString("submittedAt");
+    final String current =
+        json(staff().get(STAFF + "/" + folio), 200).getString("submission.version");
+    assertThat(current).isNotBlank().isNotEqualTo(reviewed);
     json(
         staff()
-            .body(Map.of("note", "Coincide con la lista interna", "submittedAt", current))
+            .body(Map.of("note", "Coincide con la lista interna", "submissionVersion", current))
             .post(STAFF + "/" + folio + "?command=approve"),
         200);
     json(staff().body("{}").post(STAFF + "/" + folio + "?command=reject"), 409);

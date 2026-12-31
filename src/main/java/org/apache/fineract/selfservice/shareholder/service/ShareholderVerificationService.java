@@ -15,6 +15,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.UUID;
 import java.util.function.Supplier;
 import lombok.RequiredArgsConstructor;
 import org.apache.fineract.infrastructure.core.util.TransactionDateUtil;
@@ -176,12 +177,8 @@ public class ShareholderVerificationService {
                 return null;
               });
           repository.removeUnsentDocuments(locked.id());
-          // submittedAt also identifies the reviewed version, even for same-second corrections.
-          final LocalDateTime current = tenantNow();
-          final LocalDateTime previous = locked.submittedAt();
-          final LocalDateTime submittedAt =
-              previous == null || current.isAfter(previous) ? current : previous.plusSeconds(1);
-          repository.markSubmitted(locked.id(), submission.toString(), submittedAt);
+          submission.addProperty("version", UUID.randomUUID().toString());
+          repository.markSubmitted(locked.id(), submission.toString(), tenantNow());
         });
   }
 

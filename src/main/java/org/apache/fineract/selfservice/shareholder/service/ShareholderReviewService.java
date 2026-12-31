@@ -6,6 +6,7 @@
  */
 package org.apache.fineract.selfservice.shareholder.service;
 
+import com.google.gson.JsonParser;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
@@ -43,10 +44,23 @@ public class ShareholderReviewService {
    * What staff send with a command.
    *
    * @param email corrected address for {@code RESEND}, {@code null} to keep the one it has
-   * @param submittedAt which submission was reviewed, as the detail shows it; {@code null} for the
-   *     current one
+   * @param submittedAt legacy timestamp check for older clients
+   * @param submissionVersion version from the reviewed submission, if supplied
    */
-  public record Details(String email, String note, String submittedAt) {}
+  public record Details(String email, String note, String submittedAt, String submissionVersion) {}
+
+  private static boolean matchesReview(Shareholder locked, Details details) {
+    if (details.submissionVersion() != null) {
+      if (locked.submission() == null) {
+        return false;
+      }
+      final var version =
+          JsonParser.parseString(locked.submission()).getAsJsonObject().get("version");
+      return version != null && details.submissionVersion().equals(version.getAsString());
+    }
+    return details.submittedAt() == null
+        || details.submittedAt().equals(String.valueOf(locked.submittedAt()));
+  }
 
   /**
    * Runs a command and records who did it.
@@ -77,9 +91,7 @@ public class ShareholderReviewService {
               if (!allowed || "WAITING".equals(locked.inviteStatus())) {
                 throw ShareholderException.badState(locked.status().name());
               }
-              if (command != Command.RESEND
-                  && details.submittedAt() != null
-                  && !details.submittedAt().equals(String.valueOf(locked.submittedAt()))) {
+              if (command != Command.RESEND && !matchesReview(locked, details)) {
                 throw ShareholderException.changed();
               }
               apply(locked, command, staffId, email, details.note());
