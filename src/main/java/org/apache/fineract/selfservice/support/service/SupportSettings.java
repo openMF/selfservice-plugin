@@ -93,7 +93,7 @@ public record SupportSettings(
                     header.isEmpty() ? "Authorization" : header,
                     text(properties, "crmApiKey"),
                     text(properties, "crmSecret"),
-                    flag(properties, "crmIncludeMessage", true)));
+                    includeMessage(properties)));
   }
 
   /** Personal data only travels over https; plain http is accepted for a CRM on this machine. */
@@ -116,10 +116,20 @@ public record SupportSettings(
     return value == null ? "" : value.trim();
   }
 
+  // An unrecognized value must not send message contents to the CRM.
+  private static boolean includeMessage(final Map<String, String> properties) {
+    final String value = text(properties, "crmIncludeMessage");
+    return value.isEmpty() || "true".equalsIgnoreCase(value);
+  }
+
   private static boolean flag(
       final Map<String, String> properties, final String key, final boolean fallback) {
     final String value = text(properties, key);
-    return value.isEmpty() ? fallback : Boolean.parseBoolean(value);
+    return switch (value.toLowerCase(java.util.Locale.ROOT)) {
+      case "true" -> true;
+      case "false" -> false;
+      default -> fallback;
+    };
   }
 
   private static int number(
