@@ -7,6 +7,7 @@
 package org.apache.fineract.selfservice.activity.service;
 
 import com.google.gson.Gson;
+import java.math.BigDecimal;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -26,6 +27,8 @@ public final class ActivityDetails {
   private static final Gson GSON = new Gson();
   private static final int MAX_TEXT = 100;
   private static final Pattern AMOUNT = Pattern.compile("\\d{1,15}([.,]\\d{1,6})?");
+  private static final Pattern SCIENTIFIC_AMOUNT =
+      Pattern.compile("\\d+(?:\\.\\d+)?[eE][+-]?\\d{1,2}");
   private static final Pattern CURRENCY = Pattern.compile("[A-Za-z]{3}");
   private static final Pattern DIGITS = Pattern.compile("\\d{1,19}");
   private static final Pattern ACTION = Pattern.compile("created|updated|deleted");
@@ -131,7 +134,20 @@ public final class ActivityDetails {
 
   private static String amount(final Object raw) {
     final String value = raw == null ? "" : raw.toString().trim();
-    return AMOUNT.matcher(value).matches() ? value.replace(',', '.') : null;
+    if (AMOUNT.matcher(value).matches()) {
+      return value.replace(',', '.');
+    }
+    // BigDecimal.toString() can use scientific notation for otherwise valid amounts.
+    // Bound the input before parsing and check the expanded size before formatting.
+    if (value.length() <= 40 && SCIENTIFIC_AMOUNT.matcher(value).matches()) {
+      final BigDecimal decimal = new BigDecimal(value).stripTrailingZeros();
+      final long integerDigits = (long) decimal.precision() - decimal.scale();
+      if (decimal.scale() <= 6 && integerDigits <= 15) {
+        final String plain = decimal.toPlainString();
+        return AMOUNT.matcher(plain).matches() ? plain : null;
+      }
+    }
+    return null;
   }
 
   private static String currency(final Object raw) {
