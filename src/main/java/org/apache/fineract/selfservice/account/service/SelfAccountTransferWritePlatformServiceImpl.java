@@ -20,6 +20,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -1367,11 +1368,10 @@ public class SelfAccountTransferWritePlatformServiceImpl
     return StringUtils.isNotBlank(fallbackCurrencyCode) ? fallbackCurrencyCode : "CRC";
   }
 
-  private String generateInternalRefNumber(
-      OffsetDateTime dateTime, Long officeId, Long resourceId) {
+  static String generateInternalRefNumber(OffsetDateTime dateTime, Long officeId, Long resourceId) {
     String datePart = dateTime.format(REF_DATE_FMT);
-    String officePart = String.format("%05d", officeId != null ? officeId : 0L);
-    String resourcePart = String.format("%012d", resourceId != null ? resourceId : 0L);
+    String officePart = String.format(Locale.ROOT, "%05d", officeId != null ? officeId : 0L);
+    String resourcePart = String.format(Locale.ROOT, "%012d", resourceId != null ? resourceId : 0L);
     return datePart + officePart + resourcePart;
   }
 
