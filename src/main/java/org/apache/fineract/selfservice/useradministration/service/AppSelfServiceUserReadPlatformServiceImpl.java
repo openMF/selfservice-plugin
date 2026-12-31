@@ -19,6 +19,7 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
@@ -42,6 +43,7 @@ import org.apache.fineract.useradministration.domain.Role;
 import org.apache.fineract.useradministration.exception.UserNotFoundException;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.ResultSetExtractor;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Component;
 
@@ -145,8 +147,7 @@ public class AppSelfServiceUserReadPlatformServiceImpl
       final String hierarchy, final boolean includeAdminFields) {
     final String hierarchySearchString = hierarchy + "%";
     final AppSelfServiceUserMapper mapper =
-        new AppSelfServiceUserMapper(
-            this.roleReadPlatformService, this.staffReadPlatformService, includeAdminFields);
+        new AppSelfServiceUserMapper(this.staffReadPlatformService, includeAdminFields);
     final String sql = "select " + mapper.schema();
     final Collection<AppSelfServiceUserData> users =
         this.jdbcTemplate.query(sql, mapper, new Object[] {hierarchySearchString}); // NOSONAR
@@ -221,26 +222,41 @@ public class AppSelfServiceUserReadPlatformServiceImpl
     }
   }
 
-  private static final class AppSelfServiceUserMapper implements RowMapper<AppSelfServiceUserData> {
+  @RequiredArgsConstructor
+  private static final class AppSelfServiceUserMapper
+      implements ResultSetExtractor<Collection<AppSelfServiceUserData>> {
 
-    private final SelfServiceRoleReadPlatformService roleReadPlatformService;
     private final StaffReadService staffReadPlatformService;
     private final boolean includeAdminFields;
 
-    AppSelfServiceUserMapper(
-        final SelfServiceRoleReadPlatformService roleReadPlatformService,
-        final StaffReadService staffReadPlatformService,
-        final boolean includeAdminFields) {
-      this.roleReadPlatformService = roleReadPlatformService;
-      this.staffReadPlatformService = staffReadPlatformService;
-      this.includeAdminFields = includeAdminFields;
+    @Override
+    public Collection<AppSelfServiceUserData> extractData(ResultSet rs) throws SQLException {
+      Collection<AppSelfServiceUserData> users = new ArrayList<>();
+      // ORDER BY username, id keeps each user's roles together.
+      Long previousId = null;
+      Collection<RoleData> selectedRoles = List.of();
+      while (rs.next()) {
+        Long id = rs.getLong("id");
+        if (!id.equals(previousId)) {
+          selectedRoles = new ArrayList<>();
+          users.add(mapUser(rs, id, selectedRoles));
+          previousId = id;
+        }
+        Long roleId = rs.getObject("roleId", Long.class);
+        if (roleId != null) {
+          selectedRoles.add(
+              new RoleData(
+                  roleId,
+                  rs.getString("roleName"),
+                  rs.getString("roleDescription"),
+                  rs.getBoolean("roleDisabled")));
+        }
+      }
+      return users;
     }
 
-    @Override
-    public AppSelfServiceUserData mapRow(
-        final ResultSet rs, @SuppressWarnings("unused") final int rowNum) throws SQLException {
-
-      final Long id = rs.getLong("id");
+    private AppSelfServiceUserData mapUser(
+        ResultSet rs, Long id, Collection<RoleData> selectedRoles) throws SQLException {
       final String username = rs.getString("username");
       final String firstname = rs.getString("firstname");
       final String lastname = rs.getString("lastname");
@@ -252,8 +268,6 @@ public class AppSelfServiceUserReadPlatformServiceImpl
       final Boolean isSelfServiceUser = rs.getBoolean("isSelfServiceUser");
       final Boolean enabled = rs.getBoolean("enabled");
       final Boolean deleted = rs.getBoolean("deleted");
-      final Collection<RoleData> selectedRoles =
-          this.roleReadPlatformService.retrieveAppUserRoles(id);
 
       final StaffData linkedStaff;
       if (staffId != null) {
@@ -284,9 +298,14 @@ public class AppSelfServiceUserReadPlatformServiceImpl
           + " lastname, u.email as email, u.password_never_expires as passwordNeverExpires, "
           + " u.office_id as officeId, o.name as officeName, u.staff_id as staffId,"
           + " u.is_self_service_user as isSelfServiceUser, u.enabled as enabled,"
-          + " u.is_deleted as deleted from m_appselfservice_user u  join"
-          + " m_office o on o.id = u.office_id where o.hierarchy like ? and"
-          + " u.is_deleted=false order by u.username";
+          + " u.is_deleted as deleted, r.id as roleId, r.name as roleName, "
+          + " r.description as roleDescription, r.is_disabled as roleDisabled"
+          + " from m_appselfservice_user u join"
+          + " m_office o on o.id = u.office_id"
+          + " left join m_appselfservice_user_role ar on ar.appuser_id = u.id"
+          + " left join m_role r on r.id = ar.role_id"
+          + " where o.hierarchy like ? and"
+          + " u.is_deleted=false order by u.username, u.id";
     }
   }
 

@@ -37,7 +37,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 class ShareholderConcurrencyIntegrationTest {
 
   private static final LocalDateTime NOW = LocalDateTime.of(2026, 12, 26, 10, 0);
-  private static final Details NOTHING = new Details(null, null, null);
+  private static final Details NOTHING = new Details(null, null, null, null);
 
   private ShareholderRepository repository;
   private ShareholderRepository atTheLock;
