@@ -176,7 +176,12 @@ public class ShareholderVerificationService {
                 return null;
               });
           repository.removeUnsentDocuments(locked.id());
-          repository.markSubmitted(locked.id(), submission.toString(), tenantNow());
+          // submittedAt also identifies the reviewed version, even for same-second corrections.
+          final LocalDateTime current = tenantNow();
+          final LocalDateTime previous = locked.submittedAt();
+          final LocalDateTime submittedAt =
+              previous == null || current.isAfter(previous) ? current : previous.plusSeconds(1);
+          repository.markSubmitted(locked.id(), submission.toString(), submittedAt);
         });
   }
 
