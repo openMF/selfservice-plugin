@@ -386,7 +386,7 @@ public class SelfServiceFeeCollectionServiceImpl implements SelfServiceFeeCollec
     // 1) Explicit parent from request (if the DTO carries it)
     String parentFromReq = extractParentRoutingFromRequest(req);
     if (StringUtils.isNotBlank(parentFromReq)) {
-      String next = incrementSinpeSequence(parentFromReq.trim());
+      String next = SinpeReferenceSequence.increment(parentFromReq.trim());
       log.info("FEE_COLLECT: Fee ref from request parent routing {} → {}", parentFromReq, next);
       return next;
     }
@@ -395,7 +395,7 @@ public class SelfServiceFeeCollectionServiceImpl implements SelfServiceFeeCollec
     if (fromAccountId != null) {
       String parentFromDb = findLatestParentRoutingCode(fromAccountId);
       if (StringUtils.isNotBlank(parentFromDb)) {
-        String next = incrementSinpeSequence(parentFromDb.trim());
+        String next = SinpeReferenceSequence.increment(parentFromDb.trim());
         log.info("FEE_COLLECT: Fee ref from DB parent routing {} → {}", parentFromDb, next);
         return next;
       }
@@ -466,34 +466,6 @@ public class SelfServiceFeeCollectionServiceImpl implements SelfServiceFeeCollec
           fromAccountId,
           e.getMessage());
       return null;
-    }
-  }
-
-  /**
-   * Increments the trailing numeric sequence of a SINPE-style routing code. {@code
-   * 2026102137322010000004900} → {@code 2026102137322010000004901}
-   */
-  private static String incrementSinpeSequence(String routingCode) {
-    if (routingCode == null || routingCode.isBlank()) {
-      return "";
-    }
-    String code = routingCode.trim();
-    int i = code.length() - 1;
-    while (i >= 0 && Character.isDigit(code.charAt(i))) {
-      i--;
-    }
-    String prefix = code.substring(0, i + 1);
-    String seqStr = code.substring(i + 1);
-    if (seqStr.isEmpty()) {
-      return code;
-    }
-    try {
-      long seq = Long.parseLong(seqStr);
-      long next = seq + 1L;
-      String nextStr = String.format("%0" + seqStr.length() + "d", next);
-      return prefix + nextStr;
-    } catch (NumberFormatException e) {
-      return code;
     }
   }
 

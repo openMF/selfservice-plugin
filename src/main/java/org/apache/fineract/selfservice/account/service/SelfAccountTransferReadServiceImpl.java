@@ -417,7 +417,7 @@ public class SelfAccountTransferReadServiceImpl implements SelfAccountTransferRe
     try {
       String parentRouting =
           this.jdbcTemplate.queryForObject(sql, String.class, accountId, feeSatId, feeTxnDate);
-      return incrementSinpeSequence(nullToEmpty(parentRouting));
+      return SinpeReferenceSequence.increment(nullToEmpty(parentRouting));
     } catch (org.springframework.dao.EmptyResultDataAccessException e) {
       log.debug("FEE: no parent PIN/SINPE routing for accountId={} satId={}", accountId, feeSatId);
       return "";
@@ -428,31 +428,6 @@ public class SelfAccountTransferReadServiceImpl implements SelfAccountTransferRe
           feeSatId,
           e.getMessage());
       return "";
-    }
-  }
-
-  /** {@code 2026102137322010000004900} → {@code 2026102137322010000004901} */
-  private static String incrementSinpeSequence(String routingCode) {
-    if (routingCode == null || routingCode.isBlank()) {
-      return "";
-    }
-    String code = routingCode.trim();
-    int i = code.length() - 1;
-    while (i >= 0 && Character.isDigit(code.charAt(i))) {
-      i--;
-    }
-    String prefix = code.substring(0, i + 1);
-    String seqStr = code.substring(i + 1);
-    if (seqStr.isEmpty()) {
-      return code;
-    }
-    try {
-      long seq = Long.parseLong(seqStr);
-      long next = seq + 1L;
-      String nextStr = String.format("%0" + seqStr.length() + "d", next);
-      return prefix + nextStr;
-    } catch (NumberFormatException e) {
-      return code;
     }
   }
 
