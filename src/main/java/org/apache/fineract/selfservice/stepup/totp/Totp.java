@@ -11,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.util.Locale;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
@@ -58,7 +59,7 @@ public final class Totp {
               | ((hash[offset + 1] & 0xFF) << 16)
               | ((hash[offset + 2] & 0xFF) << 8)
               | (hash[offset + 3] & 0xFF);
-      return String.format("%0" + DIGITS + "d", binary % MODULO);
+      return String.format(Locale.ROOT, "%0" + DIGITS + "d", binary % MODULO);
     } catch (GeneralSecurityException e) {
       throw new IllegalStateException("HMAC-SHA1 is not available", e);
     }
