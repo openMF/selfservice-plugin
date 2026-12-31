@@ -28,6 +28,14 @@ class ExistingClientMaskerTest {
   }
 
   @Test
+  void masksSupplementaryCharactersWithoutSplittingThem() {
+    assertThat(ExistingClientMasker.maskName("A𐐀B 𐐀"))
+        .isEqualTo("A𐐀* 𐐀*");
+    assertThat(ExistingClientMasker.maskEmail("a𐐨b@𐐨example.com"))
+        .isEqualTo("a𐐨***@𐐨***.com");
+  }
+
+  @Test
   void masksMobileKeepingLastFourDigits() {
     assertThat(ExistingClientMasker.maskMobile("+52 55 1234 5678")).isEqualTo("******5678");
     assertThat(ExistingClientMasker.maskMobile("123")).isEqualTo("***");

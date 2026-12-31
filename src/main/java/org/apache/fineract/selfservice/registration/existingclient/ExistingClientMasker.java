@@ -43,9 +43,10 @@ public final class ExistingClientMasker {
       if (out.length() > 0) {
         out.append(' ');
       }
-      int keep = word.length() > 2 ? 2 : 1;
-      out.append(word, 0, keep);
-      out.append(String.valueOf(MASK).repeat(Math.max(word.length() - keep, 1)));
+      int length = word.codePointCount(0, word.length());
+      int keep = length > 2 ? 2 : 1;
+      out.append(word, 0, word.offsetByCodePoints(0, keep));
+      out.append(String.valueOf(MASK).repeat(Math.max(length - keep, 1)));
     }
     return out.toString();
   }
@@ -61,10 +62,12 @@ public final class ExistingClientMasker {
     }
     String local = value.substring(0, at);
     String domain = value.substring(at + 1);
-    String head = local.length() > 2 ? local.substring(0, 2) : local.substring(0, 1);
+    int keep = local.codePointCount(0, local.length()) > 2 ? 2 : 1;
+    String head = local.substring(0, local.offsetByCodePoints(0, keep));
     int dot = domain.lastIndexOf('.');
     String tld = dot > 0 ? domain.substring(dot) : "";
-    return head + "***@" + domain.charAt(0) + "***" + tld;
+    String domainHead = domain.substring(0, domain.offsetByCodePoints(0, 1));
+    return head + "***@" + domainHead + "***" + tld;
   }
 
   public static String maskMobile(String mobile) {
