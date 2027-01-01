@@ -92,6 +92,11 @@ public class SelfLoansDataValidator {
         new DataValidatorBuilder(dataValidationErrors).resource("loan");
 
     final JsonElement element = this.fromApiJsonHelper.parse(json);
+    // Valid JSON that isn't an object (e.g. [], "x", 123, null, true) would make
+    // extractStringNamed() throw IllegalStateException, which surfaces as a 500.
+    if (element == null || !element.isJsonObject()) {
+      throw new InvalidJsonException();
+    }
 
     final String loanTypeParameterName = "loanType";
     final String loanTypeStr =

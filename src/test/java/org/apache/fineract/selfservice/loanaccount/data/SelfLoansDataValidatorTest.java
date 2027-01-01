@@ -15,6 +15,7 @@ import org.apache.fineract.infrastructure.core.serialization.FromJsonHelper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class SelfLoansDataValidatorTest {
@@ -61,6 +62,15 @@ class SelfLoansDataValidatorTest {
     String json = "{\"loanType\": \"individual\", \"clientId\": \"42\"}";
     HashMap<String, Object> result = validator.validateLoanApplication(json);
     assertEquals(42L, result.get("clientId"));
+  }
+
+  // --- MX-903: a blank or non-object body is a 400, not a 500 ---
+
+  @ParameterizedTest
+  @NullSource
+  @ValueSource(strings = {"", "   ", "[]", "[{\"clientId\": 1}]", "\"x\"", "123", "null", "true"})
+  void validateLoanApplication_shouldThrowOnBlankOrNonObjectJson(String json) {
+    assertThrows(InvalidJsonException.class, () -> validator.validateLoanApplication(json));
   }
 
   // --- validateModifyLoanApplication ---
